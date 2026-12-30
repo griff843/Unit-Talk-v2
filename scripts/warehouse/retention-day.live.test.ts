@@ -51,6 +51,7 @@ const LOGINS = {
   plan: 'day_test_planner',
   execute: 'day_test_executor',
   recover: 'day_test_recovery',
+  scheduled: 'day_test_scheduled',
 } as const;
 
 test('one whole day of prices: archive, prove, remove, restore', { skip: !DSN }, async (t) => {
@@ -103,7 +104,7 @@ test('one whole day of prices: archive, prove, remove, restore', { skip: !DSN },
   );
 
   // --- a disposable database holding four days of prices ---------------------
-  for (const [phase, role] of [['plan', 'planner'], ['execute', 'executor'], ['recover', 'recovery']] as const) {
+  for (const [phase, role] of [['plan', 'planner'], ['execute', 'executor'], ['recover', 'recovery'], ['scheduled', 'scheduled_executor']] as const) {
     await admin(`create role ${LOGINS[phase]} login password 'disposable' in role warehouse_retention_${role}`);
   }
   await admin(`insert into public.sportsbooks (id, display_name) values ('sgo', 'SGO') on conflict (id) do nothing`);
@@ -459,6 +460,24 @@ test('one whole day of prices: archive, prove, remove, restore', { skip: !DSN },
     'the rule against duplicate prices must outlive the cleanup',
   );
 
+  // --- the scheduled run, with a removal login that can do nothing else -----------
+  await archive(NEIGHBOUR);
+  const scheduledRun = await plan2('provider_offer_history', [NEIGHBOUR], '900-1');
+  await prove(scheduledRun);
+  const executeScheduled = (scheduledRunKey?: string) =>
+    executeDays({ ...common, dsn: phaseDsn('scheduled'), run: scheduledRun, scheduledRunKey });
+  await refuses(executeScheduled(), /permission denied/);
+  await refuses(executeScheduled('901-1'), /planned by another run/);
+  await refuses(executeScheduled('900-1'), /two days of prices were already removed today/);
+  await refuses(executeDays({ ...common, dsn: phaseDsn('scheduled'), run: whole, scheduledRunKey: '900-1' }), /only daily prices/);
+  await admin('alter table public.warehouse_retention_executions disable trigger user');
+  await admin(`update public.warehouse_retention_executions set executed_at = executed_at - interval '1 day'`);
+  await admin('alter table public.warehouse_retention_executions enable trigger user');
+  assert.equal((await executeScheduled('900-1'))[0]!.status, 'removed');
+  assert.equal(await admin(`select to_regclass('public.${partitionOf(NEIGHBOUR)}') is null`), 't');
+  await step('restore-day', NEIGHBOUR, { planId: scheduledRun.plans[0]!.plan_id });
+  assert.equal(await digest(NEIGHBOUR), neighbourBefore, 'a day the schedule removed comes back in full');
+
   t.diagnostic(JSON.stringify({ source: SOURCE, rows: ROWS, archive_bytes: archived.byte_size, bytes_freed: removed.bytes_freed, ms: timings }));
 });
 
@@ -481,8 +500,7 @@ test('nothing unproved is removed, whatever else is happening', { skip: !DSN }, 
   const sha = `repeat('a', 64)`;
   let next = PRICE_HOT_DAYS + 20;
   /** A day with 100 prices and its closing prices finished, well away from every other test's days. */
-  const newDay = async () => {
-    const day = isoDay(-(next += 5));
+  const newDay = async (day = isoDay(-(next += 5))) => {
     await admin(`create table if not exists public.${partitionOf(day)} partition of public.provider_offer_history
         for values from ('${day} 00:00:00+00') to (timestamptz '${day} 00:00:00+00' + interval '1 day');
       insert into public.provider_offer_history (provider_key, provider_event_id, provider_market_key, sport_key, line,
@@ -547,6 +565,64 @@ test('nothing unproved is removed, whatever else is happening', { skip: !DSN }, 
     await refuses(admin(executeSql(id, 'execute_window')), /only as a whole proved day/);
     await admin(`alter table public.renamed_day rename to ${partitionOf(day)}`);
     assert.equal(await rowsLeft(day), '100');
+  });
+
+  await t.test('the scheduled login removes only what its own run planned and proved, two days a day', async () => {
+    const url = new URL(DSN!);
+    url.username = LOGINS.scheduled;
+    url.password = 'disposable';
+    const scheduled = (sql: string) => runPsqlScript(url.toString(), sql, {}, 'warehouse retention phase');
+    const run = (id: string, key: string) =>
+      scheduled(`select public.warehouse_retention_execute_scheduled_day('${id}', ${sha}, now(), 'test', ${quote(key)})->>'status'`);
+    const key = (runKey: string, day: string) => `${runKey}:provider_offer_history:${day}`;
+    const today = () => admin(`select count(*) from public.warehouse_retention_executions
+      where source_name = 'provider_offer_history' and executed_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
+    // The removals of the tests before this one, so the count starts at nothing.
+    await admin('truncate public.warehouse_retention_plans cascade');
+
+    const [first, second, third] = [await newDay(), await newDay(), await newDay()];
+    const id = await proved(first, key('100-1', first));
+    // Nothing else is open to it, not even the function its own calls.
+    for (const name of ['execute_day', 'execute_window']) await refuses(scheduled(executeSql(id, name)), /permission denied/);
+    await refuses(scheduled(`drop table public.${partitionOf(first)}`), /must be owner/);
+    await refuses(scheduled(`delete from public.system_runs`), /permission denied/);
+    await refuses(scheduled(`select 1 from public.picks`), /permission denied/);
+    // Another run's plan, another attempt's, and a key that isn't a run.
+    for (const other of ['101-1', '100-2', '', '%']) await refuses(run(id, other), /planned by another run/);
+    await refuses(scheduled(`select public.warehouse_retention_execute_scheduled_day('${id}', ${sha}, now(), 'test', null)`), /planned by another run/);
+    // Not proved, or proved too long ago.
+    const unproved = await admin(planSql(second, key('102-1', second)));
+    await refuses(run(unproved, '102-1'), /not been restored and compared in the last two hours/);
+    await admin(`alter table public.warehouse_retention_restore_proofs disable trigger user;
+      update public.warehouse_retention_restore_proofs set proved_at = now() - interval '121 minutes' where plan_id = '${id}'`);
+    await refuses(run(id, '100-1'), /not been restored and compared in the last two hours/);
+    await admin(`update public.warehouse_retention_restore_proofs set proved_at = now() where plan_id = '${id}';
+      alter table public.warehouse_retention_restore_proofs enable trigger user`);
+    // The older checks still apply through it.
+    await admin(savePick({ eventStartTime: `${first}T19:30:00.000Z` }));
+    await refuses(run(id, '100-1'), /is not settled/);
+    await voidPicks();
+    assert.equal(await rowsLeft(first), '100');
+
+    assert.equal(await run(id, '100-1'), 'removed');
+    assert.equal(await run(id, '100-1'), 'skipped_already_executed', 'a repeat removes nothing more');
+    await close(unproved, await load(unproved, `public.${partitionOf(second)}`));
+    assert.equal(await run(unproved, '102-1'), 'removed');
+    assert.equal(await today(), '2');
+    const last = await proved(third, key('103-1', third));
+    await refuses(run(last, '103-1'), /two days of prices were already removed today/);
+    assert.equal(await rowsLeft(third), '100');
+    assert.equal(await run(id, '100-1'), 'skipped_already_executed');
+    // The next day it goes on.
+    await admin(`alter table public.warehouse_retention_executions disable trigger user;
+      update public.warehouse_retention_executions set executed_at = executed_at - interval '1 day';
+      alter table public.warehouse_retention_executions enable trigger user`);
+    assert.equal(await run(last, '103-1'), 'removed');
+
+    // The old prices stay out of its reach, whatever run planned them.
+    const before = await newDay('2026-07-31');
+    await refuses(run(await proved(before, key('104-1', before)), '104-1'), /only daily prices from 2026-08-01 on/);
+    await admin(`drop table public.${partitionOf(before)}`);
   });
 
   await t.test('a pick keeps its game’s day however it names the game', async () => {

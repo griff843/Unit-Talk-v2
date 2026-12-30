@@ -464,6 +464,8 @@ export async function runDayStep(input: {
   idempotencyKey?: string;
   /** Needed to load a copy: the database refuses when that could take it past this size. */
   maxDatabaseBytes?: number;
+  /** Set by the scheduled job: the day is removed through the function that only takes this run's own plans. */
+  scheduledRunKey?: string;
   now?: Date;
 }): Promise<Record<string, unknown>> {
   const purpose = 'warehouse retention phase';
@@ -508,6 +510,13 @@ export async function runDayStep(input: {
     }
 
     const planId = requireUuid(required(input.planId, '--plan-id'), '--plan-id');
+    if (input.mode === 'execute-day' && input.scheduledRunKey !== undefined) {
+      return call(
+        `select public.warehouse_retention_execute_scheduled_day(
+          :'plan_id'::uuid, :'manifest_sha256', :'checked_at'::timestamptz, :'requested_by', :'run_key')::text`,
+        { ...common, plan_id: planId, run_key: input.scheduledRunKey },
+      );
+    }
     if (input.mode === 'execute-day') {
       return call(
         `select public.warehouse_retention_execute_day(
@@ -571,6 +580,11 @@ export type RunMode = keyof typeof RUN_MODES;
 /** Prices from before this day are an old backlog. The scheduled job never picks them. */
 export const FIRST_SCHEDULED_DAY = '2026-08-01';
 export const MAX_DAYS_PER_RUN = 62;
+/**
+ * Each day is read in full three times, so a scheduled run takes one. The schedule starts twice a day and
+ * the collector fills one day a day, so a backlog still gets shorter.
+ */
+export const DAYS_PER_SCHEDULED_RUN = 1;
 /**
  * The 24 GB disk also holds the write-ahead log and system files, and turns read-only at 95% full.
  * Raise this only with the disk.
@@ -663,7 +677,13 @@ export async function proveDays(input: { store: ObjectStore; dsn: string; run: R
 }
 
 /** Removes the proved days. The database refuses any day without its proof. */
-export async function executeDays(input: { store: ObjectStore; dsn: string; run: RemovalRun; requestedBy: string }) {
+export async function executeDays(input: {
+  store: ObjectStore;
+  dsn: string;
+  run: RemovalRun;
+  requestedBy: string;
+  scheduledRunKey?: string;
+}) {
   const { source, plans } = input.run;
   if (source === 'provider_offer_history') {
     const removed: Array<Record<string, unknown>> = [];
@@ -672,6 +692,7 @@ export async function executeDays(input: { store: ObjectStore; dsn: string; run:
     }
     return removed;
   }
+  if (input.scheduledRunKey !== undefined) throw new Error('the scheduled job removes only daily prices');
   if (plans.length === 0) return [];
   const checkedAt = new Date().toISOString();
   const evidence: Array<{ plan_id: string; manifest_sha256: string }> = [];
@@ -723,7 +744,9 @@ async function runRemovalCli(mode: RunMode, args: Record<string, string>, env: N
   const requestedBy = required(args['requested-by'] ?? env.GITHUB_ACTOR ?? env.USER, '--requested-by');
   const file = required(args['plans-file'], '--plans-file');
   if (mode === 'prove-days') return proveDays({ store, dsn, run: readRun(file), requestedBy });
-  if (mode === 'execute-days') return executeDays({ store, dsn, run: readRun(file), requestedBy });
+  if (mode === 'execute-days') {
+    return executeDays({ store, dsn, run: readRun(file), requestedBy, scheduledRunKey: args['scheduled-run-key'] });
+  }
 
   const source = requireDaySource(args.source);
   let days: string[];
@@ -735,7 +758,7 @@ async function runRemovalCli(mode: RunMode, args: Record<string, string>, env: N
     }
   } else {
     if (source !== 'provider_offer_history') throw new Error('--from and --to are required for the quarantine');
-    const limit = Number(args.limit ?? '3');
+    const limit = Number(args.limit ?? DAYS_PER_SCHEDULED_RUN);
     days = await nextDays(dsn, { from: FIRST_SCHEDULED_DAY, to: new Date().toISOString().slice(0, 10), limit });
   }
   const run = await planDays({

@@ -330,8 +330,8 @@ any path. Lifting the hold takes a migration.
 ### The scheduled job
 
 `.github/workflows/warehouse-price-removal.yml` plans, proves and removes in one run. The schedule does
-nothing unless the repository variable `UNIT_TALK_PRICE_REMOVAL` is exactly `daily`, takes the three
-oldest removable days, and never picks one before 2026-08-01. The April to June prices take a run
+nothing unless the repository variable `UNIT_TALK_PRICE_REMOVAL` is exactly `daily`, starts twice a day,
+takes the oldest removable day each time, and never picks one before 2026-08-01. The April to June prices take a run
 started by hand with a named range. That run only checks unless `remove` is chosen.
 
 **Who can start a removal.** The job picks one of three GitHub environments, each limited to `main`:
@@ -340,7 +340,19 @@ started by hand with a named range. That run only checks unless `remove` is chos
 |---|---|---|---|
 | `warehouse-retention-check` | a hand-started check | planner, recovery | none; it can't remove |
 | `warehouse-retention-remove` | a hand-started removal | all three | the owner, as required reviewer |
-| `warehouse-retention-daily` | the schedule | all three | the owner's one decision to turn it on |
+| `warehouse-retention-daily` | the schedule | planner, recovery, and a removal login in `warehouse_retention_scheduled_executor` only | the owner's one decision to turn it on |
+
+**What the scheduled login can do.** Nobody approves each scheduled run, so the database sets the limits. Its
+role can call only `warehouse_retention_execute_scheduled_day`. That removes a day only if the same run
+planned it, its copy was compared in the last two hours, it is from 2026-08-01 or later, and fewer than two
+days of prices were removed that UTC day. Don't give the daily login `warehouse_retention_executor`: that
+role has none of these limits, and can also remove small windows of `raw_payloads`, `odds_snapshots` and
+`system_runs`.
+
+**Load on the disk.** Each day is read in full to plan it, once more as the loaded copy, and again before it is
+removed. On 2026-12-30 days of up to 3 million rows caused no trouble. The April table, 8.2 million rows in
+one compare, made other queries time out for minutes and three collection cycles fail. So never compare more
+than about 3 million rows at once while games are on, and keep a scheduled run at one day.
 
 Don't put the executor login in `warehouse-retention-check` or in a repository secret. The branch limit is
 the control, because a branch could change the workflow file.
