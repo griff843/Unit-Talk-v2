@@ -80,10 +80,12 @@ type Filter = { op: string; column: string; value?: unknown };
 /** Records every table touched and serves table-specific data; awaitable like PostgREST. */
 function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxRows = 1000) {
   const touched: string[] = [];
+  const requests: Filter[][] = [];
   const client = {
     from(table: string) {
       touched.push(table);
       const filters: Filter[] = [];
+      requests.push(filters);
       let orderColumn: string | null = null;
       let limit = maxRows;
       const builder: Record<string, unknown> = {
@@ -94,6 +96,7 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxR
         gte: (column: string, value: unknown) => (filters.push({ op: 'gte', column, value }), builder),
         in: (column: string, value: unknown) => (filters.push({ op: 'in', column, value }), builder),
         gt: (column: string, value: unknown) => (filters.push({ op: 'gt', column, value }), builder),
+        lt: (column: string, value: unknown) => (filters.push({ op: 'lt', column, value }), builder),
         order: (column: string) => ((orderColumn = column), builder),
         limit: (n: number) => ((limit = Math.min(n, maxRows)), builder),
         then: (resolve: (value: unknown) => unknown) => {
@@ -108,6 +111,8 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxR
               if (filter.op === 'in') return (filter.value as unknown[]).includes(record[filter.column]);
               if (filter.op === 'not.is') return record[filter.column] !== filter.value;
               if (filter.op === 'gt') return String(record[filter.column]) > String(filter.value);
+              if (filter.op === 'gte') return String(record[filter.column]) >= String(filter.value);
+              if (filter.op === 'lt') return String(record[filter.column]) < String(filter.value);
               return true;
             }),
           );
@@ -121,7 +126,7 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxR
       return builder;
     },
   };
-  return { client: client as unknown as UnitTalkSupabaseClient, touched };
+  return { client: client as unknown as UnitTalkSupabaseClient, touched, requests };
 }
 
 const FRESH_SINCE = '2026-06-30T00:00:00.000Z';
@@ -223,7 +228,7 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
 function bulkRows(count: number, kind: 'player-prop' | 'game-level' = 'player-prop') {
   return Array.from({ length: count }, (_, i) => ({
     ...CURRENT_ROWS[0]!,
-    identity_key: `bulk-${String((i * 7919) % count).padStart(6, '0')}`,
+    identity_key: `sgo:${EVENT}:bulk-${String((i * 7919) % count).padStart(6, '0')}`,
     provider_participant_id: kind === 'player-prop' ? `P_${i}` : null,
     snapshot_at: new Date(Date.parse('2026-06-30T00:00:00.000Z') + i * 1000).toISOString(),
   }));
@@ -245,6 +250,20 @@ test('WORK-2026122507: an event with more than one page of either kind is return
       assert.deepEqual(times, [...times].sort((left, right) => right - left), `${kind}: newest first`);
       assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
     }
+  }
+});
+
+test('WORK-2026122851: every page of an event is read through a range of the primary key', async () => {
+  // Without both ends of the range the database reads the whole price table for each page.
+  const { client, requests } = fakeClient({ provider_offer_current: [...CURRENT_ROWS, ...bulkRows(1042)] });
+  const read = await fetchCurrentEventOffers(client, EVENT, FRESH_SINCE);
+
+  assert.equal(read.rows.length, CURRENT_ROWS.length + 1042);
+  assert.ok(requests.length > 3);
+  for (const filters of requests) {
+    const onKey = filters.filter((filter) => filter.column === 'identity_key');
+    assert.deepEqual(onKey.map((filter) => filter.op).sort(), [onKey.some((f) => f.op === 'gt') ? 'gt' : 'gte', 'lt']);
+    assert.ok(onKey.every((filter) => String(filter.value).startsWith(`sgo:${EVENT}:`)));
   }
 });
 
@@ -452,6 +471,8 @@ function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>
         is: (column: string, value: unknown) => keep((row) => (row[column] ?? null) === value),
         not: (column: string, _op: string, value: unknown) => keep((row) => (row[column] ?? null) !== value),
         gt: (column: string, value: unknown) => keep((row) => String(row[column]) > String(value)),
+        gte: (column: string, value: unknown) => keep((row) => String(row[column]) >= String(value)),
+        lt: (column: string, value: unknown) => keep((row) => String(row[column]) < String(value)),
         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
         then: (resolve: (value: unknown) => unknown) => resolve(refused ? { data: null, error: refused } : { data: rows, error: null }),
       };
@@ -477,7 +498,7 @@ async function browsedParticipants(input: {
     })),
     provider_offer_current: input.prices.map((price) => {
       const [feedId, provider] = typeof price === 'string' ? [price, 'sgo'] : price;
-      return { ...row(`${provider}-${feedId}`, 'draftkings', feedId, -110, -110, now), provider_key: provider, provider_event_id: 'evt' };
+      return { ...row(`${provider}:evt:points-all-game-ou:${feedId}:draftkings`, 'draftkings', feedId, -110, -110, now), provider_key: provider, provider_event_id: 'evt' };
     }),
     provider_entity_aliases: input.aliases.map(([feedId, { kind, ...ids }]) => ({
       provider: 'sgo', entity_kind: kind ?? 'player', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
@@ -530,9 +551,8 @@ test('WORK-2026122509: team, other and foreign ids resolve as before, whatever p
         ['team-b', 'B', 'Team B', 'team'],
         ['p-shared', 'SHARED', 'Shared', 'player'],
         ['p-both', 'BOTH', 'Both', 'player'],
-        ['p-foreign', 'FOREIGN', 'Foreign', 'player'],
       ],
-      prices: ['A', 'B', 'SHARED', 'BOTH', 'NO_KIND', 'PLAYER_NAMES_TEAM', ['FOREIGN', 'odds-api']],
+      prices: ['A', 'B', 'SHARED', 'BOTH', 'NO_KIND', 'PLAYER_NAMES_TEAM'],
       aliases: [
         ['A', { kind: 'team', participant_id: 'team-a' }],
         ['B', { kind: 'team', participant_id: 'team-b', team_id: 'team-b' }],
@@ -549,9 +569,16 @@ test('WORK-2026122509: team, other and foreign ids resolve as before, whatever p
       BOTH: [null, null],
       NO_KIND: [null, null],
       PLAYER_NAMES_TEAM: [null, null],
-      FOREIGN: [null, null],
     });
   }
+
+  // An event belongs to one provider, so another provider's price comes from an event of its own.
+  const foreign = await browsedParticipants({
+    participants: [['p-foreign', 'FOREIGN', 'Foreign', 'player']],
+    prices: [['FOREIGN', 'odds-api']],
+    aliases: [],
+  });
+  assert.deepEqual(foreign, { FOREIGN: [null, null] });
 });
 
 test('WORK-2026122507: an event with more feed ids than one URL holds still names every player', async () => {

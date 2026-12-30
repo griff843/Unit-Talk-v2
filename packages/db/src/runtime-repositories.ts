@@ -7912,11 +7912,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
   }
 
   async getEventBrowse(eventId: string): Promise<EventBrowseResult | null> {
-    const { data: event, error: eventError } = await this.client
-      .from('events')
-      .select('id,event_name,event_date,status,sport_id,external_id,metadata')
-      .eq('id', eventId)
-      .maybeSingle();
+    const [
+      { data: event, error: eventError },
+      { data: eventParticipants, error: eventParticipantsError },
+    ] = await Promise.all([
+      this.client
+        .from('events')
+        .select('id,event_name,event_date,status,sport_id,external_id,metadata')
+        .eq('id', eventId)
+        .maybeSingle(),
+      this.client
+        .from('event_participants')
+        .select('event_id,participant_id,role')
+        .eq('event_id', eventId),
+    ]);
 
     if (eventError)
       throw new Error(`Failed to load event browse: ${eventError.message}`);
@@ -7924,11 +7933,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return null;
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .eq('event_id', eventId);
     if (eventParticipantsError) {
       throw new Error(
         `Failed to load event browse participants: ${eventParticipantsError.message}`,
@@ -7939,11 +7943,11 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const participantIds = Array.from(
       new Set(eventParticipantRows.map((row) => row.participant_id as string)),
     );
-    const participantMap = await this.loadParticipantsMap(participantIds);
-    const teamMap =
-      await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const currentAssignments =
-      await this.loadCurrentAssignments(participantIds);
+    const [participantMap, teamMap, currentAssignments] = await Promise.all([
+      this.loadParticipantsMap(participantIds),
+      this.loadCanonicalTeamsByParticipantIds(participantIds),
+      this.loadCurrentAssignments(participantIds),
+    ]);
     const teamNameMap = new Map<string, string>(
       Array.from(teamMap.values()).map((team) => [team.id, team.display_name]),
     );
@@ -8606,6 +8610,26 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
   }
 
+  private async loadEntityAliases(
+    providerParticipantIds: string[],
+  ): Promise<ProviderEntityAliasRow[]> {
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
+    }
+    return entityAliasRows;
+  }
+
   private async loadEventOffers(
     providerEventId: string | null,
     participants: EventParticipantBrowseResult[],
@@ -8639,40 +8663,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const providerMarketKeys = Array.from(
       new Set(offers.map((row) => row.provider_market_key as string)),
     );
-    const { data: marketAliases, error: marketAliasesError } =
-      await this.fromUntyped('provider_market_aliases')
-        .select(
-          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
-        )
-        .in('provider_market_key', providerMarketKeys);
-    if (marketAliasesError) {
-      throw new Error(
-        `Failed to load market aliases: ${marketAliasesError.message}`,
-      );
-    }
-
-    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
-    const marketTypeIds = Array.from(
-      new Set(
-        marketAliasRows
-          .map((row) => row.market_type_id)
-          .filter(
-            (value): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-      ),
-    );
-    const { data: marketTypes, error: marketTypesError } =
-      await this.fromUntyped('market_types')
-        .select('id,display_name')
-        .in('id', marketTypeIds);
-    if (marketTypesError) {
-      throw new Error(
-        `Failed to load market types: ${marketTypesError.message}`,
-      );
-    }
-    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
-
     const providerParticipantIds = Array.from(
       new Set(
         offers
@@ -8680,21 +8670,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
-    const entityAliasRows: ProviderEntityAliasRow[] = [];
-    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
-      const { data: entityAliases, error: entityAliasesError } =
-        await this.fromUntyped('provider_entity_aliases')
-          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
-          .in('provider_entity_key', chunk);
-      if (entityAliasesError) {
-        throw new Error(
-          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
-        );
-      }
-      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
-    }
-
     const bookAliasKeys = Array.from(
       new Set(
         offers
@@ -8713,10 +8688,39 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: bookAliases, error: bookAliasesError } =
-      await this.fromUntyped('provider_book_aliases')
+    // Each of these reads depends only on the prices, so none waits for another.
+    const [
+      { data: marketAliases, error: marketAliasesError },
+      { data: bookAliases, error: bookAliasesError },
+      entityAliasRows,
+    ] = await Promise.all([
+      this.fromUntyped('provider_market_aliases')
+        .select(
+          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
+        )
+        .in('provider_market_key', providerMarketKeys),
+      this.fromUntyped('provider_book_aliases')
         .select('provider,provider_book_key,sportsbook_id')
-        .in('provider_book_key', bookAliasKeys);
+        .in('provider_book_key', bookAliasKeys),
+      this.loadEntityAliases(providerParticipantIds),
+    ]);
+    if (marketAliasesError) {
+      throw new Error(
+        `Failed to load market aliases: ${marketAliasesError.message}`,
+      );
+    }
+
+    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
+    const marketTypeIds = Array.from(
+      new Set(
+        marketAliasRows
+          .map((row) => row.market_type_id)
+          .filter(
+            (value): value is string =>
+              typeof value === 'string' && value.length > 0,
+          ),
+      ),
+    );
     if (bookAliasesError) {
       throw new Error(
         `Failed to load book aliases: ${bookAliasesError.message}`,
@@ -8734,10 +8738,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: sportsbooks, error: sportsbooksError } = await this.client
-      .from('sportsbooks')
-      .select('id,display_name')
-      .in('id', sportsbookIds);
+    const [
+      { data: marketTypes, error: marketTypesError },
+      { data: sportsbooks, error: sportsbooksError },
+    ] = await Promise.all([
+      this.fromUntyped('market_types')
+        .select('id,display_name')
+        .in('id', marketTypeIds),
+      this.client
+        .from('sportsbooks')
+        .select('id,display_name')
+        .in('id', sportsbookIds),
+    ]);
+    if (marketTypesError) {
+      throw new Error(
+        `Failed to load market types: ${marketTypesError.message}`,
+      );
+    }
+    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
     if (sportsbooksError) {
       throw new Error(
         `Failed to load sportsbooks: ${sportsbooksError.message}`,
@@ -8969,11 +8987,17 @@ const CURRENT_OFFER_ALIAS_CHUNK = 100;
 /**
  * Every current offer of one event, a page at a time. Pages follow the primary key,
  * so a price refreshed during the read can neither move between pages nor repeat.
+ *
+ * `provider_event_id` has no index, so filtering on it alone reads the whole table for
+ * every page. The key starts with provider and event (buildProviderOfferCurrentIdentityKey),
+ * so a `keyPrefix` finds the same rows through the primary key. Every market key sorts before
+ * `zzz`, in byte order and in the database's collation.
  */
 async function readCurrentEventOfferPages(
   client: UnitTalkSupabaseClient,
   providerEventId: string,
   kind: 'game-level' | 'player-prop',
+  keyPrefix: string | null,
 ): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
   const rows: CurrentOfferRow[] = [];
   let after: string | null = null;
@@ -8984,11 +9008,13 @@ async function readCurrentEventOfferPages(
       .from('provider_offer_current')
       .select('*')
       .eq('provider_event_id', providerEventId);
+    if (keyPrefix !== null) query = query.lt('identity_key', `${keyPrefix}zzz`);
+    if (after !== null) query = query.gt('identity_key', after);
+    else if (keyPrefix !== null) query = query.gte('identity_key', keyPrefix);
     query =
       kind === 'game-level'
         ? query.is('provider_participant_id', null)
         : query.not('provider_participant_id', 'is', null);
-    if (after !== null) query = query.gt('identity_key', after);
     const { data, error } = await query
       .order('identity_key', { ascending: true })
       .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
@@ -9010,10 +9036,16 @@ export async function fetchCurrentEventOffers(
   providerEventId: string,
   recentSince: string,
 ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
-  const [gameLevel, playerProps] = await Promise.all([
-    readCurrentEventOfferPages(client, providerEventId, 'game-level'),
-    readCurrentEventOfferPages(client, providerEventId, 'player-prop'),
-  ]);
+  const readBoth = (keyPrefix: string | null) =>
+    Promise.all([
+      readCurrentEventOfferPages(client, providerEventId, 'game-level', keyPrefix),
+      readCurrentEventOfferPages(client, providerEventId, 'player-prop', keyPrefix),
+    ]);
+  let [gameLevel, playerProps] = await readBoth(`sgo:${providerEventId}:`);
+  // An event belongs to one provider. With no SGO price, look for another provider's.
+  if (gameLevel.rows.length === 0 && playerProps.rows.length === 0) {
+    [gameLevel, playerProps] = await readBoth(null);
+  }
 
   // Pages arrive in key order; callers get the newest offers first.
   const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
