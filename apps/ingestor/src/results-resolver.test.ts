@@ -1410,6 +1410,24 @@ test('WORK-2026122708: a marked player who later shows as playing is reported, w
   );
 });
 
+test('a marked player who later shows as playing is reported when their props are gone', async () => {
+  const { repositories, changeRecords } = await storedBench();
+  await resolveAndInsertResults(await boxScoreGame({ score: null }), repositories);
+  const [later] = await boxScoreGame({ score: null, box: { BENCH_1_NBA: { played: 1, secondsPlayed: 300 } } });
+  assert.ok(later!.unscoredPlayerIds?.includes('BENCH_1_NBA'));
+  const withoutProps = {
+    ...later!,
+    unscoredPlayerIds: [],
+    scoredMarkets: later!.scoredMarkets.filter((market) => market.providerParticipantId !== 'BENCH_1_NBA'),
+  };
+  await resolveAndInsertResults([withoutProps], repositories);
+  const [record] = await changeRecords();
+  assert.deepEqual(
+    (record?.details as { changes: Array<Record<string, unknown>> } | undefined)?.changes.map((c) => [c.marketKey, c.stored, c.reported]),
+    [['player_did_not_play', 1, 0]],
+  );
+});
+
 test('WORK-2026122514: a player who played and scored nothing keeps real zeros', async () => {
   const { repositories, benchValue } = await storedBench();
   const summary = await resolveAndInsertResults(
