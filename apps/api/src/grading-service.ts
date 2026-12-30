@@ -17,6 +17,7 @@ import {
 } from '@unit-talk/contracts';
 import type {
   EventRow,
+  GradeResultRecord,
   PickRecord,
   RepositoryBundle,
   SettlementRecord,
@@ -45,8 +46,9 @@ import {
   readYesNoOutcome,
   YES_NO_RESULT_MARKET_KEYS,
   SPREAD_RESULT_MARKET_KEY,
+  type GradedOutcome,
 } from './graded-outcome.js';
-import { openScoreReview } from './score-dispute.js';
+import { openScoreReview, type ScoreReview } from './score-dispute.js';
 
 export { MONEYLINE_RESULT_MARKET_KEY, SPREAD_RESULT_MARKET_KEY };
 
@@ -677,6 +679,13 @@ async function executeGradingPass(
         }
         if (satOut) {
           retryState?.delete(pick.id);
+          // The stored mark is kept when the feed later shows the player playing. That is
+          // recorded as a change, and a person decides.
+          const heldReason = await reviewStoredResult(scoreReview, pick, satOut, 'void');
+          if (heldReason) {
+            details.push({ pickId: pick.id, outcome: 'skipped', reason: heldReason });
+            continue;
+          }
           gradeableRows += 1;
           details.push(
             await settlePick(
@@ -854,25 +863,9 @@ async function executeGradingPass(
         }
       }
 
-      const heldFor = await scoreReview.beforeGrading(
-        pick,
-        {
-          eventId: gameResult.event_id,
-          marketKey: gameResult.market_key,
-          participantId: gameResult.participant_id,
-          storedAt: gameResult.created_at,
-        },
-        gradedResult,
-      );
-      if (heldFor) {
-        details.push({
-          pickId: pick.id,
-          outcome: 'skipped',
-          reason:
-            heldFor === 'score-disputed'
-              ? RESULT_SCORE_DISPUTED_SKIP_REASON
-              : RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON,
-        });
+      const heldReason = await reviewStoredResult(scoreReview, pick, gameResult, gradedResult);
+      if (heldReason) {
+        details.push({ pickId: pick.id, outcome: 'skipped', reason: heldReason });
         continue;
       }
 
@@ -917,6 +910,29 @@ async function executeGradingPass(
     restricted: options.restrictToPickIds !== undefined,
     requestedPickCount: options.restrictToPickIds?.size ?? null,
   };
+}
+
+/** Why a stored result must wait for a person before it settles this pick, or null. */
+async function reviewStoredResult(
+  scoreReview: ScoreReview,
+  pick: PickRecord,
+  result: GradeResultRecord,
+  outcome: GradedOutcome | 'void',
+): Promise<string | null> {
+  const heldFor = await scoreReview.beforeGrading(
+    pick,
+    {
+      eventId: result.event_id,
+      marketKey: result.market_key,
+      participantId: result.participant_id,
+      storedAt: result.created_at,
+    },
+    outcome,
+  );
+  if (!heldFor) return null;
+  return heldFor === 'score-disputed'
+    ? RESULT_SCORE_DISPUTED_SKIP_REASON
+    : RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON;
 }
 
 /** Saves one automatic settlement and posts its notice where one is allowed. */

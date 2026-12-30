@@ -82,7 +82,7 @@ export interface ScoreReview {
       participantId: string | null;
       storedAt: string;
     },
-    outcome: GradedOutcome,
+    outcome: GradedOutcome | 'void',
   ): Promise<ScoreDispute['reason'] | null>;
   /** Every change that was read, newest first. */
   changes(): Promise<{ changes: ScoreChange[]; complete: boolean }>;

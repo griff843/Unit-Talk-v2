@@ -7022,6 +7022,8 @@ async function gradeUnplayedGame(input: {
   eventMetadata?: Record<string, unknown>;
   sides?: ReadonlyArray<'home' | 'away'>;
   results?: Array<[marketKey: string, value: number]>;
+  /** Changes the feed reported to the player's stored results before grading ran. */
+  changes?: Array<[marketKey: string, stored: number, reported: number]>;
   posted?: boolean;
 }) {
   const bet = input.bet ?? 'total';
@@ -7057,6 +7059,17 @@ async function gradeUnplayedGame(input: {
   if (input.otherGameAt) await addGame('OTHER', input.otherGameAt);
   for (const [marketKey, actualValue] of input.results ?? []) {
     await seedGameResult(repositories, { eventId: game.id, participantId: ids.player, marketKey, actualValue });
+  }
+  if (input.changes) {
+    await repositories.runs.startRun({
+      runType: 'results.score_changed',
+      details: {
+        eventId: game.id, eventName,
+        changes: input.changes.map(([marketKey, before, reported]) => ({
+          marketKey, participantId: ids.player, stored: before, reported,
+        })),
+      },
+    });
   }
   const stored = (repositories.events as unknown as { events: Map<string, typeof game> }).events;
   stored.set(game.id, { ...game, updated_at: input.updatedAt ?? '2026-12-23T12:00:00.000Z' });
@@ -7188,6 +7201,17 @@ test('WORK-2026122514: a player marked as sitting out voids the prop, and nothin
     (await gradeUnplayedGame({ bet: 'total', status: 'completed', results: [satOut] })).outcome,
     'game_result_not_found',
   );
+});
+
+test('a sat-out mark the feed has since taken back is not voided, and waits for a person', async () => {
+  const prop = {
+    bet: 'player', status: 'completed', results: [[PLAYER_DID_NOT_PLAY_RESULT_KEY, 1]] as Array<[string, number]>,
+  } as const;
+  const held = await gradeUnplayedGame({ ...prop, changes: [[PLAYER_DID_NOT_PLAY_RESULT_KEY, 1, 0]] });
+  assert.equal(held.outcome, 'result_score_disputed');
+  assert.deepEqual(held.settlements, []);
+  // A change to another of the player's results says nothing about the mark.
+  assert.equal((await gradeUnplayedGame({ ...prop, changes: [['player_rebounds_ou', 4, 5]] })).outcome, 'void');
 });
 
 test('WORK-2026122514: a posted pick is voided through its normal lifecycle', async () => {
