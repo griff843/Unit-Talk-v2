@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122561",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "app-runtime",
+  "status": "blocked",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "da16df4b4c5f65f189c51576b59d8ef5965d3a0b",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "da16df4b4c5f65f189c51576b59d8ef5965d3a0b",
+    "command": "pnpm type-check; pnpm lint; pnpm --filter @unit-talk/command-center test; r-level-check",
+    "command_center": {
+      "pass": 788,
+      "fail": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "focused_passed": 6,
+    "prior_ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52144075095"
+  },
+  "generated_at": "2026-12-28T20:00:19.000Z",
+  "source_sha256": {
+    "apps/command-center/src/app/picks/[id]/page.tsx": "3e2775f3be71d423ded808aae2f66ba1abfaedb7a1066c5dda5a35b7947b4e6b",
+    "apps/command-center/src/components/SavedOffer.tsx": "643fbbce99c95a4f6601d5238dd3f745ac1d817b1110bb69fbcd76a7d3633ced",
+    "apps/command-center/src/lib/saved-offer.test.tsx": "e565f2159e7d5d6159977692dbf0e49a9f20db7e4940bf7053380041d8cdfe65",
+    "apps/command-center/src/lib/saved-offer.ts": "2bc1574c66a59550930d6ca2fabaf0b23c083f5e8c586bd8733f7a798011a3b9"
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head_sha": "feb762a9454c4421470ebaa35ee18a7c0726e8fc",
+    "scope": "Synthetic server page only. No hosted data or live browser session.",
+    "queries": [
+      {
+        "surface": "Pick Detail",
+        "fixture": "GET /rest/v1/picks_current_state",
+        "result": "Synthetic validated Track Only pick with a 31-minute-old quote"
+      }
+    ],
+    "row_counts": [
+      {
+        "population": "synthetic picks",
+        "count": 1
+      },
+      {
+        "population": "writes",
+        "count": 0
+      }
+    ],
+    "browser_test": {
+      "viewports": [
+        "390x800",
+        "1100x800"
+      ],
+      "overflow_px": [
+        0,
+        0
+      ],
+      "sha256": {
+        "screenshot-mobile.png": "ad08caca9227c814247e2f28dbe3dea72461c17ab77f83dfcd24981dcd7e0e85",
+        "screenshot-desktop.png": "67027ae82791174d57235df632ea88394ec7fd1e3a20f2a7a6d9535caf32a6c3"
+      }
+    }
+  },
+  "verify": {
+    "status": "BLOCKED",
+    "detail": "Local static checks passed on the current source. Hosted CI, full staging verification and the operator browser proof had not run on this source when this file was written. See the PR for later results."
+  },
+  "notes": [
+    "Codex wrote the implementation. Claude took over the lane at 4fc322fc91a5fdb122dd54c69920e48a6c27e89e on 2026-12-28 and ran the static checks recorded here. The lane record keeps executor codex-cli for that reason.",
+    "model-routing.json describes only the original implementation.",
+    "The runtime_proof browser render and screenshots are from Codex on feb762a9454c4421470ebaa35ee18a7c0726e8fc. They were not repeated. All four source files are byte-identical on the current source.",
+    "The lane is parked only while it waits for the owner's merge approval. It must be un-parked and synced with main, with new checks, before merging."
+  ]
+}
