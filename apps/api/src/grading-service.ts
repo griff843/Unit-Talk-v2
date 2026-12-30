@@ -1351,6 +1351,24 @@ function readNonEmptyString(value: unknown) {
  */
 export type { SettlementRecapOutcome } from './settlement-recap-observation.js';
 
+/**
+ * WORK-2026122995: why this result must not be posted directly, or null when it may be. The
+ * worker sends a saved notice, now or when its switches open. If that can't be checked, don't
+ * post: a second copy is worse than one an operator can see is missing.
+ */
+export async function readPickNoticeOwner(
+  settlementId: string,
+  repositories: Partial<Pick<RepositoryBundle, 'pickNotices'>>,
+): Promise<{ posted: false; reason: string; failed?: true } | null> {
+  try {
+    return (await repositories.pickNotices?.ownsSettlement(settlementId))
+      ? { posted: false, reason: 'sent_as_pick_notice' }
+      : null;
+  } catch {
+    return { posted: false, reason: 'pick_notice_owner_unreadable', failed: true };
+  }
+}
+
 export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
@@ -1363,15 +1381,8 @@ export async function postSettlementRecapIfPossible(
     settlementRecord.id,
     repositories.runs,
     async () => {
-      // WORK-2026122995: the worker sends this one from its saved notice. If that can't be
-      // checked, don't post: a second copy is worse than one an operator can see is missing.
-      try {
-        if (await repositories.pickNotices?.ownsSettlement(settlementRecord.id)) {
-          return { posted: false, reason: 'sent_as_pick_notice' };
-        }
-      } catch {
-        return { posted: false, reason: 'pick_notice_owner_unreadable', failed: true };
-      }
+      const saved = await readPickNoticeOwner(settlementRecord.id, repositories);
+      if (saved) return saved;
       // WORK-2026092901 HUMAN_CAPPER_RECAP_GATE_START
       // The chokepoint for every per-pick recap, including the automated grading
       // pass, which never checked a kill switch. A recap about an authorized

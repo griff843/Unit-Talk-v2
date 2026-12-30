@@ -66,6 +66,14 @@ export function describeRecapOutcome(
     kind: 'unresolved', headline: 'Recap outcome unresolved',
     detail: `The request lost its confirmed outcome. Check Discord before retrying; ${audience} may already have received the recap.`, reason,
   };
+  if (reason === 'sent_as_pick_notice') return {
+    kind: 'unresolved', headline: 'Result message handled by the sender — not confirmed as posted yet',
+    detail: `The settlement saved what ${audience} should be told. It is sent when its delivery switches are open. The pick's Settlement recap shows the outcome; do not post it by hand.`, reason,
+  };
+  if (reason === 'pick_notice_owner_unreadable') return {
+    kind: 'unresolved', headline: 'Recap outcome unresolved',
+    detail: `Whether a result message was saved could not be read, so nothing was posted directly. Check the pick's Settlement recap before posting by hand.`, reason,
+  };
   return {
     kind: 'suppressed',
     headline: `Recap NOT posted — ${audience} ${memberVisible ? 'were' : 'was'} not told.`,
@@ -90,6 +98,8 @@ export interface RecapPredictionInput {
   isHumanCapperDelivery: boolean;
   officialPicksKilled: boolean | null;
   hasSentDelivery: boolean;
+  /** The settlement saves its result message to be sent later. Null when that can't be read. */
+  savesResultMessages: boolean | null;
 }
 
 export type RecapPrediction =
@@ -112,6 +122,22 @@ export function predictRecapDelivery(input: RecapPredictionInput): RecapPredicti
       willAttempt: false,
       kind: 'blocked',
       summary: 'No recap will post — this pick has no confirmed delivery to recap to.',
+    };
+  }
+
+  if (input.savesResultMessages === null) {
+    return {
+      willAttempt: false,
+      kind: 'unknown',
+      summary: 'Recap outcome unknown — the result message setting could not be read.',
+    };
+  }
+
+  if (input.savesResultMessages) {
+    return {
+      willAttempt: true,
+      kind: 'will-attempt',
+      summary: 'Settlement will save a result message. It is sent once its delivery switches are open, which can be after you settle. Check the recorded outcome to confirm publication.',
     };
   }
 

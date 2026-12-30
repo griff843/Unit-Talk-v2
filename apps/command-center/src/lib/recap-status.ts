@@ -6,12 +6,47 @@ export interface RecapEvidence {
   details: Record<string, unknown>;
 }
 export interface RecapStatus {
-  state: 'posted' | 'not-posted' | 'not-applicable' | 'unavailable';
+  state: 'posted' | 'waiting' | 'not-posted' | 'not-applicable' | 'unavailable';
   title: string;
   description: string;
   channel?: string;
   postedAt?: string;
   evidenceId?: string;
+}
+/** A result saved by the settlement itself, which the worker sends (WORK-2026122995). */
+export interface SavedNotice {
+  factKind: string;
+  notices: Array<{ id: number; status: string; channel_id: string; message_id: string | null; error: string | null; changed_at: string }>;
+}
+export function summarizeSavedNotice({ factKind, notices }: SavedNotice): RecapStatus {
+  if (factKind === 'repeat') return {
+    state: 'not-applicable', title: 'Nothing new to post', description: 'This settlement repeats the result members already had, so no message is owed.',
+  };
+  const notice = notices[0];
+  if (!notice || notices.length > 1) return {
+    state: 'unavailable', title: 'Recap outcome unresolved', description: 'The saved result message could not be matched to one destination.',
+  };
+  const saved = { channel: notice.channel_id, evidenceId: `pick notice ${notice.id}` };
+  if (notice.status === 'sent' && notice.message_id) return {
+    ...saved, state: 'posted', title: 'Posted', description: `Discord accepted this result as message ${notice.message_id}.`, postedAt: notice.changed_at,
+  };
+  if (notice.status === 'pending') return {
+    ...saved, state: 'waiting', title: 'Waiting to post',
+    description: `The result message is saved and has not been sent. It goes out when its delivery switches are open and the sender is running.${notice.error ? ` Last attempt: ${notice.error}.` : ''}`,
+  };
+  if (notice.status === 'sending') return {
+    ...saved, state: 'waiting', title: 'Sending', description: 'The sender took this result message and has not recorded an outcome yet. If this does not change, check the channel before sending anything by hand.',
+  };
+  if (notice.status === 'refused') return {
+    ...saved, state: 'not-posted', title: 'Not posted', description: `The result message was refused and will not be retried: ${notice.error ?? 'no reason recorded'}.`,
+  };
+  if (notice.status === 'expired') return {
+    ...saved, state: 'not-posted', title: 'Not posted', description: 'A newer result replaced this message before it was sent.',
+  };
+  return {
+    ...saved, state: 'unavailable', title: 'Recap outcome unresolved',
+    description: `Discord may have received this result message. Check the channel before sending anything by hand.${notice.error ? ` Recorded: ${notice.error}.` : ''}`,
+  };
 }
 const reasons: Record<string, string> = {
   'kill-switch-engaged': 'The delivery kill switch refused the recap.',

@@ -12,10 +12,16 @@ test('recap reads isolate the exact pick and effective settlement and refuse par
   const { getSettlementRecapStatus } = await import('./recap');
   let missingCount = false;
   let count = 0;
+  let notice = () => Response.json([]);
   globalThis.fetch = async (input, init) => {
     count++;
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.pathname === '/rest/v1/pick_notice_facts') {
+      assert.equal(url.searchParams.get('fact_key'), 'eq.settlement:correction-2');
+      assert.equal(url.searchParams.get('pick_id'), 'eq.pick-1');
+      return notice();
+    }
     assert.equal(url.pathname, '/rest/v1/system_runs');
     assert.equal(url.searchParams.get('run_type'), 'eq.recap.post');
     assert.equal(url.searchParams.get('details->>recapKind'), 'eq.settlement-pick');
@@ -27,9 +33,19 @@ test('recap reads isolate the exact pick and effective settlement and refuse par
   try {
     const outcome = await read();
     assert.equal(outcome.state, 'posted');
-    assert.equal(count, 1);
+    assert.equal(count, 2);
     missingCount = true;
     await assert.rejects(read(), /authoritative count unavailable/);
+    missingCount = false;
+
+    // The settlement's saved message decides, whatever its run record says.
+    notice = () => Response.json([{ kind: 'result', pick_notices: [{ id: 1, status: 'pending', channel_id: '9', message_id: null, error: null, changed_at: '2026-12-30T20:00:00Z' }] }]);
+    assert.equal((await read()).state, 'waiting');
+    // Before the tables exist there is nothing saved; any other failure is not read as "nothing saved".
+    notice = () => Response.json({ code: 'PGRST205', message: 'no table' }, { status: 404 });
+    assert.equal((await read()).state, 'posted');
+    notice = () => Response.json({ code: '42501', message: 'denied' }, { status: 403 });
+    await assert.rejects(read(), /could not be read/);
   } finally {
     globalThis.fetch = originalFetch;
     if (oldToken === undefined) delete process.env.COMMAND_CENTER_AUTH_TOKEN; else process.env.COMMAND_CENTER_AUTH_TOKEN = oldToken;
