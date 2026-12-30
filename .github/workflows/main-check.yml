@@ -1,0 +1,61 @@
+name: Main check
+
+# Pull requests merge without first being brought up to date with main, so two of them can
+# pass alone and fail together. This runs the static checks on every commit of main and shows
+# such a pair within minutes. ephemeral-db-proof.yml does the same for the database, and
+# deploy.yml runs or requires both before it touches the server.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Every commit gets its own answer.
+  group: main-check-${{ github.sha }}
+
+jobs:
+  static:
+    name: Lint, types, build and tests on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Write CI local env
+        run: |
+          cat <<'EOF' > local.env
+          NODE_ENV=development
+          UNIT_TALK_APP_ENV=ci
+          COMMAND_CENTER_AUTH_TOKEN=ci-command-center-token
+          AUTH_SECRET=ci-auth-secret
+          NEXTAUTH_SECRET=ci-nextauth-secret
+          LINEAR_API_TOKEN=
+          LINEAR_TEAM_ID=
+          NOTION_TOKEN=
+          SLACK_BOT_TOKEN=
+          SLACK_SIGNING_SECRET=
+          UNIT_TALK_API_RUNTIME_MODE=fail_open
+          UNIT_TALK_JWT_SECRET=ci-static-not-a-real-secret
+          # Deliberately empty DB values for credential-free checks.
+          SUPABASE_URL=
+          SUPABASE_ANON_KEY=
+          SUPABASE_SERVICE_ROLE_KEY=
+          DISCORD_BOT_TOKEN=
+          DISCORD_GUILD_ID=
+          DISCORD_ANNOUNCEMENT_CHANNEL_ID=
+          OPENAI_API_KEY=
+          EOF
+      - run: pnpm verify:static
+      - run: pnpm test:command-center

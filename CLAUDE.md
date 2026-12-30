@@ -79,7 +79,7 @@ Before writing SQL against Supabase, read `packages/db/src/database.types.ts` (o
 
 Wait on CI or merges with a background `Monitor` until-loop or `ScheduleWakeup`, not `sleep`-then-poll (the harness blocks that). Extend `.github/workflows/track-a-monitor.yml` rather than adding an ad hoc cron.
 
-Update a branch from `main` and merge pull requests with ordinary git and GitHub. GitHub refuses a merge that is behind `main` or not green. Never merge with `--admin`.
+Merge pull requests with ordinary git and GitHub, never with `--admin`. Bring a branch up to date with `main` only when GitHub asks for it or the two conflict: a new commit needs a new review. `main` is checked again after every merge (`Main check` and `Ephemeral DB proof`). If either is red, fixing `main` comes first.
 
 ---
 
