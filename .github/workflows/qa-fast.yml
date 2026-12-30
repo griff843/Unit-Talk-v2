@@ -9,6 +9,9 @@ on:
       - 'apps/smart-form/**'
       - 'apps/qa-agent/**'
 
+permissions:
+  contents: read
+
 jobs:
   qa-fast:
     runs-on: ubuntu-24.04
