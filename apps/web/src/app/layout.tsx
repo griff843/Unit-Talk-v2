@@ -3,7 +3,16 @@ import { PublicFooter } from '@/components/PublicFooter';
 import { PublicHeader } from '@/components/PublicHeader';
 import { BRAND, PAGE_TITLES, SITE_URL } from '@/lib/site-config';
 import { pageMetadata } from '@/lib/site-metadata';
+import localFont from 'next/font/local';
 import './globals.css';
+
+/** The typeface of our pick, result and recap cards. */
+const display = localFont({
+  src: '../../../../packages/presentation-cards/fonts/BarlowCondensed-Bold.ttf',
+  weight: '700',
+  variable: '--ut-font-display',
+});
+
 export const metadata: Metadata = {
   ...pageMetadata(PAGE_TITLES.home, BRAND.description, '/'),
   metadataBase: new URL(SITE_URL),
@@ -31,7 +40,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" className={display.variable}>
       <body className="flex min-h-screen flex-col antialiased">
         <a
           href="#main-content"

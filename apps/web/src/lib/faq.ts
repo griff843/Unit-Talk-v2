@@ -3,7 +3,7 @@ export const FAQ_ITEMS = [
     id: 'about',
     question: 'What is Unit Talk?',
     answer:
-      'Unit Talk is a sports-betting intelligence and pick-tracking product built around official capper picks, complete settled results and a Discord community. This website explains membership; checkout and the public results archive are unavailable here.',
+      'Unit Talk is a sports-betting intelligence and pick-tracking product built around official capper picks, complete settled results and a Discord community.',
   },
   {
     id: 'sportsbook',
@@ -27,7 +27,7 @@ export const FAQ_ITEMS = [
     id: 'free',
     question: 'What can Free members see?',
     answer:
-      'Free includes the complete settled official-pick record, recaps and corrections, plus capper records, units and ROI where supported. It excludes active paid official picks before settlement and premium real-time alerts. The public archive is not connected to this website yet.',
+      'Free includes the complete settled official-pick record, recaps and corrections, plus capper records, units and ROI where supported. It excludes active paid official picks before settlement and premium real-time alerts.',
   },
   {
     id: 'trial',
@@ -69,13 +69,13 @@ export const FAQ_ITEMS = [
     id: 'losses',
     question: 'Are losing picks shown?',
     answer:
-      'The transparency policy includes every settled official pick: wins, losses, pushes and voids. Losses may not be omitted to improve the record. No verified public results feed is connected to this site, so no performance statistics are displayed.',
+      'Yes. The record includes every settled official pick: wins, losses, pushes and voids. A pick is never removed because it lost.',
   },
   {
     id: 'corrections',
     question: 'How are corrections handled?',
     answer:
-      'Corrections preserve the original record and disclose the change and its history. A correction does not silently replace or erase a settled result.',
+      'The pick shows the corrected result and says what it was before. A result is never changed in silence.',
   },
   {
     id: 'discord',
