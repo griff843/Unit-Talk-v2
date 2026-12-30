@@ -2463,12 +2463,6 @@ const BRIEF_SECTION_ROUTES: readonly {
     matches: scope =>
       scope.some(file => /^(?:apps\/ingestor|packages\/intelligence)/u.test(file)),
   },
-  {
-    sections: [18],
-    matches: (scope, laneType) =>
-      laneType === 'verification' ||
-      scope.some(file => /(?:^|\/)(?:proof|verification)(?:\/|\.|-)/u.test(file)),
-  },
 ];
 
 interface ParsedBriefSection {

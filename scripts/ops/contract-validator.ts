@@ -17,12 +17,7 @@ export type ClaudeModel = (typeof VALID_MODELS)[number];
 
 export const GOVERNANCE_FORBIDDEN_TOOLS = ['Edit', 'Write', 'Agent'] as const;
 
-export const KNOWN_GOVERNANCE_AGENTS = [
-  'codex-return-reviewer',
-  'db-proof-reviewer',
-  'lane-reconciler',
-  'pr-risk-reviewer',
-] as const;
+export const KNOWN_GOVERNANCE_AGENTS = ['ci-triage'] as const;
 
 export const SKILL_CATEGORIES = [
   'implementation',

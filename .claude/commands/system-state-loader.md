@@ -1,40 +1,16 @@
 ---
-description: "Use when the injected system state looks stale or missing and you need lanes, queue and runtime state reloaded."
+description: "Use after a restart or lost context, when you need to know what is merged, in progress and live before acting."
 ---
 
 # /system-state-loader
 
-Load current system state before acting. Run at session start and after `/clear`. Never assume state from memory.
+Read the current state. Never assume it from memory.
 
----
+1. Your own work: `git status --short --branch`, then `git fetch origin main` and `git log --oneline HEAD..origin/main`.
+2. Work in progress: the open pull requests on GitHub, and whether any touches the same files.
+3. What is next and what is on hold: `docs/mission/plan.md`, checked against 1 and 2.
+4. Only when the task depends on what is running: the last successful `Deploy` run and its commit, then `/operator-runbook`. Merged does not mean deployed.
 
-## Steps
+`docs/06_status/` holds dated snapshots and history. Live evidence wins over it.
 
-1. **Run ops:brief** — get lane health, Linear queue, runtime status:
-   ```bash
-   pnpm ops:brief
-   ```
-   If active Codex lanes exist: `pnpm codex:status`
-
-2. **Read Linear queue** — via `pnpm linear:work` or Linear MCP. Note Ready, In Progress, In Review issues.
-
-3. **Reconcile** — for each In Progress/In Review issue:
-   - PR merged → mark Done
-   - Branch stale/abandoned → mark blocked
-   - Code on main already → mark Done
-   ```bash
-   pnpm github:current
-   ```
-
-4. **Read program status** — `docs/mission/plan.md` (live, reconciled against GitHub and runtime) and `docs/06_status/CURRENT_STATE.md` (a dated snapshot; check its "Last verified" line, and let live evidence override it). Identify active milestone, open risks, live routing. `PROGRAM_STATUS.md` is superseded audit history, not a status source.
-
-5. **Answer three questions before touching code:**
-   - What milestone is active?
-   - What issues are executable now?
-   - What is blocked and why?
-
-## Decision
-
-**Proceed** when milestone is clear, executable issues exist, no stale conflicts.
-
-**Stop** when Linear conflicts with repo truth, milestone is unclear, baseline is red, or a T1 issue has no contract.
+Start when you can name the task, its branch and what would show it works. If the plan and GitHub disagree, say so and go by GitHub.
