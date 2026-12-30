@@ -786,3 +786,179 @@ test(
     }
   },
 );
+
+test(
+  'WORK-2026122591 live: each fighter has a price, and a listed or unlisted fight saves Track Only',
+  { skip, timeout: 120_000 },
+  async () => {
+    const environment = loadEnvironment();
+    assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
+    assert.ok(
+      isApprovedLiveProofTarget(environment.SUPABASE_URL ?? '', process.env),
+      'refusing any target other than approved staging or an opted-in disposable database',
+    );
+    const form = require('../../smart-form/lib/form-utils.ts') as {
+      buildSubmissionPayload: (values: Record<string, unknown>, context: Record<string, unknown>) => Record<string, unknown>;
+      easternDateIso: (now: Date) => string;
+    };
+    const quotes = require('../../smart-form/lib/offer-quote.ts') as {
+      buildOfferQuote: (offer: BrowseOffer, side: string) => SavedQuote;
+    };
+    const connection = createServiceRoleDatabaseConnectionConfig(environment);
+    const client = createDatabaseClientFromConnection(connection);
+    const repositories = createDatabaseRepositoryBundle(connection);
+    const run = `work2591-${fixtureRun}-${randomUUID().slice(0, 8)}`.toLowerCase();
+    const externalId = `${run}-event`;
+    const now = Date.now();
+    const snapshotAt = new Date(now - 60_000).toISOString();
+    const gameDate = form.easternDateIso(new Date(now));
+    const eventName = `Away ${run} @ Home ${run}`;
+    const participantIds: string[] = [];
+    let eventId: string | null = null;
+
+    try {
+      const capper = await client.from('cappers').upsert({ id: run, display_name: `Proof capper ${run}`, active: true });
+      assert.equal(capper.error, null);
+      const event = await repositories.events.upsertByExternalId({
+        externalId,
+        sportId: 'MMA',
+        eventName,
+        eventDate: gameDate,
+        status: 'scheduled',
+        metadata: { starts_at: new Date(now + 60 * 60_000).toISOString() },
+      });
+      eventId = event.id;
+      const saveFighter = async (name: string) => {
+        const displayName = `${name} ${run}`;
+        const { id } = await repositories.participants.upsertByExternalId({
+          externalId: `${run}-${name.toLowerCase()}`,
+          displayName,
+          participantType: 'player',
+          sport: 'MMA',
+          league: 'UFC',
+          metadata: {},
+        });
+        participantIds.push(id);
+        return { participantId: id, displayName, participantType: 'player', teamId: null };
+      };
+      const home = await saveFighter('Home');
+      const away = await saveFighter('Away');
+      const unlisted = await saveFighter('Unlisted');
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId: home.participantId, role: 'home' });
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId: away.participantId, role: 'away' });
+      await repositories.providerOffers.upsertBatch([
+        {
+          providerKey: 'sgo',
+          providerEventId: externalId,
+          providerMarketKey: 'points-all-game-ml',
+          providerParticipantId: null,
+          sportKey: 'UFC',
+          line: null,
+          overOdds: -150,
+          underOdds: 130,
+          devigMode: 'PAIRED',
+          isOpening: false,
+          isClosing: false,
+          snapshotAt,
+          idempotencyKey: `sgo:${externalId}:ml:${snapshotAt}:draftkings`,
+          bookmakerKey: 'draftkings',
+        },
+      ]);
+
+      const browsed = await repositories.referenceData.getEventBrowse(event.id);
+      assert.deepEqual(
+        browsed?.offers.map((offer) => [offer.participantId, offer.overOdds]).sort((a, b) => Number(a[1]) - Number(b[1])),
+        [[home.participantId, -150], [away.participantId, 130]],
+      );
+
+      const save = async (picked: typeof home, opponent: typeof home, listed: boolean) => {
+        const fightName = listed ? eventName : `${picked.displayName} @ ${opponent.displayName}`;
+        const offer = listed ? browsed?.offers.find((row) => row.participantId === picked.participantId) : undefined;
+        const quote = offer ? quotes.buildOfferQuote(offer, 'side') : null;
+        const payload = form.buildSubmissionPayload(
+          {
+            sport: 'MMA',
+            marketType: 'moneyline',
+            eventName: fightName,
+            gameDate,
+            capper: run,
+            units: 1,
+            capperConviction: 7,
+            trackOnly: true,
+            odds: quote?.odds ?? 120,
+            sportsbook: 'draftkings',
+            team: picked.displayName,
+            playerName: '',
+          },
+          {
+            submissionMode: quote ? 'live-offer' : 'manual',
+            eventId: listed ? event.id : null,
+            teamId: picked.participantId,
+            playerId: null,
+            pickedSideIsPlayer: true,
+            canonicalMarketTypeId: 'moneyline',
+            sportsbookId: 'draftkings',
+            selectedOffer: quote,
+            distributionMode: 'track-only',
+            participantResolution: {
+              resolution: 'canonical',
+              sportId: 'MMA',
+              eventId: listed ? event.id : null,
+              eventName: fightName,
+              away: listed ? away : picked,
+              home: listed ? home : opponent,
+              team: null,
+              player: picked,
+            },
+          },
+        );
+        const response = await handleSubmitPick(
+          { body: payload, auth: { role: 'capper', capperId: run, identity: run } },
+          repositories,
+        );
+        assert.equal(response.status, 201, JSON.stringify(response.body));
+        assert.ok(response.body.ok);
+        if (!response.body.ok) return;
+        const saved = await client.from('picks').select('selection,odds,metadata').eq('id', response.body.data.pickId).single();
+        assert.equal(saved.error, null);
+        const metadata = saved.data!.metadata as Record<string, unknown>;
+        assert.equal(saved.data!.selection, picked.displayName);
+        assert.equal(Number(saved.data!.odds), quote?.odds ?? 120);
+        assert.equal(metadata['participantId'], picked.participantId);
+        assert.equal(metadata['teamId'] ?? null, null, 'a fighter is never saved as a team');
+        const outbox = await client.from('distribution_outbox').select('id').eq('pick_id', response.body.data.pickId);
+        assert.equal(outbox.error, null);
+        assert.equal(outbox.data?.length, 0, 'a Track Only pick queues no delivery');
+      };
+      await save(away, home, true);
+      await save(unlisted, home, false);
+
+      // WORK-2026122842: once the event is over, its minute-old price is no longer a current one.
+      const finished = await client.from('events').update({ status: 'completed' }).eq('id', event.id);
+      assert.equal(finished.error, null);
+      const afterEnd = await repositories.referenceData.getEventBrowse(event.id);
+      assert.deepEqual(afterEnd?.offers, [], 'a finished event shows no current price');
+      assert.equal(browsed?.offersState?.status, 'fresh');
+      assert.equal(afterEnd?.offersState?.status, 'stale');
+    } finally {
+      // Picks stay, like every other live proof. Everything a capper could browse is removed.
+      const cleanup = [
+        await client
+          .from('provider_offer_history')
+          .delete()
+          .eq('provider_event_id', externalId)
+          .gte('snapshot_at', new Date(now - 10 * 60_000).toISOString())
+          .lte('snapshot_at', new Date(now + 60_000).toISOString()),
+        await client.from('provider_offer_current').delete().eq('provider_event_id', externalId),
+        ...(eventId
+          ? [
+              await client.from('event_participants').delete().eq('event_id', eventId),
+              await client.from('events').delete().eq('id', eventId),
+            ]
+          : []),
+        ...(participantIds.length > 0 ? [await client.from('participants').delete().in('id', participantIds)] : []),
+      ];
+      for (const removed of cleanup) assert.equal(removed.error, null, `cleanup failed: ${removed.error?.message}`);
+    }
+  },
+);

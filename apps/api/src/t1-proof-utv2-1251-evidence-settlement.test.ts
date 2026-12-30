@@ -259,7 +259,10 @@ async function restPatch(path: string, body: unknown): Promise<void> {
 }
 
 /** Creates a pick in exactly the state isEvidencePlanePick admits: validated + Track Only. */
-async function createValidatedTrackOnlyPick(label: string): Promise<string> {
+async function createValidatedTrackOnlyPick(
+  label: string,
+  metadata: Record<string, unknown> = {},
+): Promise<string> {
   const runId = randomUUID();
   const payload: SubmissionPayload = {
     source: 'api',
@@ -273,6 +276,7 @@ async function createValidatedTrackOnlyPick(label: string): Promise<string> {
       distributionMode: 'track-only',
       proof_run: RUN_ID,
       proof_issue: 'UTV2-1861',
+      ...metadata,
     },
   };
   const response = await submitPickController(payload, repositories);
@@ -353,6 +357,26 @@ test(
     assert.equal(settlementRows.length, 1, 'exactly one settlement record must be visible');
     assert.equal(settlementRows[0]!.result, 'win');
     assert.equal(settlementRows[0]!.source, 'grading');
+  },
+);
+
+test(
+  'WORK-2026121530: the database keeps a stale-data pick as estimated and a fresh one as confirmed',
+  { skip: skipReason },
+  async () => {
+    for (const [freshness, expected] of [['stale', 'estimated'], ['fresh', 'confirmed']] as const) {
+      const pickId = await createValidatedTrackOnlyPick(`FRESHNESS ${freshness}`, { data_freshness: freshness });
+      await recordEvidenceSettlement(
+        pickId,
+        'win',
+        { actualValue: 27, marketKey: 'nba-spread', eventId: randomUUID(), gameResultId: randomUUID() },
+        repositories,
+      );
+      const rows = await restQuery<{ confidence: string; result: string }>(
+        `settlement_records?pick_id=eq.${pickId}&select=confidence,result`,
+      );
+      assert.deepEqual(rows, [{ confidence: expected, result: 'win' }], freshness);
+    }
   },
 );
 

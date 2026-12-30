@@ -21,7 +21,11 @@ import {
   createLokiLogWriter,
   type RuntimeTruthReport,
 } from '@unit-talk/observability';
-import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
+import {
+  DEFAULT_RESULTS_CATCH_UP_HOURS,
+  parseConfiguredLeagues,
+  runIngestorCycles,
+} from './ingestor-runner.js';
 import { LineDropAlerter } from './line-drop-alerter.js';
 import {
   resolveHeartbeatFile,
@@ -77,6 +81,12 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
   const resultsLookbackHours = parsePositiveInt(
     env.UNIT_TALK_INGESTOR_RESULTS_LOOKBACK_HOURS,
     48,
+  );
+  // Unset means 7 days, so no deploy setting is needed; 0 turns catch-up off. The runner
+  // never goes below the lookback and caps it at 14 days.
+  const resultsCatchUpHours = parsePositiveInt(
+    env.UNIT_TALK_INGESTOR_RESULTS_CATCH_UP_HOURS,
+    DEFAULT_RESULTS_CATCH_UP_HOURS,
   );
   const resultsMaxFetchMs = parsePositiveInt(
     env.UNIT_TALK_INGESTOR_RESULTS_MAX_FETCH_MS,
@@ -153,6 +163,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       autorun,
       skipResults,
       resultsLookbackHours,
+      resultsCatchUpHours,
       resultsMaxFetchMs,
       schedulerConfig,
       pinnacleOnlyPeak,
@@ -193,6 +204,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       autorun,
       skipResults,
       resultsLookbackHours,
+      resultsCatchUpHours,
       resultsMaxFetchMs,
       schedulerConfig,
       pinnacleOnlyPeak,
@@ -227,6 +239,7 @@ export function createIngestorRuntimeSummary() {
     autorun: runtime.autorun,
     skipResults: runtime.skipResults,
     resultsLookbackHours: runtime.resultsLookbackHours,
+    resultsCatchUpHours: runtime.resultsCatchUpHours,
     providerOfferStagingMode: runtime.providerOfferStagingMode,
     providerDbWritePolicy: runtime.providerDbWritePolicy,
     providerPayloadArchivePolicy: runtime.providerPayloadArchivePolicy,
@@ -641,6 +654,7 @@ if (runtime.autorun) {
         maxCycles: runtime.maxCycles ?? Number.POSITIVE_INFINITY,
         skipResults: runtime.skipResults,
         resultsLookbackHours: runtime.resultsLookbackHours,
+        resultsCatchUpHours: runtime.resultsCatchUpHours,
         resultsMaxFetchMs: runtime.resultsMaxFetchMs,
         pollIntervalMs: runtime.pollIntervalMs,
         // Hard per-league wall-clock bound so a single league (e.g. MLB full slate)
