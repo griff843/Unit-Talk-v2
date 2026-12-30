@@ -1,24 +1,22 @@
 /**
  * UTV2-678: Monetization Controls Proof Script
  *
- * Checks the P0 monetization controls. Every verdict comes from a check made in
- * this run; anything the run does not check is listed under `not_checked`.
+ * Checks our own access rules only. Whop owns payment, trial end, renewal,
+ * cancellation, and adding and removing paid Discord roles
+ * (WHOP_MEMBERSHIP_LIFECYCLE_CONTRACT.md §1). This script does not model or
+ * verify any of that. Every verdict comes from a check made in this run;
+ * anything the run does not check is listed under `not_checked`.
  *   1. Customer tier access rules match the membership contract
- *   2. Trial transitions are correct
- *   3. Discord bot role gates agree with the customer tier access rules
- *   4. Staff role capabilities are unchanged (partial by design)
- *   5. Stored member tier rows are internally consistent (partial by design)
+ *   2. Discord bot role gates agree with the customer tier access rules
+ *   3. Staff role capabilities are unchanged (partial by design)
+ *   4. Stored member tier rows are internally consistent (partial by design)
  *
  * Read-only against the database. Exits 1 when any check fails.
  *
  * Usage: npx tsx scripts/ops/monetization-proof.ts
  */
 
-import {
-  evaluateTierTransition,
-  hasAccess,
-  type AccessSurface,
-} from '@unit-talk/domain';
+import { hasAccess, type AccessSurface } from '@unit-talk/domain';
 import { memberTiers, type MemberTier } from '@unit-talk/contracts';
 import { loadEnvironment } from '@unit-talk/config';
 import {
@@ -68,18 +66,6 @@ const EXPECTED_ACCESS: Record<MemberTier, readonly AccessSurface[]> = {
   operator: SURFACES,
 };
 
-const EXPECTED_TRIAL_TRANSITIONS: ReadonlyArray<{
-  from: MemberTier;
-  to: MemberTier;
-  reason: string | null;
-}> = [
-  { from: 'free', to: 'trial', reason: 'trial_start' },
-  { from: 'trial', to: 'free', reason: 'trial_expired' },
-  { from: 'trial', to: 'vip', reason: 'trial_converted' },
-  { from: 'trial', to: 'vip-plus', reason: 'trial_converted' },
-  { from: 'trial', to: 'capper', reason: null },
-];
-
 const MAX_TIER_ROWS = 1000;
 
 function compareAccess(tiers: readonly MemberTier[]): {
@@ -110,7 +96,9 @@ function proveCustomerTierAccess(): ProofResult {
       authority_doc: 'docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md §4',
     },
     failures,
-    not_checked: [],
+    not_checked: [
+      'What Whop does: whether a purchase gives the right role, a trial really ends, or a role is removed',
+    ],
   };
 }
 
@@ -123,27 +111,6 @@ function proveStaffCapabilities(): ProofResult {
     failures,
     not_checked: [
       'Whether a staff role should hold these surfaces: DISCORD_SERVER_ARCHITECTURE_CONTRACT.md §3 requires a Capper to have an independent entitlement outside the professional workspace',
-    ],
-  };
-}
-
-function proveTrialTransitions(): ProofResult {
-  const failures: string[] = [];
-  const transitions: Record<string, string> = {};
-  for (const { from, to, reason } of EXPECTED_TRIAL_TRANSITIONS) {
-    const result = evaluateTierTransition(from, to);
-    transitions[`${from}→${to}`] = result.allowed ? `allowed (${result.reason})` : 'rejected';
-    if (result.allowed !== (reason !== null) || result.reason !== reason) {
-      failures.push(`${from}→${to}: expected ${reason ?? 'rejected'}, got ${result.reason ?? 'rejected'}`);
-    }
-  }
-  return {
-    control: 'Trial transitions are correct',
-    verdict: failures.length === 0 ? 'PROVEN' : 'UNPROVEN',
-    evidence: { transitions },
-    failures,
-    not_checked: [
-      'Whether a trial really ends: Whop owns trial end and Discord role removal',
     ],
   };
 }
@@ -228,7 +195,7 @@ async function proveStoredTiers(): Promise<ProofResult> {
     failures,
     not_checked: [
       'Whether stored tiers match live Discord roles or Whop memberships',
-      'Whether tier writes follow evaluateTierTransition()',
+      'Member access: commands read the live Discord role, and these rows are only a records copy',
     ],
   };
 }
@@ -238,7 +205,6 @@ async function main(): Promise<void> {
 
   const proofs = [
     proveCustomerTierAccess(),
-    proveTrialTransitions(),
     proveBotRoleGates(),
     proveStaffCapabilities(),
     await proveStoredTiers(),
