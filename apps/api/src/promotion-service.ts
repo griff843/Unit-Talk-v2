@@ -212,6 +212,7 @@ async function tryPromotionTimeRealEdgeRecovery(
       confidence: pick.confidence,
       marketKey: pick.market,
       selection: pick.selection,
+      line: pick.line ?? null,
       submittedOdds: pick.odds,
       providerOffers,
       // UTV2-1898: re-derive under the scope the pick was submitted with. A

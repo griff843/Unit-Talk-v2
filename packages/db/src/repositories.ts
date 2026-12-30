@@ -720,6 +720,12 @@ export interface ScopedProviderOfferLookup {
    * `undefined` is not admissible.
    */
   providerParticipantId: string | null;
+  /**
+   * The pick's line. Books quote the same market at different lines, and a
+   * price at another line says nothing about this pick. `null` matches only
+   * offers that carry no line, such as a moneyline.
+   */
+  line: number | null;
   /** Restrict to one book/provider when set. */
   providerKey?: string | undefined;
 }

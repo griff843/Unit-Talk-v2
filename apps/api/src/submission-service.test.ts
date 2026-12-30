@@ -10,7 +10,7 @@ import {
   exclusiveInsightsPromotionPolicy,
 } from '@unit-talk/domain';
 import { handleSubmitPick } from './handlers/index.js';
-import { applyPromotionOverride, checkExposureGate } from './promotion-service.js';
+import { applyPromotionOverride, checkExposureGate, enrichPickAtPromotionTime } from './promotion-service.js';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
 import { enqueueDistributionWork, isGovernanceBrakeSource } from './distribution-service.js';
 import {
@@ -664,6 +664,7 @@ test('processSubmission attaches deviggingResult when a matching market offer ex
       source: 'api',
       market: 'NBA assists',
       selection: 'Player Over 7.5',
+      line: 7.5,
       // UTV2-1898: the scope the seeded offer must match on.
       metadata: {
         sport: 'NBA',
@@ -721,6 +722,7 @@ test('processSubmission resolves deviggingResult via SGO alias when canonical ke
       source: 'api',
       market: 'player_assists_ou', // canonical — must be resolved via alias
       selection: 'Player Over 6.5',
+      line: 6.5,
       odds: 150, // positive odds → positive Kelly edge so has_edge=true
       confidence: 0.6,
       // UTV2-1898: the scope the seeded offer must match on.
@@ -837,6 +839,7 @@ test('processSubmission uses single non-SGO book before confidence-delta fallbac
       source: 'api',
       market: 'NBA assists',
       selection: 'Player Over 7.5',
+      line: 7.5,
       odds: 150,
       confidence: 0.60,
       // UTV2-1898: the scope the seeded offer must match on.
@@ -884,6 +887,7 @@ test('processSubmission attaches kellySizing when deviggingResult exists and odd
       source: 'api',
       market: 'NBA assists',
       selection: 'Player Over 7.5',
+      line: 7.5,
       odds: 150,
       // UTV2-1898: the scope the seeded offer must match on.
       metadata: {
@@ -904,6 +908,149 @@ test('processSubmission attaches kellySizing when deviggingResult exists and odd
   assert.equal(kellySizing?.recommended_fraction, 0.041667);
   assert.equal(kellySizing?.recommended_units, 41.67);
 });
+
+test('an under written the way Smart Form writes it is priced from the under side', async () => {
+  // The first live threes prop: under 2.5, with the over at +100 and the under at -132.
+  const submit = async (selection: string) => {
+    const repositories = createInMemoryRepositoryBundle();
+    await repositories.providerOffers.upsertBatch([
+      {
+        providerKey: 'sgo',
+        providerEventId: 'evt-1',
+        providerMarketKey: 'assists-all-game-ou',
+        providerParticipantId: 'nba-player-assists',
+        sportKey: 'NBA',
+        line: 2.5,
+        overOdds: 100,
+        underOdds: -132,
+        devigMode: 'PAIRED',
+        isOpening: false,
+        isClosing: false,
+        snapshotAt: OFFER_NEW_AT,
+        idempotencyKey: 'offer-under',
+        bookmakerKey: null,
+      },
+      {
+        // Another book, same moment, different line: never this pick's price.
+        providerKey: 'sgo',
+        providerEventId: 'evt-1',
+        providerMarketKey: 'assists-all-game-ou',
+        providerParticipantId: 'nba-player-assists',
+        sportKey: 'NBA',
+        line: 3.5,
+        overOdds: 220,
+        underOdds: -280,
+        devigMode: 'PAIRED',
+        isOpening: false,
+        isClosing: false,
+        snapshotAt: OFFER_NEW_AT,
+        idempotencyKey: 'offer-other-line',
+        bookmakerKey: 'draftkings',
+      },
+    ]);
+    const result = await processSubmission(
+      {
+        source: 'api',
+        market: 'NBA assists',
+        selection,
+        line: 2.5,
+        odds: -140,
+        confidence: 0.8,
+        metadata: { sport: 'NBA', providerEventId: 'evt-1', providerParticipantId: 'nba-player-assists' },
+      },
+      repositories,
+    );
+    const metadata = result.pick.metadata as Record<string, unknown>;
+    return {
+      fair: Number((metadata.marketProbability as number).toFixed(4)),
+      edge: Number((metadata.realEdge as number).toFixed(4)),
+      rawKelly: Number(((metadata.kellySizing as Record<string, number>).raw_kelly ?? NaN).toFixed(4)),
+    };
+  };
+
+  const under = { fair: 0.5323, edge: 0.2677, rawKelly: -0.1226 };
+  assert.deepEqual(await submit('Test Player Threes U 2.5'), under);
+  assert.deepEqual(await submit('Test Player Threes Under 2.5'), under);
+  const over = { fair: 0.4677, edge: 0.3323, rawKelly: -0.2774 };
+  assert.deepEqual(await submit('Test Player Threes O 2.5'), over);
+  // A letter in a name is not a side.
+  assert.deepEqual(await submit('Jordan U. Smith Threes O 2.5'), over);
+});
+
+for (const { name, market, participant, prefix } of [
+  { name: 'a player prop', market: 'player_points_ou', participant: 'player-1', prefix: 'Jalen Brunson Points ' },
+  { name: 'a full-game total', market: 'game_total_ou', participant: null, prefix: '' },
+  { name: 'a team total', market: 'team_total_ou', participant: 'team-1', prefix: 'Knicks ' },
+  { name: 'a first-half total', market: '1h_total_ou', participant: null, prefix: '' },
+  { name: 'a first-quarter total', market: '1q_total_ou', participant: null, prefix: '' },
+]) {
+  test(`${name} is priced from its own side at submission, in Kelly and at promotion, however it is written`, async () => {
+    const price = async (side: string) => {
+      const repositories = createInMemoryRepositoryBundle();
+      await repositories.providerOffers.upsertBatch([
+        {
+          providerKey: 'sgo',
+          providerEventId: 'evt-1',
+          providerMarketKey: market,
+          providerParticipantId: participant,
+          sportKey: 'NBA',
+          line: 110.5,
+          overOdds: 100,
+          underOdds: -132,
+          devigMode: 'PAIRED',
+          isOpening: false,
+          isClosing: false,
+          snapshotAt: new Date().toISOString(),
+          idempotencyKey: 'offer-side-matrix',
+          bookmakerKey: null,
+        },
+      ]);
+      const { pick } = await processSubmission(
+        {
+          source: 'api',
+          market,
+          selection: `${prefix}${side} 110.5`,
+          line: 110.5,
+          odds: 120,
+          confidence: 0.6,
+          metadata: {
+            sport: 'NBA',
+            providerEventId: 'evt-1',
+            ...(participant ? { providerParticipantId: participant } : {}),
+          },
+        },
+        repositories,
+      );
+      const metadata = pick.metadata as Record<string, unknown>;
+      // A pick that was saved before its market had a price gets its edge at promotion instead.
+      const promoted = await enrichPickAtPromotionTime(
+        {
+          ...pick,
+          metadata: { edgeScope: metadata.edgeScope, domainAnalysis: { impliedProbability: 0.4545 } },
+        },
+        repositories.providerOffers,
+      );
+      const round = (value: unknown) => (typeof value === 'number' ? Number(value.toFixed(4)) : null);
+      return {
+        source: metadata.realEdgeSource,
+        fair: round(metadata.marketProbability),
+        edge: round(metadata.realEdge),
+        rawKelly: round((metadata.kellySizing as Record<string, number> | null | undefined)?.raw_kelly),
+        promotionFair: round((promoted.metadata.domainAnalysis as Record<string, unknown>).marketProbability),
+      };
+    };
+
+    // Period totals have no market price behind them yet, so neither side may claim one.
+    const unpriced = { source: 'confidence-delta', fair: 0.4545, edge: 0.1455, rawKelly: null, promotionFair: null };
+    const isPeriod = market.startsWith('1');
+    const over = isPeriod ? unpriced : { source: 'sgo', fair: 0.4677, edge: 0.1323, rawKelly: 0.0242, promotionFair: 0.4677 };
+    const under = isPeriod ? unpriced : { source: 'sgo', fair: 0.5323, edge: 0.0677, rawKelly: 0.1425, promotionFair: 0.5323 };
+    assert.deepEqual(await price('O'), over);
+    assert.deepEqual(await price('Over'), over);
+    assert.deepEqual(await price('U'), under);
+    assert.deepEqual(await price('Under'), under);
+  });
+}
 
 test('processSubmission stores null kellySizing when odds are missing', async () => {
   const repositories = createInMemoryRepositoryBundle();

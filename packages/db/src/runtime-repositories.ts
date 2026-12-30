@@ -2187,6 +2187,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
           (o.sport_key ?? null) === criteria.sportKey &&
           o.provider_event_id === criteria.providerEventId &&
           (o.provider_participant_id ?? null) === criteria.providerParticipantId &&
+          (o.line ?? null) === criteria.line &&
+          o.over_odds !== null &&
+          o.under_odds !== null &&
           (criteria.providerKey ? o.provider_key === criteria.providerKey : true),
       )
       .sort((left, right) =>
@@ -6502,6 +6505,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       .eq('provider_market_key', criteria.providerMarketKey)
       .eq('sport_key', criteria.sportKey)
       .eq('provider_event_id', criteria.providerEventId)
+      // A collection stores every book at one instant, and some quote one side
+      // only. Without both sides there is no fair price to work out.
+      .not('over_odds', 'is', null)
+      .not('under_odds', 'is', null)
       .order('snapshot_at', { ascending: false })
       .limit(1);
 
@@ -6509,6 +6516,11 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       criteria.providerParticipantId === null
         ? query.is('provider_participant_id', null)
         : query.eq('provider_participant_id', criteria.providerParticipantId);
+
+    query =
+      criteria.line === null
+        ? query.is('line', null)
+        : query.eq('line', criteria.line);
 
     if (criteria.providerKey) {
       query = query.eq('provider_key', criteria.providerKey);

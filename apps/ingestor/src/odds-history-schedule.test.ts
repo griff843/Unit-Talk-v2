@@ -82,7 +82,7 @@ function league(start: string | null | ((minute: number) => string | null), repo
       return rows.map((row) => (Date.parse(row.snapshot_at ?? '') - T0) / MINUTE).sort((a, b) => a - b);
     },
     async current(market = 'points') {
-      return repository.findLatestScopedOffer({ sportKey: 'NBA', providerEventId: 'g1', providerMarketKey: market, providerParticipantId: 'p1' });
+      return repository.findLatestScopedOffer({ sportKey: 'NBA', providerEventId: 'g1', providerMarketKey: market, providerParticipantId: 'p1', line: 20.5 });
     },
   };
 }
@@ -574,7 +574,7 @@ test('ingestLeague thins history, keeps the current offer fresh, and records wha
   await run(10); // rebounds appear
   assert.equal((await status()).metadata['historyCount'], first);
   const current = await repositories.providerOffers.findLatestScopedOffer({
-    sportKey: 'NBA', providerEventId: 'evt-1', providerMarketKey: 'points-all-game-ou', providerParticipantId: 'LEBRON_JAMES_1_NBA',
+    sportKey: 'NBA', providerEventId: 'evt-1', providerMarketKey: 'points-all-game-ou', providerParticipantId: 'LEBRON_JAMES_1_NBA', line: 20.5,
   });
   assert.equal(current?.snapshot_at, at(10));
   assert.equal(current?.over_odds, -120);

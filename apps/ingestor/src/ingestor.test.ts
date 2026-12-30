@@ -4964,6 +4964,7 @@ test('WORK-2026121522 rule 4: the live price stays current beside its open and c
     providerEventId: 'evt-1522',
     providerMarketKey: 'points-all-game-ou',
     providerParticipantId: 'JALEN_BRUNSON_1_NBA',
+    line: 27.5,
     sportKey: 'NBA',
     providerKey: 'sgo',
   });
@@ -5446,7 +5447,7 @@ for (const scenario of replayLeagues) {
       ['away', visitors.id], ['home', hosts.id],
     ]);
     const close = () => providerOffers.findClosingLine({ ...scope, before: replayStart });
-    const current = () => providerOffers.findLatestScopedOffer(scope);
+    const current = () => providerOffers.findLatestScopedOffer({ ...scope, line: scenario.line });
     const results = () => gradeResults.listByEvent(event.id);
     assert.equal((await close())?.over_odds, -110);
 
