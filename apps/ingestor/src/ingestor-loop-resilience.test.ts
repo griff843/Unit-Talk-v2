@@ -306,7 +306,7 @@ test('WORK-2026121527: a results retry that times out holds its league until it 
     leagueTimeoutMs: 1_000,
     sleep: async () => {},
     fetchImpl: ((url: string | URL | Request) => {
-      if (!new URL(String(url)).searchParams.has('eventID')) return Promise.resolve(emptyOdds());
+      if (!new URL(String(url)).searchParams.has('eventIDs')) return Promise.resolve(emptyOdds());
       retries += 1;
       return new Promise<Response>(() => {});
     }) as typeof fetch,
@@ -431,7 +431,7 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     maxCycles: 1,
     sleep: async () => undefined,
     fetchImpl: (async (input: string) => {
-      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? new URL(input).searchParams.get('eventID') ?? '').split(',').filter(Boolean));
+      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? '').split(',').filter(Boolean));
       return new Response(JSON.stringify({ data: [] }));
     }) as unknown as typeof fetch,
   });

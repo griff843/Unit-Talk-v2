@@ -58,6 +58,7 @@ import {
   fetchAndPairSGOProps,
   mergeLineDrops,
   type SGOFetchOptions,
+  type SGOFetchGap,
   type SGOFetchResult,
 } from './sgo-fetcher.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
@@ -301,6 +302,16 @@ export async function ingestLeague(
     let normalizedCount = 0;
     let pairedCount = 0;
     let skippedCount = 0;
+    // An answer that left something out is used for what it holds, and said so in the log
+    // and the run record. A game that is missing is asked for again on the next poll.
+    const fetchGaps: Array<{ fetch: string } & SGOFetchGap> = [];
+    const noteGap = (fetch: string, gap: SGOFetchGap | null | undefined) => {
+      if (!gap) return;
+      fetchGaps.push({ fetch, ...gap });
+      options.logger?.warn?.(
+        `[ingestor] sgo/${league} ${fetch} answer is not complete: ${JSON.stringify(gap)}`,
+      );
+    };
     let archiveFailure:
       | {
           message: string;
@@ -350,6 +361,7 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       const gameLineResult = await callSgo(oddsCb, gameLineFetchFn);
+      noteGap('odds', gameLineResult.gap);
 
       // Player-prop fetch (UTV2-1275 Wave 1): a SEPARATE request using PLAYER_ID
       // oddID patterns, never Pinnacle-only (Pinnacle carries no player props),
@@ -388,6 +400,7 @@ export async function ingestLeague(
               includeOpenCloseOdds: true,
             });
           const batchResult = await callSgo(oddsCb, propFetchFn);
+          noteGap('player-props', batchResult.gap);
           propResult = propResult
             ? mergeSgoFetchResults(propResult, batchResult)
             : batchResult;
@@ -817,6 +830,7 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
+      noteGap('results', fetchedResults.gap);
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',
@@ -972,6 +986,7 @@ export async function ingestLeague(
         resultsErrorsCount: resolvedResults.errors,
         resultsGamesAlreadyStored: resolvedResults.gamesAlreadyStored,
         newResultsCount: resolvedResults.newResults,
+        ...(fetchGaps.length > 0 ? { fetchGaps } : {}),
         phaseTimings,
         quota,
       },

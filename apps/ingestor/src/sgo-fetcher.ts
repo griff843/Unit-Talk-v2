@@ -72,6 +72,18 @@ export interface SGOFetchResult {
   requestTelemetry: SGORequestTelemetry;
   /** Prices refused because they had no trustworthy line. (WORK-2026121522) */
   lineDrops: SgoLineDrops;
+  /** What the answer left out, or null when it was whole. */
+  gap?: SGOFetchGap | null;
+}
+
+/** Why a fetch can't be read as "this is everything". (WORK-2026122707) */
+export interface SGOFetchGap {
+  /** Paging stopped before SGO said it was finished. The pages already read are kept. */
+  stoppedEarly: 'not_found' | 'time_budget' | null;
+  /** Games asked for by id that SGO did not return. */
+  missingEventIds: string[];
+  /** Games returned that were not asked for. They are not used. */
+  unexpectedEventIds: string[];
 }
 
 export type SgoLineMarketKind = 'spread' | 'total' | 'player-prop';
@@ -330,10 +342,11 @@ export async function fetchAndPairSGOProps(
   const events: SGOResolvedEvent[] = [];
   const pairedProps: SGOPairedProp[] = [];
   const lineDrops = createEmptyLineDrops();
+  const scope = createRequestScope(url, { startWindow: true });
   // One page at a time: each is read and paired, then released. (WORK-2026121527)
   // Yield after every event, so the per-league timeout can fire mid-page. (UTV2-1283)
   const readPage = async (payload: unknown) => {
-    const rawEvents = extractEvents(payload);
+    const rawEvents = extractEvents(payload).filter(scope.accept);
     eventsCount += rawEvents.length;
     await mapCooperatively(
       rawEvents,
@@ -347,7 +360,7 @@ export async function fetchAndPairSGOProps(
     );
   };
 
-  const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+  const { payloads, rawBodies, telemetry, stoppedEarly } = await fetchSgoPages({
     readPage,
     ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'odds',
@@ -369,6 +382,7 @@ export async function fetchAndPairSGOProps(
     rawBodies,
     requestTelemetry: telemetry,
     lineDrops,
+    gap: scope.gap(stoppedEarly),
   };
 }
 
@@ -426,13 +440,15 @@ export async function fetchSGOResultsWithTelemetry(
   rawPayloads: unknown[];
   rawBodies: string[];
   requestTelemetry: SGORequestTelemetry;
+  gap?: SGOFetchGap | null;
 }> {
   const url = buildSgoResultsRequestUrl(options);
 
   const results: SGOEventResult[] = [];
+  const scope = createRequestScope(url, { startWindow: false });
   const readPage = async (payload: unknown) => {
     await mapCooperatively(
-      extractEvents(payload),
+      extractEvents(payload).filter(scope.accept),
       (event) => {
         const result = extractEventResult(event);
         if (result) results.push(result);
@@ -441,7 +457,7 @@ export async function fetchSGOResultsWithTelemetry(
     );
   };
 
-  const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+  const { payloads, rawBodies, telemetry, stoppedEarly } = await fetchSgoPages({
     readPage,
     ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'results',
@@ -461,6 +477,50 @@ export async function fetchSGOResultsWithTelemetry(
     rawPayloads: payloads,
     rawBodies,
     requestTelemetry: telemetry,
+    gap: scope.gap(stoppedEarly),
+  };
+}
+
+/**
+ * Holds an answer to the request that was sent. (WORK-2026122707)
+ *
+ * With explicit ids SGO ignores every other filter, so the league and `finalized` are applied
+ * here instead. So is the start window for prices, because a backfill stamps each day's prices
+ * with that day. A finished game's result is good whenever it started. SGO also returns a replacement when an old id was
+ * merged into another game. That game is refused, because its own id is not one we asked
+ * about, and the old id is reported as missing.
+ */
+function createRequestScope(url: URL, options: { startWindow: boolean }) {
+  const requested = new Set((url.searchParams.get('eventIDs') ?? '').split(',').filter(Boolean));
+  const league = url.searchParams.get('leagueID');
+  const startsAfter = Date.parse(url.searchParams.get('startsAfter') ?? '');
+  const startsBefore = Date.parse(url.searchParams.get('startsBefore') ?? '');
+  const finalizedOnly = url.searchParams.get('finalized') === 'true';
+  const returned = new Set<string>();
+  const unexpected = new Set<string>();
+
+  return {
+    accept(event: Record<string, unknown>): boolean {
+      if (requested.size === 0) return true;
+      const id = firstString(event.eventID, event.eventId, event.id);
+      const eventLeague = firstString(event.leagueID, event.leagueId);
+      if (!id || !requested.has(id) || (eventLeague && eventLeague !== league)) {
+        unexpected.add(id ?? 'no id');
+        return false;
+      }
+      returned.add(id);
+      if (finalizedOnly && extractStatus(event.status)?.finalized !== true) return false;
+      if (!options.startWindow) return true;
+      const start = Date.parse(getNestedString(event, ['status', 'startsAt']) ?? '');
+      // `NaN` compares false, so a game or a request without a time is not refused for it.
+      return !(start < startsAfter || start > startsBefore);
+    },
+    gap(stoppedEarly: SGOFetchGap['stoppedEarly']): SGOFetchGap | null {
+      const missingEventIds = [...requested].filter((id) => !returned.has(id) && !unexpected.has(id));
+      return stoppedEarly || missingEventIds.length > 0 || unexpected.size > 0
+        ? { stoppedEarly, missingEventIds, unexpectedEventIds: [...unexpected] }
+        : null;
+    },
   };
 }
 
@@ -500,7 +560,7 @@ async function fetchSgoPages(input: {
       console.warn(
         `[sgo-fetcher] ${input.endpoint} fetch budget exhausted after ${Math.round(elapsedMs / 1000)}s — returning ${page} pages (page ${page}/${MAX_SGO_PAGINATION_PAGES})`,
       );
-      return { payloads, rawBodies, telemetry };
+      return { payloads, rawBodies, telemetry, stoppedEarly: 'time_budget' as const };
     }
     const pageUrl = new URL(input.url.toString());
     if (nextCursor) {
@@ -516,7 +576,7 @@ async function fetchSgoPages(input: {
     });
     mergeTelemetry(telemetry, result.telemetry);
     if (result.endOfResults) {
-      return { payloads, rawBodies, telemetry };
+      return { payloads, rawBodies, telemetry, stoppedEarly: 'not_found' as const };
     }
     if (input.onRawPage) {
       await input.onRawPage(result.payload, result.rawBody ?? '');
@@ -526,9 +586,10 @@ async function fetchSgoPages(input: {
     }
     await input.readPage(result.payload);
 
+    // SGO ends paging with no cursor, or with a successful page that has no games.
     nextCursor = extractNextCursor(result.payload);
-    if (!nextCursor) {
-      return { payloads, rawBodies, telemetry };
+    if (!nextCursor || extractEvents(result.payload).length === 0) {
+      return { payloads, rawBodies, telemetry, stoppedEarly: null };
     }
     if (seenCursors.has(nextCursor)) {
       throw new Error(
@@ -632,7 +693,10 @@ async function fetchSgoJson(input: {
       };
     }
 
-    if (response.status === 404) {
+    // SGO documents 404 as "the requested resource doesn't exist", never as "no games". On
+    // the first page it fails like any other error. After a page was read, paging stops and
+    // the fetch is reported as cut short. (WORK-2026122707)
+    if (response.status === 404 && input.cursor !== null) {
       const completedAtMs = Date.now();
       const payload = { data: [] };
       await input.requestObserver?.({
