@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import type { OutboxRecord, RepositoryBundle, SystemRunRecord } from '@unit-talk/db';
 import {
   isTargetEnabled,
@@ -84,8 +85,14 @@ export interface WorkerRunnerOptions {
   heartbeatMs?: number | undefined;
   watchdogMs?: number | undefined;
   targetRegistry?: TargetRegistryEntry[] | undefined;
-  /** Interval at which the runner writes a worker.heartbeat system_run per cycle. Pass 0 to disable. Default: 30000. */
+  /**
+   * Minimum time between successful worker.heartbeat system_runs. The first cycle
+   * always writes one, and a failed write is retried on the next cycle.
+   * Pass 0 to disable. Default: 30000.
+   */
   workerHeartbeatIntervalMs?: number | undefined;
+  /** Monotonic clock the heartbeat interval is measured with. Injected in tests. */
+  monotonicNow?: (() => number) | undefined;
   metricsCollector?: MetricsCollector | undefined;
   logger?: Logger | undefined;
   queueHealthProvider?: (() => Promise<QueueHealthEvaluation | null>) | undefined;
@@ -165,14 +172,22 @@ export async function runWorkerCycles(
   // Track system_run IDs for open circuits so we can close them when the circuit resets
   const openCircuitRunIds = new Map<string, string>();
   await hydrateOpenCircuitRuns(options.repositories, cb, openCircuitRunIds);
-  // Write a worker.heartbeat row per cycle so the operator can detect silent failures.
-  // Pass workerHeartbeatIntervalMs=0 to disable. Default: 30000.
+  // Write a worker.heartbeat row every interval so the operator can detect silent failures.
+  // Pass workerHeartbeatIntervalMs=0 to disable. Default: 30000. Readers call the worker
+  // stale at 120s (command-center snapshot.ts), so keep the interval well below that.
   const heartbeatIntervalMs = options.workerHeartbeatIntervalMs ?? 30000;
+  const monotonicNow = options.monotonicNow ?? (() => performance.now());
+  // Start time of the last heartbeat that was fully written; null until one is.
+  let lastHeartbeatAt: number | null = null;
 
   for (let cycle = 1; maxCycles === 0 || cycle <= maxCycles; cycle += 1) {
     options.liveness?.cycleStarted(cycle);
     let heartbeatRunId: string | undefined;
-    if (heartbeatIntervalMs > 0) {
+    const heartbeatStartedAt = monotonicNow();
+    const heartbeatDue =
+      heartbeatIntervalMs > 0 &&
+      (lastHeartbeatAt === null || heartbeatStartedAt - lastHeartbeatAt >= heartbeatIntervalMs);
+    if (heartbeatDue) {
       try {
         const hb = await options.repositories.runs.startRun({
           runType: 'worker.heartbeat',
@@ -468,6 +483,7 @@ export async function runWorkerCycles(
         });
         // A heartbeat counts as written only once its run is completed: a row
         // left 'running' is not a liveness signal anyone can read.
+        lastHeartbeatAt = heartbeatStartedAt;
         options.liveness?.heartbeatWriteResult(true);
       } catch (completeError: unknown) {
         // Non-fatal, but reported: repeated failures surface as degraded.
