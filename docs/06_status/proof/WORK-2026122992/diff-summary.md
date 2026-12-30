@@ -1,6 +1,6 @@
 # Diff summary: WORK-2026122992
 
-Verified source commit: `c359194f958af0aeba55b16009b11a7ea4b2752d`.
+Verified source commit: `df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4`.
 
 | Area | Change |
 |---|---|
@@ -14,5 +14,5 @@ No application code, workflow, setting or deploy changes. #2073's price-retentio
 ## SHA Binding
 
 Merge SHA: pending merge
-Verified source commit: c359194f958af0aeba55b16009b11a7ea4b2752d
+Verified source commit: df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2083

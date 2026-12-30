@@ -9,7 +9,7 @@
   "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2083",
   "sha_binding": {
     "merge_sha": null,
-    "verified_source_sha": "c359194f958af0aeba55b16009b11a7ea4b2752d",
+    "verified_source_sha": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
     "evidence_commit_sha": "set-by-ci",
     "current_pr_head_sha": "set-by-ci",
     "ci_sentinels": {
@@ -19,7 +19,7 @@
     "sha_type": "merge_sha"
   },
   "source_sha256": {
-    ".ops/work/WORK-2026122992.md": "130618fc3fbf73b8080a83b64391a0e91495c20ad97512cef00b1ef9f9af5356",
+    ".ops/work/WORK-2026122992.md": "9901f50e2e1b03644ff636144a61f02cd6643ec101a2fd6b0d8d70603b9f5c36",
     "db/migrations-rollback/20261228052553_drop_eight_unused_legacy_quarantine_indexes.down.sql": "58e0d5811805432132070f8101ebcc594df9b956bc363e81b757a37620be7ad3",
     "db/migrations-rollback/20261229194137_service_role_only_raw_payloads_provider_offers.down.sql": "a282ec71d57c3a951aacbf3f3cea42f66b5c38c00f933db28e1545f1fab391fd",
     "db/migrations-rollback/20261229194155_service_role_only_picks_current_state.down.sql": "e8e51f58d4c8127833cf39f74e377e50c8c3b275c17586b188bacbc88188c52d",
@@ -37,49 +37,62 @@
   },
   "static_proof": {
     "status": "PASS",
-    "head_sha": "c359194f958af0aeba55b16009b11a7ea4b2752d",
+    "head_sha": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
     "command": "pnpm verify",
-    "run": 52659300696,
-    "job": 162967733513,
-    "note": "Ran in PR CI, not locally."
+    "run": 52661786985,
+    "job": 162971980506,
+    "where": "Staging DB Proof workflow, step \"Run complete repository verification against staging\"",
+    "pr_ci": {
+      "command": "pnpm verify:static, then the required verify job, which checks the static, fresh-install and upgrade receipts",
+      "run": 52661784492,
+      "verify_job": 162975245394
+    },
+    "note": "Not run locally."
   },
   "runtime_proof": {
     "status": "PASS",
-    "head": "c359194f958af0aeba55b16009b11a7ea4b2752d",
+    "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
     "note": "The six access migrations were applied to production and then hosted staging on 2026-12-29, before this PR, with owner approval. The index removal was applied to production on 2026-12-28 and has not been applied to staging.",
     "precondition_drill": {
       "result": "PASS",
-      "run": 52659300628,
-      "job": 162963315648,
+      "run": 52661784294,
+      "job": 162971649425,
       "workflow": "migration-reversibility-gate / Fail-closed precondition drill (scratch Postgres)",
       "cases": [
         "the drill refuses its own fixture whose declared guard never fires",
         "five view migrations pass every privilege-only case on scratch Postgres",
-        "all seven migrations were applied to an empty scratch database by \"ephemeral-db-proof / Fresh install + live suites\", run 52659300696, job 162963427906, not by this drill"
+        "all seven migrations were applied to an empty scratch database by \"ephemeral-db-proof / Fresh install + live suites\", run 52661784492, job 162971765083, not by this drill. The proof schema requires the empty-database result in this list. Its own receipt is runtime_proof.fresh_install"
       ],
       "not_covered": "The index record and the raw_payloads/provider_offers migration create nothing and declare NO-PRECONDITION-REQUIRED, so this drill does not exercise them."
     },
+    "fresh_install": {
+      "result": "PASS",
+      "run": 52661784492,
+      "job": 162971765083,
+      "workflow": "ephemeral-db-proof / Fresh install + live suites",
+      "detail": "All seven migrations apply to an empty database and the live suites pass."
+    },
     "schema_roundtrip_drill": {
       "result": "PASS",
-      "run": 52659300628,
-      "job": 162963315216,
+      "run": 52661784294,
+      "job": 162971649711,
       "workflow": "migration-reversibility-gate / Schema round-trip drill (scratch Postgres — all new migrations)",
       "detail": "apply, rollback and reapply converge for all seven migrations"
     },
     "writable_db_proof_staging": {
       "result": "PASS",
-      "run": 52649962109,
-      "job": 162932553721,
+      "run": 52661786985,
+      "job": 162971980506,
       "workflow": "Staging DB Proof / Writable DB proof (staging only)",
       "event": "workflow_dispatch",
-      "head": "ac53ee8e3e83ba99152681f513b13c2b29253dc7",
+      "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
       "target": "xskgrzbteyqdufktjrjx",
-      "detail": "Existing suites pass on hosted staging, which has the six access migrations. This run applies no migration. It ran on ac53ee8e. Between that commit and the verified source commit, only lane and proof records changed."
+      "detail": "Existing suites pass on hosted staging, which has the six access migrations. This run applies no migration. The same job ran the literal `pnpm verify`."
     },
     "live_schema_parity": {
       "result": "PASS",
-      "run": 52659300661,
-      "job": 162963389622,
+      "run": 52661784438,
+      "job": 162975978960,
       "workflow": "Live Schema Parity / Live Schema Parity",
       "detail": "The repository schema with these seven migrations matches production on relations, columns, constraints, indexes, policies and triggers. One extension difference is on the allow list. Grants are not compared."
     },

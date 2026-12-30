@@ -7,7 +7,7 @@ EVIDENCE: docs/06_status/proof/WORK-2026122992/verification.md, docs/06_status/p
 Issue: WORK-2026122992
 Tier: T1
 result: pass
-Verified source commit: c359194f958af0aeba55b16009b11a7ea4b2752d
+Verified source commit: df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4
 Production: already applied, the index removal on 2026-12-28 and the six access migrations on 2026-12-29.
 Hosted staging: the six access migrations are applied. The index removal is not.
 Merging runs no SQL.
@@ -31,10 +31,10 @@ The access migrations were applied before merge. That is an owner-approved excep
 
 ## Not proven or different
 
-- The index record is not the exact statement production ran. It drops the same eight indexes, uses `if exists`, and leaves out a one-time check that the indexes were unused. It was copied unchanged from #2073, which no longer carries it. The work order still says that #2073 does.
+- The index record is not the exact statement production ran. It drops the same eight indexes, uses `if exists`, and leaves out a one-time check that the indexes were unused. It was copied unchanged from #2073, which no longer carries it.
 - Live Schema Parity doesn't compare grants. The read-back below covers them.
 - No new live-DB test file is added.
-- Undoing an access migration reopens public access. The undo scripts set a chosen open state, which matches production's earlier access. They don't restore staging's wider earlier grants on `provider_offers`, on purpose.
+- Undoing an access migration reopens public access. The undo scripts set a chosen open state. This proof doesn't show that it equals production's earlier access exactly. They don't restore staging's wider earlier grants on `provider_offers`, on purpose.
 
 ## EVIDENCE:
 
@@ -157,11 +157,107 @@ Local throwaway Postgres 17, built from this repository's migrations with produc
   apply after undo: identical
 ```
 
-The staging-like run gave the same results after apply, re-apply and undo.
+Staging-like output:
+
+```text
+-- stagelike: before
+  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
+  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
+  insert raw_payloads: anon=ok[row ] service=ok[row ]
+  delete via provider_offers: anon=ok[]
+  acl 3fdbd077d08166d08673ca2cd6d5f74c  -
+  applied 20261229194137_service_role_only_raw_payloads_provider_offers.sql
+  applied 20261229194155_service_role_only_picks_current_state.sql
+  applied 20261229194235_service_role_only_current_certification_state.sql
+  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql
+  applied 20261229194238_service_role_only_sgo_replay_coverage.sql
+  applied 20261229194239_revoke_governed_pick_performance_anon.sql
+-- stagelike: after
+  read picks_current_state: anon=DENIED auth=DENIED service=ok[0 ]
+  read current_certification_state: anon=DENIED auth=DENIED service=ok[0 ]
+  read canonical_reference_bootstrap_summary: anon=DENIED auth=DENIED service=ok[1 ]
+  read sgo_replay_coverage: anon=DENIED auth=DENIED service=ok[0 ]
+  read v_governed_pick_performance: anon=DENIED auth=DENIED service=ok[0 ]
+  read provider_offers: anon=DENIED auth=DENIED service=ok[0 ]
+  read raw_payloads: anon=DENIED auth=DENIED service=ok[1 ]
+  insert raw_payloads: anon=DENIED service=ok[row ]
+  delete via provider_offers: anon=DENIED
+  acl cfffbf799e6158a2628ab2ca3d9e48da  -
+6
+  re-apply: identical
+  applied 20261229194239_revoke_governed_pick_performance_anon.down.sql
+  applied 20261229194238_service_role_only_sgo_replay_coverage.down.sql
+  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql
+  applied 20261229194235_service_role_only_current_certification_state.down.sql
+  applied 20261229194155_service_role_only_picks_current_state.down.sql
+  applied 20261229194137_service_role_only_raw_payloads_provider_offers.down.sql
+-- stagelike: undone
+  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
+  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
+  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
+  insert raw_payloads: anon=ok[row ] service=ok[row ]
+  delete via provider_offers: anon=DENIED
+6
+  apply after undo: identical
+```
+
+`acl` is an MD5 of the grants, options and policies on the seven objects. The database was built by applying this repository's baseline after this setup:
+
+```sql
+do $$ begin
+ if not exists(select 1 from pg_roles where rolname='anon') then create role anon; create role authenticated; create role service_role bypassrls; create role warehouse_reader bypassrls; create role shadow_parity_reader bypassrls noinherit; end if; end $$;
+grant usage on schema public to anon,authenticated,service_role,warehouse_reader,shadow_parity_reader;
+alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
+alter default privileges in schema public grant all on functions to anon,authenticated,service_role;
+```
+
+Then this script ran. `$U` is the local database address:
+
+```bash
+W=/tmp/acl
+R="$W/supabase/migrations"; D="$W/db/migrations-rollback"
+VIEWS="picks_current_state current_certification_state canonical_reference_bootstrap_summary sgo_replay_coverage v_governed_pick_performance provider_offers raw_payloads"
+psql $U/postgres -qc "drop database if exists prodlike" -c "drop database if exists stagelike" 2>/dev/null
+psql $U/postgres -qc "create database stagelike template base" -c "create database prodlike template base"
+psql $U/prodlike -q <<'S'
+revoke all on provider_offers from anon,authenticated,service_role; grant select,maintain on provider_offers to anon,authenticated,service_role;
+grant select on provider_offers to shadow_parity_reader;
+revoke all on provider_offers_legacy_quarantine from anon,authenticated;
+grant select on raw_payloads, provider_offers_legacy_quarantine to warehouse_reader;
+S
+as(){ # db role sql
+ out=$(psql $U/$1 -qtA -v ON_ERROR_STOP=1 -c "begin; set local role $2; $3; rollback;" 2>&1 | tr '\n' ' '); case "$out" in *ERROR*) echo "DENIED";; *) echo "ok[$out]";; esac; }
+INS="insert into raw_payloads(provider_key,league,run_id,kind,payload_hash,payload,snapshot_at) values('t','NBA',gen_random_uuid(),'odds','h','{}',now()) returning 'row'"
+probe(){ db=$1; echo "-- $db: $2"
+ for v in $VIEWS; do echo "  read $v: anon=$(as $db anon "select count(*) from $v") auth=$(as $db authenticated "select count(*) from $v") service=$(as $db service_role "select count(*) from $v")"; done
+ echo "  insert raw_payloads: anon=$(as $db anon "$INS") service=$(as $db service_role "$INS")"
+ echo "  delete via provider_offers: anon=$(as $db anon "delete from provider_offers where false")"
+ [ $db = prodlike ] && echo "  shadow reads provider_offers=$(as $db shadow_parity_reader "select count(*) from provider_offers") warehouse reads raw_payloads=$(as $db warehouse_reader "select count(*) from raw_payloads")"; }
+run(){ for f in $2; do psql $U/$1 -q -v ON_ERROR_STOP=1 -f $f >/tmp/o 2>&1 && echo "  applied $(basename $f)" || { echo "  FAILED $f"; cat /tmp/o; }; done; }
+acl(){ psql $U/$1 -qtA -c "select relname,relacl,reloptions,relrowsecurity,(select string_agg(polname||polcmd::text||polroles::text,',' order by polname) from pg_policy where polrelid=c.oid) from pg_class c where relname = any(string_to_array('$VIEWS',' ')) order by 1" | md5sum; }
+for db in prodlike stagelike; do
+ psql $U/$db -qc "$(echo "$INS" | sed "s/ returning.*//")" 
+ psql $U/$db -q -c "insert into certification_records select * from certification_records" 2>/dev/null
+ probe $db before; echo "  acl $(acl $db)"
+ run $db "$(ls $R/*.sql)"; probe $db after; A=$(acl $db); echo "  acl $A"
+ run $db "$(ls $R/*.sql)" | grep -c applied; [ "$A" = "$(acl $db)" ] && echo "  re-apply: identical"
+ run $db "$(ls -r $D/*.sql)"; probe $db undone
+ run $db "$(ls $R/*.sql)" | grep -c applied;  [ "$A" = "$(acl $db)" ] && echo "  apply after undo: identical"
+done
+```
 
 ### Live Schema Parity
 
-https://github.com/griff843/Unit-Talk-v2/actions/runs/52659300661, job 162963389622, on c359194f958af0aeba55b16009b11a7ea4b2752d:
+https://github.com/griff843/Unit-Talk-v2/actions/runs/52661784438, job 162975978960, on df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4:
 
 ```text
   relations: expected=71, actual=71, drift=0
@@ -174,11 +270,11 @@ https://github.com/griff843/Unit-Talk-v2/actions/runs/52659300661, job 162963389
 Verdict:    PASS
 ```
 
-The extension difference is on the workflow's allow list. Before the index record was added, the same check failed on those eight indexes only: https://github.com/griff843/Unit-Talk-v2/actions/runs/52642878069.
+This is the run's second attempt. The first stopped before comparing anything, because the runner couldn't start a local container (job 162971726712). The extension difference is on the workflow's allow list. Before the index record was added, the same check failed on those eight indexes only: https://github.com/griff843/Unit-Talk-v2/actions/runs/52642878069.
 
 ### Round-trip drill
 
-https://github.com/griff843/Unit-Talk-v2/actions/runs/52659300628, job 162963315216:
+https://github.com/griff843/Unit-Talk-v2/actions/runs/52661784294, job 162971649711:
 
 ```text
 === Drilling: 20261228052553_drop_eight_unused_legacy_quarantine_indexes ===
@@ -228,7 +324,7 @@ PASS: All new migrations passed the schema round-trip drill.
 
 ### Privilege-only view drill
 
-Same run, job 162963315648. It covers the five view migrations:
+Same run, job 162971649425. It covers the five view migrations:
 
 ```text
 === Drilling privilege-only view policy: supabase/migrations/20261229194155_service_role_only_picks_current_state.sql ===
@@ -280,7 +376,7 @@ privilege-only-view-drill: PASS
 
 ### Fresh install
 
-https://github.com/griff843/Unit-Talk-v2/actions/runs/52659300696, job 162963427906, passed. From its log:
+https://github.com/griff843/Unit-Talk-v2/actions/runs/52661784492, job 162971765083, passed. From its log:
 
 ```text
 Applying migration 20261228052553_drop_eight_unused_legacy_quarantine_indexes.sql...
@@ -294,14 +390,14 @@ Applying migration 20261229194239_revoke_governed_pick_performance_anon.sql...
 
 ## Independent review
 
-Codex (gpt-6.2-sol, read-only) reviewed ac53ee8e, which has the same SQL as the verified source commit. It reported no P0 or P1 and asked for changes on three P2 and two P3 findings. The access SQL must stay identical to what production ran, so they are answered here, not by editing it.
+Codex (gpt-6.2-sol, read-only) reviewed ac53ee8e, which has the same SQL as the verified source commit. It reported no P0 or P1 and asked for changes on three P2 and two P3 findings. The access SQL must stay identical to what production ran, so they are answered here, not by editing it. It then re-checked 71697c5c, confirmed that the SQL was unchanged, and asked for corrections to this proof and the work order. Those are made in this version.
 
 | Finding | Answer |
 |---|---|
-| P2: a fresh replay depends on grants the files don't create | True, and it is what every Supabase project here provides. If they are missing, the first migration stops with an error for `raw_payloads` and `provider_offers`. The view migrations wouldn't notice a missing grant on a table underneath. The role tests above and the fresh-install suites pass. |
+| P2: a fresh replay depends on grants the files don't create | True. CI's Supabase setup, production and hosted staging have them. This proof makes no claim about any other project. If they are missing, the first migration stops with an error for `raw_payloads` and `provider_offers`. The view migrations wouldn't notice a missing grant on a table underneath. The role tests above, with their script, and the fresh-install suites pass. |
 | P2: undo scripts restore a preset state, not the exact earlier one | True, now stated above. Running the `raw_payloads` undo twice fails on the existing policy names and changes nothing. |
 | P2: the index record drops by name without production's checks | True, and its header says so. Production won't run it, because its history has this version. On a new database, the baseline creates these exact indexes. Kept as reviewed in #2073. |
-| P3: `utv2-736-clv-roi-report.ts` can fall back to the anon key | It prefers the service key, is run by hand, and WORK-2026121563 already says not to quote its results. Not changed. |
+| P3: `utv2-736-clv-roi-report.ts` can fall back to the anon key | It prefers the service key, is run by hand, and WORK-2026121563 already says not to quote its old results. With the anon key it can now give an incomplete report. Not changed. |
 | P3: "Undo:" comments name old filenames | True. The right names are below. |
 
 Undo script for each access migration, in `db/migrations-rollback/`. Run the newest first:
@@ -319,11 +415,13 @@ Undo script for each access migration, in `db/migrations-rollback/`. Run the new
 
 Command: pnpm verify
 
-Ran in PR CI on c359194f958af0aeba55b16009b11a7ea4b2752d: https://github.com/griff843/Unit-Talk-v2/actions/runs/52659300696, job 162967733513, success. It was not run locally.
+Ran in the staging workflow on df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4: https://github.com/griff843/Unit-Talk-v2/actions/runs/52661786985, job 162971980506, success. It was not run locally.
+
+PR CI on the same commit ran `pnpm verify:static`, then the required `verify` job, which checks the static, fresh-install and upgrade receipts: https://github.com/griff843/Unit-Talk-v2/actions/runs/52661784492, job 162975245394, success.
 
 ## Runtime Verification
 
-Hosted staging, project xskgrzbteyqdufktjrjx: https://github.com/griff843/Unit-Talk-v2/actions/runs/52649962109, job 162932553721, success. It ran the existing suites on commit ac53ee8e3e83ba99152681f513b13c2b29253dc7, with the six access migrations already applied there. Between that commit and c359194f958af0aeba55b16009b11a7ea4b2752d, only lane and proof records changed: `.ops/sync/WORK-2026122992.yml` and files under `docs/06_status/`.
+Hosted staging, project xskgrzbteyqdufktjrjx: https://github.com/griff843/Unit-Talk-v2/actions/runs/52661786985, job 162971980506, success. It ran the existing suites on commit df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4, with the six access migrations already applied there.
 
 ## Merge SHA Binding
 
