@@ -16,6 +16,7 @@ import {
   resolvePlayerPropMarketKey,
   resolveSportsbookId,
   withManualPlayer,
+  withPlayerSides,
   manualPlayerCandidateSide,
   type PlayerSearchResolution,
 } from '../lib/form-utils.ts';
@@ -1191,4 +1192,51 @@ test('a pick the form stops is described by the fields the capper sees, in form 
     assert.match(describeInvalidFields({ [field]: true }), /^Missing or not valid: [A-Z]/u, field);
   }
   assert.equal(describeInvalidFields({}), 'Check the highlighted fields and submit again.');
+});
+
+test('WORK-2026122591: a fight is sent as two players and a picked player, never as teams', () => {
+  const side = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'team' as const, teamId: null });
+  const participantResolution = withPlayerSides({
+    resolution: 'canonical',
+    sportId: 'MMA',
+    eventId: null,
+    eventName: 'Fighter A @ Fighter B',
+    away: side('fighter-a', 'Fighter A'),
+    home: side('fighter-b', 'Fighter B'),
+    team: side('fighter-b', 'Fighter B'),
+    player: null,
+  });
+  const payload = buildSubmissionPayload(
+    buildBaseValues({ sport: 'MMA', marketType: 'moneyline', eventName: 'Fighter A @ Fighter B', team: 'Fighter B', playerName: '' }),
+    { teamId: 'fighter-b', playerId: null, pickedSideIsPlayer: true, participantResolution },
+  );
+  assert.equal(payload.selection, 'Fighter B');
+  const metadata = payload.metadata as Record<string, unknown>;
+  assert.equal(metadata['player'], 'Fighter B');
+  assert.equal(metadata['playerId'], 'fighter-b');
+  assert.equal(metadata['participantId'], 'fighter-b');
+  assert.equal(metadata['team'], undefined);
+  assert.equal(metadata['teamId'], null);
+  const fighter = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player', teamId: null });
+  assert.deepEqual(metadata['participantResolution'], {
+    ...participantResolution,
+    away: fighter('fighter-a', 'Fighter A'),
+    home: fighter('fighter-b', 'Fighter B'),
+    team: null,
+    player: fighter('fighter-b', 'Fighter B'),
+  });
+});
+
+test('WORK-2026122591: a fight needs a picked fighter, and no listed event', () => {
+  const guard = (selectedSideId: string | null, canonicalEventId: string | null = null) =>
+    evaluateSubmissionGuards({
+      sportId: 'MMA',
+      identityMode: canonicalEventId ? 'canonical' : 'structured-fallback',
+      canonicalEventId,
+      selectedSideId,
+    })?.code ?? null;
+  assert.equal(guard('fighter-a'), null);
+  assert.equal(guard('fighter-a', 'event-1'), null);
+  assert.equal(guard(null), 'fighter-requires-selection');
+  assert.equal(guard(null, 'event-1'), 'fighter-requires-selection');
 });

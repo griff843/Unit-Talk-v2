@@ -4027,3 +4027,42 @@ test('WORK-2026121511: a shadow submission keeps the name of a moneyline on part
     assert.equal(saved?.market, market);
   }
 });
+
+test('WORK-2026122403: the same slip for another game day, player or team is a new pick; a same-day retry is not', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const slip = (metadata: Record<string, unknown>) => ({
+    source: 'smart-form' as const,
+    submittedBy: 'capper-a',
+    market: 'player-prop',
+    selection: 'River Tradewell Points O 20.5',
+    line: 20.5,
+    odds: -110,
+    eventName: 'Celtics @ Heat',
+    metadata: { distributionMode: 'track-only', date: '2026-12-24', participantId: 'player-1', teamId: 'team-celtics', ...metadata },
+  });
+  const first = await processSubmission(slip({}), repositories);
+  const retry = await processSubmission(slip({}), repositories);
+  assert.equal(retry.pick.id, first.pick.id, 'a double submit of the same slip is one pick');
+  assert.equal(retry.duplicate, true);
+  const laterGame = await processSubmission(slip({ date: '2027-01-02' }), repositories);
+  assert.notEqual(laterGame.pick.id, first.pick.id, 'a later game day is a new pick');
+  const afterTransfer = await processSubmission(slip({ teamId: 'team-heat' }), repositories);
+  assert.notEqual(afterTransfer.pick.id, first.pick.id, 'another team is a new pick');
+  const otherPlayer = await processSubmission(slip({ participantId: 'player-2' }), repositories);
+  assert.notEqual(otherPlayer.pick.id, first.pick.id, 'another player with the same name is a new pick');
+  // A hand-entered school has no team or event id, so the sport is all that tells its teams apart.
+  const school = (sport: string) =>
+    slip({ sport, participantId: null, teamId: null });
+  const football = await processSubmission(school('NCAAF'), repositories);
+  const basketball = await processSubmission(school('NCAAB'), repositories);
+  assert.notEqual(basketball.pick.id, football.pick.id, 'the same school in another sport is a new pick');
+  const footballRetry = await processSubmission(school('NCAAF'), repositories);
+  assert.equal(footballRetry.pick.id, football.pick.id, 'a repeat in the same sport is one pick');
+  // Without any occasion field the key keeps its earlier bytes.
+  const bare = { ...slip({}), metadata: { distributionMode: 'track-only' } };
+  assert.equal(
+    computeSubmissionIdempotencyKey(bare),
+    createHash('sha256').update([bare.source, bare.market, bare.selection, '20.5', '-110', bare.eventName,
+      JSON.stringify({ submitter: 'capper-a', distributionMode: 'track-only' })].join('|')).digest('hex').slice(0, 32),
+  );
+});

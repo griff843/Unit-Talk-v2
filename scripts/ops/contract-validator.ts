@@ -3,6 +3,10 @@ import { join, basename, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 export const VALID_MODELS = [
+  // An alias follows the newest model of its family, so a definition can't fall behind.
+  'sonnet',
+  'opus',
+  'haiku',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
   'claude-opus-4-8',

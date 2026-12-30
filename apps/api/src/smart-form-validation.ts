@@ -24,6 +24,9 @@ import { isPlayerPropMarket } from './grading-service.js';
 
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'SOCCER']);
 
+/** Sports where each side of an event is one catalog player, not a team. (WORK-2026122591) */
+const ONE_PERSON_SIDE_SPORTS = new Set(['MMA']);
+
 // UTV2-1842 SMART_FORM_OUTCOME_START
 // The event-existence gate in submission-service.ts refuses any human-source pick whose
 // eventName matches no row once the events repository is populated. Under containment the
@@ -232,6 +235,11 @@ export async function validateSmartFormRelationships(
   const eventId = readOptionalString(resolution.eventId);
   if (!eventId) {
     assertFlatMetadataIdentity(payload, resolution);
+    if (ONE_PERSON_SIDE_SPORTS.has(sportId.toUpperCase()) && namesPickedFight(resolution)) {
+      await validateOnePersonSideFallback(payload, resolution, sportId, referenceData);
+      assertLinePresent(payload, sportId);
+      return { kind: 'structured-team-fallback', distributionMode, serverAuthorizedHumanDelivery };
+    }
     if (!TEAM_SPORTS.has(sportId.toUpperCase())) {
       fail('canonical participant resolution without an event is not verifiable; use explicit manual override');
     }
@@ -534,6 +542,66 @@ function splitMatchupSides(value: string): { away: string; home: string } | null
   const home = parts[1]?.trim() ?? '';
   if (!away || !home) return null;
   return { away, home };
+}
+
+function namesPickedFight(
+  resolution: Extract<SmartFormParticipantResolution, { resolution: 'canonical' }>,
+): boolean {
+  return [resolution.away, resolution.home, resolution.player].every(
+    (identity) => identity?.participantType === 'player',
+  );
+}
+
+/**
+ * WORK-2026122591: a fight between two catalog fighters that has no listed event. The manual
+ * path refuses these names because the catalog covers them, so without this the pick could not
+ * be entered at all. It proves what the team fallback proves: both sides are different catalog
+ * rows of this sport, the pick is one of them, and the matchup name is theirs. Only the winner
+ * can be picked, and the selection must name that fighter.
+ */
+async function validateOnePersonSideFallback(
+  payload: SubmissionPayload,
+  resolution: Extract<SmartFormParticipantResolution, { resolution: 'canonical' }>,
+  sportId: string,
+  referenceData: ReferenceDataRepository,
+) {
+  const { away, home, player } = resolution;
+  // Narrowing only; `namesPickedFight` has already required all three.
+  if (!away || !home || !player) fail('a fight requires both fighters and the one picked to win');
+  validateDistinctSides(away, home);
+  if (resolution.team) fail('a pick on a fight names a fighter, not a team');
+
+  const market = typeof payload.market === 'string' ? payload.market : '';
+  if (normalizePickMarketKey(market) !== 'moneyline' || isPlayerPropSubmission(payload, sportId)) {
+    fail(`only a moneyline can be picked on an ${sportId} matchup without a canonical event`);
+  }
+
+  await Promise.all([
+    validateSearchBackedFighter(away, sportId, referenceData),
+    validateSearchBackedFighter(home, sportId, referenceData),
+  ]);
+  const picked = [away, home].find((side) => side.participantId === player.participantId);
+  if (!picked) fail(`selected fighter ${player.participantId} is not part of the structured matchup`);
+  if (normalize(picked.displayName) !== normalize(player.displayName)) {
+    fail(`participant ID/display mismatch for ${player.participantId}`);
+  }
+  if (normalize(payload.selection ?? '') !== normalize(picked.displayName)) {
+    fail(`the moneyline selection on a fight must be the picked fighter, "${picked.displayName}"`);
+  }
+  validateStructuredMatchupName(payload, resolution);
+}
+
+async function validateSearchBackedFighter(
+  identity: CanonicalParticipantIdentity,
+  sportId: string,
+  referenceData: ReferenceDataRepository,
+) {
+  const results = await referenceData.searchPlayers(sportId, identity.displayName, 25);
+  const match = results.find((row) => row.participantId === identity.participantId);
+  if (!match) fail(`participant ${identity.participantId} is not canonical for sport ${sportId}`);
+  if (normalize(match.displayName) !== normalize(identity.displayName)) {
+    fail(`participant ID/display mismatch for ${identity.participantId}`);
+  }
 }
 
 async function validateSearchBackedTeam(

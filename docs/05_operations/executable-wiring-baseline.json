@@ -169,14 +169,6 @@
         "note": "Green and deterministic when run directly; wire it into a named test command in Phase B."
       },
       {
-        "path": "apps/api/src/settlement-stale-data.test.ts",
-        "disposition": "failing-triage",
-        "owner": "codex-implementation",
-        "issue": "UTV2-1636",
-        "expiry": "2026-10-31",
-        "note": "Red when run directly. Wiring as-is would block verify for the whole program; triage whether the test is stale or reporting a real defect."
-      },
-      {
         "path": "apps/api/src/stale-data-behavior.test.ts",
         "disposition": "phase-b-wiring",
         "owner": "codex-implementation",

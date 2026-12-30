@@ -345,6 +345,30 @@ test('(i) an operator reconciliation through the ambiguous attempt allows one fr
   assert.equal(started.length, 2, 'the fresh post is attempt 2, recorded before dispatch');
 });
 
+test('(j) a retry that resets the attempt count starts its own run under the database unique key', async () => {
+  const h = await seedOfficialPick();
+  const startRun = h.repositories.runs.startRun.bind(h.repositories.runs);
+  const keys = new Set<string>();
+  h.repositories.runs.startRun = async (input) => {
+    if (input.idempotencyKey) {
+      if (keys.has(input.idempotencyKey)) throw new Error('duplicate key: system_runs_idempotency_key_idx');
+      keys.add(input.idempotencyKey);
+    }
+    return startRun(input);
+  };
+  const rejected = async (): Promise<DeliveryResult> => ({
+    receiptType: 'discord.message',
+    payload: {},
+    status: 'terminal-failure',
+    dispatch: 'rejected',
+    reason: 'HTTP 403: missing access',
+  });
+  assert.equal((await run(h, rejected)).status, 'failed');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await h.repositories.outbox.resetForRetry(h.outbox.id);
+  assert.equal((await run(h, async (outbox) => sentResult(outbox))).status, 'sent');
+});
+
 test('a non-human target is not governed by the ledger', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const listByEntity = repositories.audit.listByEntity;
