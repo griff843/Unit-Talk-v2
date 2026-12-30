@@ -12,14 +12,36 @@ umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/business-scope.sh"
 
-[ $# -eq 1 ] || die "usage: BACKUP_SOURCE_URL=... $0 <new-output-directory>"
+[ $# -eq 1 ] || [ "${2:-}" = --attempt ] || die "usage: BACKUP_SOURCE_URL=... $0 <new-output-directory>"
 [ -n "${BACKUP_SOURCE_URL:-}" ] || die "BACKUP_SOURCE_URL is not set"
-OUT=$1; mkdir "$OUT" || die "$OUT already exists"
+OUT=$1
+# The snapshot takes no locks, because a lock held this long would hold up saving prices. So the daily removal
+# of old prices can drop a table while the backup runs. The backup then starts again with a new snapshot.
+RESTART=75
+if [ $# -eq 1 ]; then
+  mkdir "$OUT" || die "$OUT already exists"
+  for attempt in 1 2 3; do
+    status=0; bash "$0" "$OUT" --attempt || status=$?
+    [ "$status" = "$RESTART" ] || exit "$status"
+    echo "Attempt $attempt of 3 stopped: a table was removed while the backup ran."
+  done
+  die "tables were removed during every attempt; no backup was written"
+fi
 OUT=$(cd "$OUT" && pwd); W=$(mktemp -d)
 SCHEMAS=$(IFS=,; echo "${BUSINESS_SCHEMAS[*]}")
 
 HOLDER=
-cleanup() { [ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null || true; rm -rf "$W"; }
+TABLE_IDS_SQL="select c.oid || ' ' || n.nspname || '.' || c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p') and n.nspname = any(string_to_array(:'schemas', ','));"
+table_removed() { # Is a table from the snapshot gone, or in another schema, by now?
+  [ -s "$W/tables" ] && "${SRC[@]}" <<<"$TABLE_IDS_SQL" 2>/dev/null | LC_ALL=C sort > "$W/tables-now" || return 1
+  [ -n "$(LC_ALL=C comm -23 "$W/tables" "$W/tables-now")" ]
+}
+cleanup() {
+  local status=$?
+  [ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null || true
+  if [ "$status" != 0 ] && table_removed; then status=$RESTART; fi
+  rm -rf "$W"; exit "$status"
+}
 trap cleanup EXIT
 quiet() { local what=$1; shift; "$@" 2>>"$W/errors" || die "$what failed"; }
 
@@ -35,12 +57,14 @@ source_sql() { # SQL on stdin, inside the snapshot
 }
 ask() { source_sql <<<"$1" 2>>"$W/errors" || die "a check on the source failed"; }
 
+ask "$TABLE_IDS_SQL" | LC_ALL=C sort > "$W/tables"
+
 # --- Refuse a login that can do more than read, or that would silently miss rows ---------------
 [ "$(ask "select rolbypassrls from pg_roles where rolname = current_user;")" = t ] || die "this login is subject to row security and would miss rows"
 [ "$(ask "select rolsuper or rolcreaterole or rolcreatedb or rolreplication from pg_roles where rolname = current_user;")" = f ] || die "this login has administrative rights; use the read-only backup login"
 [ "$(ask "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = any(string_to_array(:'schemas', ',')) and c.relkind in ('r', 'p') and has_table_privilege(c.oid, 'insert, update, delete, truncate');")" = 0 ] || die "this login can change tables; use the read-only backup login"
 
-UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ','));")
+UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ',')) and nspname <> '$SCRATCH_SCHEMA';")
 [ -z "$UNKNOWN" ] || die "schemas this backup does not know about: $UNKNOWN. Add them to business-scope.sh"
 DEFAULTS=$(ask "select count(*) from pg_default_acl where (defaclnamespace = 0 or defaclnamespace::regnamespace::text = any(string_to_array(:'schemas', ','))) and defaclrole::regrole::text not in ('postgres', 'supabase_admin') or (defaclnamespace = 0 and defaclrole = 'postgres'::regrole);")
 [ "$DEFAULTS" = 0 ] || die "production has default grants this backup can't restore: database-wide, or set by another role"
@@ -52,9 +76,10 @@ done
 
 # --- Dump --------------------------------------------------------------------------------------
 DUMP=(pg_dump --dbname "$BACKUP_SOURCE_URL" --snapshot "$SNAPSHOT" --no-owner)
-for s in "${BUSINESS_SCHEMAS[@]}"; do DUMP+=(--schema "$s"); done
-# Every skipped table in public is named exactly, so a pattern can never catch a business table.
-SKIP=(--exclude-table-data "$SCRATCH_SCHEMA.*")
+for s in "${BUSINESS_SCHEMAS[@]}" "$SCRATCH_SCHEMA"; do DUMP+=(--schema "$s"); done
+DUMP+=(--exclude-table "$SCRATCH_SCHEMA.*")
+# Every skipped table is named exactly, so a pattern can never catch a business table.
+SKIP=()
 PUBLIC_TABLES=$(ask "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p');")
 while IFS= read -r t; do
   [[ $t =~ $SKIPPED_ROWS ]] && SKIP+=(--exclude-table-data "public.$t")

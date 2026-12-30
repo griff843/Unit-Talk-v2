@@ -88,12 +88,36 @@ restore "$T/good.sql.gz" || bad "restore into a separate empty database"; ok "re
 grep -q 'business_backup_reader.*password' "$T/good.sql" && bad "no password in the file"; ok "no password in the file"
 grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
 
-# A copy of old prices that is being loaded while the backup runs.
-admin -c 'create table warehouse_load.proof_drill as select g from generate_series(1, 5) g'
-backup || bad "backup while old prices are being loaded"
-gzip -dc "$T/out/business.sql.gz" > "$T/loading.sql"; grep -q '^COPY warehouse_load' "$T/loading.sql" && bad "no rows of a price copy are saved"; ok "no rows of a price copy are saved"
-rm -rf "$T/out"; admin -c 'drop table warehouse_load.proof_drill'
+# --- Old prices are being checked, put back or removed while it runs --------------------------------
+# A stand-in for pg_dump runs $T/meanwhile just before the structure dump and just before the data dump.
+mkdir "$T/bin"
+printf '#!/usr/bin/env bash\ncase "$*" in *"section pre-data"*|*"section data"*) bash "%s/meanwhile" "$*" ;; esac\nexec %s "$@"\n' "$T" "$(command -v pg_dump)" > "$T/bin/pg_dump"; chmod +x "$T/bin/pg_dump"
+meanwhile() { rm -f "$T/count"; { echo "sql() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d app -c \"\$1\"; }"; echo "$1"; } > "$T/meanwhile"; }
+restarts() { grep -c 'a table was removed while the backup ran' "$T/log" || true; }
+new_day() { echo "create table public.provider_offer_history_p$1 partition of public.provider_offer_history for values from ('$2') to ('$3')"; }
+
 [ "$(DB=copy admin -c "select has_schema_privilege('warehouse_retention_recovery', 'warehouse_load', 'usage')")" = t ] || bad "the price copies' schema is restored with its permissions"; ok "the price copies' schema is restored with its permissions"
+for part in pre-data data; do
+  admin -c 'create table warehouse_load.proof_drill (g bigserial primary key)' -c 'insert into warehouse_load.proof_drill default values'
+  meanwhile "case \"\$1\" in *'section $part'*) sql 'drop table warehouse_load.proof_drill' ;; esac"
+  PATH="$T/bin:$PATH" backup || bad "a price copy dropped before the $part dump"
+  [ "$(restarts)" = 0 ] || bad "a price copy dropped before the $part dump (it started again)"
+  gzip -dc "$T/out/business.sql.gz" > "$T/during.sql"; ! grep -q proof_drill "$T/during.sql" || bad "a price copy is left out"
+  ok "a price copy dropped before the $part dump does not stop it, and is left out"
+  admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
+  meanwhile "case \"\$1\" in *'section $part'*) [ -e '$T/count' ] || sql 'drop table public.provider_offer_history_p20990101'; touch '$T/count' ;; esac"
+  PATH="$T/bin:$PATH" backup || bad "an old price day removed before the $part dump"
+  [ "$(restarts)" = 1 ] || bad "an old price day removed before the $part dump (expected one restart)"
+  gzip -dc "$T/out/business.sql.gz" > "$T/during.sql"; ! grep -q provider_offer_history_p20990101 "$T/during.sql" || bad "the removed day is left out"
+  ok "an old price day removed before the $part dump: it starts again once and is proved"
+done
+admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
+meanwhile "case \"\$1\" in *'section data'*) sql 'drop table public.provider_offer_history_p20990101; $(new_day 20990101 2099-01-01 2099-01-02 | sed "s/'/'\\\\''/g")' ;; esac"
+PATH="$T/bin:$PATH" refuses "a table removed during every attempt" "removed during every attempt" backup; [ "$(restarts)" = 3 ] || bad "it stops after three attempts"
+admin -c 'drop table public.provider_offer_history_p20990101'
+meanwhile 'case "$1" in *"section data"*) kill $PPID ;; esac'
+PATH="$T/bin:$PATH" refuses "any other failure, without starting again" "the data dump failed" backup; [ "$(restarts)" = 0 ] || bad "it started again after another failure"
+rm -rf "$T/out"
 
 # --- It refuses ----------------------------------------------------------------------------------
 refuses "a target that already has tables" "already has tables" restore "$T/good.sql.gz"

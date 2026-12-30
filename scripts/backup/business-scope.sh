@@ -2,9 +2,9 @@
 # What the business backup covers (WORK-2026122991).
 
 # Every application schema. business-backup.sh stops if production grows another one.
-BUSINESS_SCHEMAS=(public reporting supabase_migrations warehouse_load)
-# warehouse_load holds copies of old prices while they are checked against the archive or put back. Its rows
-# are never saved: they are in the archive.
+BUSINESS_SCHEMAS=(public reporting supabase_migrations)
+# Holds copies of old prices while they are checked against the archive or put back. The schema and its
+# permissions are saved. Its tables are not: they come and go, and their rows are in the archive.
 SCRATCH_SCHEMA=warehouse_load
 PLATFORM_SCHEMAS='^(pg_.*|information_schema|auth|cron|extensions|graphql|graphql_public|net|pgbouncer|realtime|storage|supabase_functions|vault)$'
 
@@ -40,8 +40,6 @@ row_facts_sql() {
     if [[ $table =~ ^public\.(.*)$ && ${BASH_REMATCH[1]} =~ $SKIPPED_ROWS ]]; then
       cond=${REFERENCED[${BASH_REMATCH[1]}]:-false}
       [ "$side" = source ] || cond=true
-    elif [[ $table == "$SCRATCH_SCHEMA".* ]]; then
-      [ "$side" != source ] || cond=false
     fi
     printf "select 'rows' || chr(9) || '%s' || chr(9) || count(*) || ':' || coalesce(sum(hashtextextended(t::text, 0)::numeric), 0) from only %s t where %s;\n" "$table" "$table" "$cond"
   done
