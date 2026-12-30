@@ -8,13 +8,13 @@ If this file and a canonical doc disagree, **the canonical doc wins**. Update th
 
 ## Mission
 
-Unit Talk V2 is a contract-first, fail-closed sports-betting pick pipeline. Claude Code is the execution orchestrator: work the Linear backlog, merge on green under the rules in [Merging](#merging), and keep execution truth mechanical rather than narrative.
+Unit Talk V2 is a contract-first, fail-closed sports-betting pick pipeline. Claude Code is the execution orchestrator: work from `docs/mission/plan.md` and the open pull requests, merge on green under the rules in [Merging](#merging), and keep execution truth mechanical rather than narrative.
 
 ---
 
 ## Mission — mandatory context
 
-Mission card (compact; the full files are read on demand, not imported). Unit Talk is recovering to a finished, trustworthy, revenue-generating product. Current goal (Griff, 2026-10-13): quantity, diversity, truthful completion and reconciliation of real **Track Only** pick lifecycles with zero member delivery; no calendar pilot. SGO purchase/activation is a separate Griff gate.
+Mission card (compact; the full files are read on demand, not imported). Unit Talk is recovering to a finished, trustworthy, revenue-generating product. Current goal (Griff, 2026-12-16): a first commercial launch of a human-led picks service that keeps watching a pick after it is published. No fixed date. It needs live data, automated grading, reliable delivery, updates on published picks, transparent performance, graphics and recaps, the membership lifecycle and essential support. Real **Track Only** picks are still judged by quantity and truthful reconciliation, never by a calendar. SGO purchase/activation is a separate Griff gate.
 
 **Reserved for Griff (never decide or act on these yourself; surface with prepared evidence and one recommendation):**
 1. Production DDL and production data deletion
@@ -121,10 +121,8 @@ Older documents and skills still describe lanes, tiers, `t1-approved`, `pm-verdi
 - What Command Center is and must do: `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` (the only authority; read it before changing Command Center).
 - Smart Form behavior, including backend work that changes what it does or records: `docs/03_product/smart-form/intent.md` and the contracts it indexes.
 - Architecture, packages and boundaries: `docs/CODEBASE_GUIDE.md`.
-- Tiers, delegation and reshaping: `docs/05_operations/DELEGATION_POLICY.md`; operating model: `docs/05_operations/OPERATING_MODEL_SONNET5.md`.
-- Lane workflow: `docs/05_operations/WORKFLOW_SPEC.md`; execution truth: `docs/05_operations/EXECUTION_TRUTH_MODEL.md`.
+- Recaps: what each one contains and when it posts: `docs/05_operations/RECAP_CONTRACT.md`.
 - Phases and modeling order: `docs/05_operations/EXECUTION_MAP.md`, `docs/05_operations/MODELING_SEQUENCE.md`.
-- Proof: `docs/05_operations/EVIDENCE_BUNDLE_TEMPLATE.md`, `docs/06_status/proof/PROOF-TEMPLATE.md`; approval artifacts: `docs/05_operations/schemas/executor-result-v1.md`, `docs/05_operations/schemas/pm-verdict-v1.md`.
 - SGO and providers: `docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md`. Known debt: `docs/06_status/KNOWN_DEBT.md`.
 - Which doc owns what: `docs/05_operations/docs_authority_map.md`. Dated status snapshot: `docs/06_status/CURRENT_STATE.md` (live evidence and `plan.md` override it).
 

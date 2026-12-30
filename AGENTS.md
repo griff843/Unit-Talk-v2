@@ -23,6 +23,7 @@ record, read the product intent and the contracts it indexes:
   live-offer, confidence, runtime-mode, and delivery-kill-switch contracts.
 - Command Center: `apps/command-center/CLAUDE.md` and the canonical Command Center contract.
 - Pipeline/grading/settlement/CLV: the applicable automated-grading and closing-line contracts.
+- Recaps: `docs/05_operations/RECAP_CONTRACT.md`.
 
 Canonical contracts win over intent documents. Report disagreement; do not silently choose.
 
