@@ -2432,6 +2432,44 @@ function resolveEventUpsertStatus(
   return incomingStatus;
 }
 
+/**
+ * A live reply collected before the one already saved (WORK-2026122844). Its start, name and
+ * details are out of date. A backfill asks again about past games, so it is never refused.
+ */
+function isOlderLiveReply(
+  stored: unknown,
+  incoming: Record<string, unknown>,
+): boolean {
+  const saved = (stored ?? {}) as Record<string, unknown>;
+  return (
+    saved['ingestionMode'] === 'live' &&
+    incoming['ingestionMode'] === 'live' &&
+    saved['providerKey'] === incoming['providerKey'] &&
+    Date.parse(String(incoming['ingestedAt'])) <
+      Date.parse(String(saved['ingestedAt']))
+  );
+}
+
+/**
+ * What an upsert saves over a game's row, or null to leave the row alone. An older live reply
+ * can still report the final, which no later reply takes back.
+ */
+function eventUpdateFor(existing: EventRow, input: EventUpsertInput) {
+  const status = resolveEventUpsertStatus(existing.status, input.status);
+  if (isOlderLiveReply(existing.metadata, input.metadata)) {
+    return status === 'completed' && existing.status !== 'completed'
+      ? { status }
+      : null;
+  }
+  return {
+    sport_id: input.sportId,
+    event_name: input.eventName,
+    event_date: input.eventDate,
+    metadata: toJsonObject(input.metadata),
+    status,
+  };
+}
+
 export class InMemoryEventRepository implements EventRepository {
   private readonly events = new Map<string, EventRow>();
 
@@ -2451,18 +2489,25 @@ export class InMemoryEventRepository implements EventRepository {
       (row) => row.external_id === input.externalId,
     );
     const now = new Date().toISOString();
+    if (existing) {
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      const updated = { ...existing, ...changes, updated_at: now } as EventRow;
+      this.events.set(updated.id, updated);
+      return updated;
+    }
     const record: EventRow = {
-      id: existing?.id ?? crypto.randomUUID(),
+      id: crypto.randomUUID(),
       sport_id: input.sportId,
       event_name: input.eventName,
       event_date: input.eventDate,
       external_id: input.externalId,
-      status: resolveEventUpsertStatus(existing?.status, input.status),
+      status: input.status,
       metadata: JSON.parse(JSON.stringify(input.metadata)) as Record<
         string,
         unknown
       >,
-      created_at: existing?.created_at ?? now,
+      created_at: now,
       updated_at: now,
     };
 
@@ -7345,6 +7390,8 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   }
 }
 
+const EVENT_WRITE_ATTEMPTS = 5;
+
 export class DatabaseEventRepository implements EventRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -7353,31 +7400,42 @@ export class DatabaseEventRepository implements EventRepository {
   }
 
   async upsertByExternalId(input: EventUpsertInput): Promise<EventRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    if (existing) {
-      const { data, error } = await this.client
+    for (let attempt = 0; attempt < EVENT_WRITE_ATTEMPTS; attempt += 1) {
+      const read = await this.client
         .from('events')
-        .update({
-          sport_id: input.sportId,
-          event_name: input.eventName,
-          event_date: input.eventDate,
-          metadata: toJsonObject(input.metadata),
-          status: resolveEventUpsertStatus(existing.status, input.status),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-        .select()
-        .single();
-
-      if (error || !data) {
+        .select('*,xmin')
+        .eq('external_id', input.externalId)
+        .maybeSingle();
+      if (read.error) {
         throw new Error(
-          `Failed to update event: ${error?.message ?? 'unknown error'}`,
+          `Failed to load event by external_id: ${read.error.message}`,
         );
       }
-
-      return data;
+      if (!read.data) return this.insertEvent(input);
+      const { xmin, ...existing } = read.data as unknown as EventRow & {
+        xmin: string;
+      };
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      // Saved only over the version that was read, so a write delayed on its way to the
+      // database can't land on top of a newer one.
+      const { data, error } = await this.client
+        .from('events')
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq('id', existing.id)
+        .eq('xmin', xmin)
+        .select();
+      if (error) {
+        throw new Error(`Failed to update event: ${error.message}`);
+      }
+      if (data?.[0]) return data[0];
     }
+    throw new Error(
+      `Failed to update event: ${input.externalId} kept changing during ${EVENT_WRITE_ATTEMPTS} attempts`,
+    );
+  }
 
+  private async insertEvent(input: EventUpsertInput): Promise<EventRow> {
     const { data, error } = await this.client
       .from('events')
       .insert({

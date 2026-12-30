@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { IngestorRepositoryBundle } from '@unit-talk/db';
+import { createInMemoryIngestorRepositoryBundle, type IngestorRepositoryBundle } from '@unit-talk/db';
 import { ENTITY_BATCH_SIZE, resolveSgoEntities } from './entity-resolver.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 
@@ -423,4 +423,33 @@ test('WORK-2026121527: a cycle that times out while saving a game saves none of 
   );
   assert.deepEqual(recorder.eventUpserts, ['E1']);
   assert.deepEqual(recorder.participantUpserts, []);
+});
+
+test('WORK-2026122844: a late live reply never moves the start back, and a newer one still moves it', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const EARLY = '2026-06-23T18:00:00.000Z';
+  const LATE = '2026-06-24T23:00:00.000Z';
+  const reply = async (snapshotAt: string, startsAt: string, status: object | null = null, historical = false) => {
+    await resolveSgoEntities(
+      [{ ...makeEvent('E1', []), startsAt, status: status as SGOResolvedEvent['status'] }],
+      repositories,
+      { snapshotAt, historical },
+    );
+    const row = await repositories.events.findByExternalId('E1');
+    return [(row?.metadata as Record<string, unknown>)['starts_at'], row?.event_date, row?.status];
+  };
+  const final = { started: true, finalized: true };
+
+  assert.deepEqual(await reply('2026-06-23T10:00:00.000Z', EARLY), [EARLY, '2026-06-23', 'scheduled']);
+  // Postponed a day, then put back: each newer reply is believed.
+  assert.deepEqual(await reply('2026-06-23T11:00:00.000Z', LATE), [LATE, '2026-06-24', 'scheduled']);
+  assert.deepEqual(await reply('2026-06-23T12:00:00.000Z', EARLY), [EARLY, '2026-06-23', 'scheduled']);
+  assert.deepEqual(await reply('2026-06-23T13:00:00.000Z', LATE), [LATE, '2026-06-24', 'scheduled']);
+
+  assert.deepEqual(await reply('2026-06-23T12:30:00.000Z', EARLY), [LATE, '2026-06-24', 'scheduled'], 'late');
+  assert.deepEqual(await reply('2026-06-23T12:30:00.000Z', EARLY, final), [LATE, '2026-06-24', 'completed'], 'a late final');
+  // The results read in the same cycle carry the same time.
+  assert.deepEqual(await reply('2026-06-23T13:00:00.000Z', EARLY), [EARLY, '2026-06-23', 'completed'], 'the same cycle');
+  // A backfill asks again now, whatever day it asks about.
+  assert.deepEqual(await reply('2026-06-20T00:00:00.000Z', LATE, null, true), [LATE, '2026-06-24', 'completed'], 'a backfill');
 });
