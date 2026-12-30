@@ -138,25 +138,28 @@ const FULL_GAME_TEAM_RESULT_KEYS = new Set([
 ]);
 
 /**
- * SGO's full-game score adds every shootout goal, while the official score adds one to the
- * winner. A 2-2 game won 2-0 in the shootout can arrive as 4-2, so the final margin proves
- * nothing. An NHL game is settled only when the feed shows it was decided in regulation:
- * a regulation score that is not level and equals the full-game score. Every other NHL
- * game, overtime included, is held for hand settlement.
+ * True when an NHL game's full-game score isn't proven to be the official one, so the game is
+ * held for hand settlement. The regulation score decides:
+ *  - not level, and equal to the full-game score: won in regulation.
+ *  - level, and the full-game score adds exactly one goal for one team: won in overtime or in
+ *    a shootout, which officially counts as one goal.
+ *
+ * SGO documents that its full-game score includes the shootout. For the NHL it reports the
+ * shootout as 1-0, so its full-game score is the official one: true of all 54 shootouts and
+ * 112 overtime games compared with the NHL's scores from January to June 2026
+ * (WORK-2026122513). A shootout sent goal by goal would add something else, and is held.
  */
-function couldBeShootout(
+function isHockeyScoreUnproven(
   sportId: string | null,
   scores: FullGameTeamScores,
   regulation: SGOEventResult['regulationScore'],
 ) {
   if (sportId !== 'NHL') return false;
-  return (
-    scores.status !== 'ok' ||
-    !regulation ||
-    regulation.home === regulation.away ||
-    regulation.home !== scores.home ||
-    regulation.away !== scores.away
-  );
+  if (scores.status !== 'ok' || !regulation) return true;
+  const added = [scores.home - regulation.home, scores.away - regulation.away];
+  return regulation.home === regulation.away
+    ? Math.min(...added) !== 0 || Math.max(...added) !== 1
+    : added.some((goals) => goals !== 0);
 }
 
 const NBA_STARTERS = 5;
@@ -407,7 +410,7 @@ export interface ResultsResolutionSummary {
   skippedMoneylineOutcomeUnresolved: number;
   /** WORK-2026121512: finalized games whose full-game scores contradict each other. */
   eventsWithConflictingScores: number;
-  /** NHL games held for hand settlement because the feed doesn't show a win in regulation. */
+  /** NHL games held for hand settlement because the feed doesn't prove the official score. */
   eventsHeldForShootout: number;
   /**
    * WORK-2026121511: finalized games whose linked teams are not the two the feed names.
@@ -768,7 +771,7 @@ export async function resolveAndInsertResults(
     const heldBecause =
       teamScores.status === 'conflict'
         ? ('conflicting_scores' as const)
-        : couldBeShootout(
+        : isHockeyScoreUnproven(
               event.sport_id?.toUpperCase() ?? null,
               teamScores,
               eventResult.regulationScore,

@@ -479,14 +479,21 @@ async function fetchedGame(home: number, away: number, reg?: { home?: number; aw
   return results.map((result) => ({ ...result, resolvedEvent: null }));
 }
 
-test('NHL: only a game the feed shows was won in regulation is settled', async () => {
+test('NHL: only a game whose official score the feed proves is settled', async () => {
   const cases = [
     ['a 2-2 game with a 2-0 shootout, sent as 4-2', 4, 2, { home: 2, away: 2 }, true],
+    ['a 2-2 game with a 2-1 shootout, sent as 4-3', 4, 3, { home: 2, away: 2 }, true],
     ['a 2-2 game whose shootout is left out', 2, 2, { home: 2, away: 2 }, true],
-    ['an overtime win', 4, 3, { home: 3, away: 3 }, true],
+    ['a level game that adds a goal to each team', 3, 3, { home: 2, away: 2 }, true],
+    ['a level game whose full score is lower', 1, 2, { home: 2, away: 2 }, true],
+    ['half of a level regulation score', 3, 2, { away: 2 }, true],
+    ['a late goal in a game that was not level', 4, 2, { home: 3, away: 2 }, true],
+    // An overtime goal, or a shootout, which SGO sends as 1-0.
+    ['one goal after a level regulation, home', 4, 3, { home: 3, away: 3 }, false],
+    ['one goal after a level regulation, away', 2, 3, { home: 2, away: 2 }, false],
+    ['one goal after a scoreless regulation', 1, 0, { home: 0, away: 0 }, false],
     ['no regulation score', 4, 2, undefined, true],
     ['half a regulation score', 4, 2, { home: 4 }, true],
-    ['a regulation score that differs from the full game', 4, 2, { home: 3, away: 2 }, true],
     ['a one-goal regulation win', 3, 2, { home: 3, away: 2 }, false],
     ['a two-goal regulation win', 4, 2, { home: 4, away: 2 }, false],
     ['a shutout', 1, 0, { home: 1, away: 0 }, false],
@@ -497,8 +504,8 @@ test('NHL: only a game the feed shows was won in regulation is settled', async (
     assert.equal(summary.eventsHeldForShootout, held ? 1 : 0, name);
     assert.equal(await value('game_spread_margin', 'team-home'), held ? undefined : home - away, name);
     assert.equal(await value('game_spread_margin', 'team-away'), held ? undefined : away - home, name);
-    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : 1, name);
-    assert.equal(await value('game_moneyline_win', 'team-away'), held ? undefined : 0, name);
+    assert.equal(await value('game_moneyline_win', 'team-home'), held ? undefined : Number(home > away), name);
+    assert.equal(await value('game_moneyline_win', 'team-away'), held ? undefined : Number(away > home), name);
     assert.equal(await value('game_total_ou', null), held ? undefined : home + away, name);
   }
 });
