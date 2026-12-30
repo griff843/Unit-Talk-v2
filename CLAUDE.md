@@ -157,3 +157,4 @@ Product intent documents are required reading, not gates: they add no check, app
 - Standing guardrails live in `docs/05_operations/STANDING_GUARDRAILS.md`; the `UserPromptSubmit` hook injects them and the system state. Edit that file rather than re-pasting guardrails.
 - What does and does not end a session: `docs/mission/intent.md` § "Stop conditions".
 - Procedures live in `.claude/commands/` skills; add one there rather than expanding this file.
+- Models for helpers: `fable` for the hardest work, `opus` for substantial work, `sonnet` for routine work. Use these names, never a pinned version.
