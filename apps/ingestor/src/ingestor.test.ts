@@ -2361,6 +2361,28 @@ test('WORK-2026122708: a cancelled game asked for by id is stored as cancelled, 
   assert.equal(await repositories.events.findByExternalId('b'), null);
 });
 
+test('a postponed game asked for by id is stored as last seen postponed, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const old = await repositories.events.upsertByExternalId({
+    externalId: 'a', sportId: 'NBA', eventName: 'a', eventDate: '2026-03-24', status: 'scheduled', metadata: {},
+  });
+  // The in-memory store hands out its own rows, so the last sighting can be moved back.
+  old.updated_at = '2026-03-24T00:00:00.000Z';
+  const status = { started: false, completed: false, ended: false, finalized: false };
+  const poll = (delayed: boolean) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-27T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a', { status: { ...status, delayed } })] }]),
+    logger: { warn: () => {}, info: () => {} } as never,
+  });
+  await poll(false);
+  assert.equal((await repositories.events.findByExternalId('a'))?.updated_at, old.updated_at);
+  await poll(true);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'postponed');
+  assert.ok(Date.parse(stored!.updated_at) > Date.parse('2026-03-27'));
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
+});
+
 test('prices are held to the games that were asked for as well', async () => {
   const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-24T20:00:00.000Z', providerEventIds: ['a', 'b'] };
   const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };

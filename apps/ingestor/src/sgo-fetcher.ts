@@ -447,16 +447,16 @@ export async function fetchSGOResultsWithTelemetry(
   requestTelemetry: SGORequestTelemetry;
   gap?: SGOFetchGap | null;
   /**
-   * Games asked for by id that SGO has cancelled. A cancelled game never becomes final, so it
-   * is never among `results`. (WORK-2026122708)
+   * Games asked for by id that SGO has cancelled or still lists as postponed. Neither is final,
+   * so neither is among `results`. (WORK-2026122708)
    */
-  cancelledGames?: SGOResolvedEvent[];
+  calledOffGames?: SGOResolvedEvent[];
 }> {
   const url = buildSgoResultsRequestUrl(options);
 
   const results: SGOEventResult[] = [];
   const scope = createRequestScope(url, { startWindow: false });
-  const cancelledGames: SGOResolvedEvent[] = [];
+  const calledOffGames: SGOResolvedEvent[] = [];
   const readPage = async (payload: unknown) => {
     await mapCooperatively(
       extractEvents(payload).filter(scope.accept),
@@ -468,10 +468,11 @@ export async function fetchSGOResultsWithTelemetry(
     );
     for (const event of extractEvents(payload)) {
       const status = extractStatus(event.status);
-      if (!status?.cancelled || status.finalized || !scope.wasReturned(event)) continue;
+      const calledOff = status?.cancelled || (status?.delayed && !status.started);
+      if (!calledOff || status?.finalized || !scope.wasReturned(event)) continue;
       const game = extractResolvedEvent(event, []);
       // Only the game's own status is news. Its players are left as they are stored.
-      if (game) cancelledGames.push({ ...game, players: [], providerParticipantIds: [] });
+      if (game) calledOffGames.push({ ...game, players: [], providerParticipantIds: [] });
     }
   };
 
@@ -496,7 +497,7 @@ export async function fetchSGOResultsWithTelemetry(
     rawBodies,
     requestTelemetry: telemetry,
     gap: scope.gap(stoppedEarly),
-    cancelledGames,
+    calledOffGames,
   };
 }
 

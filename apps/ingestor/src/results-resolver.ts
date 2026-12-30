@@ -715,14 +715,9 @@ export async function resolveAndInsertResults(
   };
 
   /** Finds the teams and players this game needs that are not known yet, in one request. */
-  const loadParticipants = async (event: PlannableEvent, eventResult: SGOEventResult) => {
+  const loadParticipants = async (providerIds: Iterable<string | null | undefined>) => {
     const unknown = new Set<string>();
-    for (const providerParticipantId of [
-      teamIdOn(event, eventResult, 'home'),
-      teamIdOn(event, eventResult, 'away'),
-      ...eventResult.scoredMarkets.map((market) => market.providerParticipantId),
-      ...(eventResult.unscoredPlayerIds ?? []),
-    ]) {
+    for (const providerParticipantId of providerIds) {
       if (
         typeof providerParticipantId === 'string' &&
         providerParticipantId.length > 0 &&
@@ -778,7 +773,12 @@ export async function resolveAndInsertResults(
             )
           ? ('possible_shootout' as const)
           : null;
-    await loadParticipants(event, eventResult);
+    await loadParticipants([
+      teamIdOn(event, eventResult, 'home'),
+      teamIdOn(event, eventResult, 'away'),
+      ...eventResult.scoredMarkets.map((market) => market.providerParticipantId),
+      ...(eventResult.unscoredPlayerIds ?? []),
+    ]);
     const teamCheck = await checkTeams(event, eventResult);
     const participation = readPlayerParticipation(
       eventResult,
@@ -1005,9 +1005,13 @@ export async function resolveAndInsertResults(
       }
       noteChange(plan.changes, row, latest.get(key));
     }
-    // A player marked as sitting out whom the feed now shows playing.
-    for (const [participantId, providerParticipantId] of pricedPlayers) {
-      if (!participation.played.has(providerParticipantId)) continue;
+    // A player marked as sitting out whom the feed now shows playing. The feed may have dropped
+    // their props since, so the box score is read against every stored mark.
+    const marked = [...latest.keys()].some((key) => key.endsWith(`|${PLAYER_DID_NOT_PLAY_RESULT_KEY}`));
+    if (marked) await loadParticipants(participation.played);
+    for (const providerParticipantId of marked ? participation.played : []) {
+      const participantId = participantByProviderId.get(providerParticipantId)?.id;
+      if (!participantId) continue;
       noteChange(
         plan.changes,
         {
