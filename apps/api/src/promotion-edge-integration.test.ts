@@ -18,6 +18,8 @@ import {
   bestBetsPromotionPolicy,
   exclusiveInsightsPromotionPolicy,
   humanCapperDeliveryAuthorizationVersion,
+  isHumanCapperDeliveryAuthorized,
+  isTrackOnlyPickMetadata,
   parsePromotionSnapshot,
   traderInsightsPromotionPolicy,
   type PromotionPolicy,
@@ -2854,5 +2856,232 @@ test('WORK-2026122292 T03: a change that keeps the same updated_at still refuses
     const before = state2292(repositories, pickId);
     assert.equal(await run(pickId, changeAfterFirstRead2292(repositories, {})), null, `${writer}: unchanged pick is saved`);
     assert.ok(state2292(repositories, pickId).history.length > before.history.length, `${writer}: history was written`);
+  }
+});
+
+// ── WORK-2026122106: force_promote is refused on a Track Only pick ───────────
+
+const FORCE_PROMOTE_TARGETS_2106 = [undefined, 'best-bets', 'trader-insights', 'exclusive-insights'] as const;
+
+const AUTHORIZED_2106 = {
+  version: humanCapperDeliveryAuthorizationVersion,
+  decision: 'authorized',
+  authority: 'server-allowlist',
+  capperId: 'griff843',
+  decidedAt: '2026-12-22T00:00:00.000Z',
+};
+
+type Bundle2106 = ReturnType<typeof createInMemoryRepositoryBundle>;
+
+/** Every stored row an override could touch, copied in full so later writes cannot alter the copy. */
+function storedState2106(repositories: Bundle2106) {
+  const picks = repositories.picks as unknown as {
+    picks: Map<string, unknown>;
+    lifecycleEvents: unknown[];
+    promotionHistory: unknown[];
+  };
+  const { records: audit } = repositories.audit as unknown as { records: unknown[] };
+  const { entries: outbox } = repositories.outbox as unknown as { entries: unknown[] };
+  const state = {
+    picks: [...picks.picks.values()],
+    lifecycle: picks.lifecycleEvents,
+    promotionHistory: picks.promotionHistory,
+    audit,
+    outbox,
+  };
+  for (const [name, rows] of Object.entries(state)) {
+    assert.ok(Array.isArray(rows), `${name} must be readable, or the comparison proves nothing`);
+  }
+  return structuredClone(state);
+}
+
+/** The same bundle, recording the name of every repository method called through it. */
+function recordCalls2106(repositories: Bundle2106) {
+  const calls: string[] = [];
+  const bundle = Object.fromEntries(
+    Object.entries(repositories).map(([name, repository]) => [
+      name,
+      repository && typeof repository === 'object'
+        ? new Proxy(repository as object, {
+            get(target, prop) {
+              const value = Reflect.get(target, prop, target);
+              if (typeof value !== 'function') return value;
+              return (...args: unknown[]) => {
+                calls.push(`${name}.${String(prop)}`);
+                return value.apply(target, args);
+              };
+            },
+          })
+        : repository,
+    ]),
+  ) as unknown as Bundle2106;
+  return { bundle, calls };
+}
+
+function forcePromote2106(
+  pickId: string,
+  repositories: Bundle2106,
+  target?: string,
+  extra: Record<string, unknown> = {},
+) {
+  return overridePromotionController(
+    pickId,
+    {
+      action: 'force_promote',
+      reason: 'operator test',
+      actor: 'operator:test',
+      ...(target ? { target } : {}),
+      ...extra,
+    },
+    repositories,
+  );
+}
+
+function errorCode2106(response: Awaited<ReturnType<typeof overridePromotionController>>): string | null {
+  return response.body.ok ? null : response.body.error.code;
+}
+
+const submitTrackOnly2106 = (label: string, extra: Record<string, unknown> = {}) =>
+  submitSmartForm1902(
+    `2106 ${label}`,
+    { distributionMode: 'track-only', ...extra },
+    UTV2_1902_BELOW_THRESHOLD_SCORES,
+  );
+
+test('WORK-2026122106 F01: force_promote on a Track Only pick is refused, with no target and with every target', async () => {
+  for (const target of FORCE_PROMOTE_TARGETS_2106) {
+    const { repositories, result } = await submitTrackOnly2106(`f01 ${target ?? 'none'}`);
+    const refused = await forcePromote2106(result.pick.id, repositories, target);
+    assert.equal(refused.status, 409, `target ${target ?? '(none)'}`);
+    assert.equal(errorCode2106(refused), 'TRACK_ONLY_PICK', `target ${target ?? '(none)'}`);
+  }
+});
+
+test('WORK-2026122106 F02: an attempt on a Track Only pick leaves every stored row identical', async () => {
+  for (const target of FORCE_PROMOTE_TARGETS_2106) {
+    const { repositories, result } = await submitTrackOnly2106(`f02 ${target ?? 'none'}`);
+    const before = storedState2106(repositories);
+    assert.equal(before.picks.length, 1);
+    assert.ok(before.promotionHistory.length > 0, 'submission recorded promotion history');
+    assert.ok(before.audit.length > 0, 'submission recorded audit rows');
+    assert.equal(before.outbox.length, 0);
+
+    await forcePromote2106(result.pick.id, repositories, target);
+    assert.deepEqual(storedState2106(repositories), before, `target ${target ?? '(none)'}`);
+  }
+});
+
+test('WORK-2026122106 F02: an attempt on a Track Only pick only reads the pick, and calls nothing else', async () => {
+  for (const target of FORCE_PROMOTE_TARGETS_2106) {
+    const { repositories, result } = await submitTrackOnly2106(`f02 calls ${target ?? 'none'}`);
+    const { bundle, calls } = recordCalls2106(repositories);
+    await forcePromote2106(result.pick.id, bundle, target);
+    assert.deepEqual(calls, ['picks.findPickById'], `target ${target ?? '(none)'}`);
+  }
+});
+
+test('WORK-2026122106 F02: the stored mode decides, not a conflicting claim in the request', async () => {
+  const { repositories, result } = await submitTrackOnly2106('claim');
+  const before = storedState2106(repositories);
+  const refused = await forcePromote2106(result.pick.id, repositories, 'best-bets', {
+    distributionMode: 'delivery-eligible',
+    metadata: { distributionMode: 'delivery-eligible' },
+  });
+  assert.equal(errorCode2106(refused), 'TRACK_ONLY_PICK');
+  assert.deepEqual(storedState2106(repositories), before);
+
+  const ordinary = await submitSmartForm1902('2106 reverse claim', {}, UTV2_1902_BELOW_THRESHOLD_SCORES);
+  const allowed = await forcePromote2106(ordinary.result.pick.id, ordinary.repositories, 'best-bets', {
+    distributionMode: 'track-only',
+    metadata: { distributionMode: 'track-only' },
+  });
+  assert.equal(allowed.status, 200);
+});
+
+test('WORK-2026122106 F03: Track Only is the reason given when the pick also carries a delivery authorization', async () => {
+  const { repositories, result } = await submitTrackOnly2106('authorized', { deliveryAuthorization: AUTHORIZED_2106 });
+  const stored = (await repositories.picks.findPickById(result.pick.id))?.metadata as Record<string, unknown>;
+  assert.equal(isTrackOnlyPickMetadata(stored), true);
+  assert.equal(isHumanCapperDeliveryAuthorized(stored), true);
+
+  const before = storedState2106(repositories);
+  const refused = await forcePromote2106(result.pick.id, repositories, 'best-bets');
+  assert.equal(refused.status, 409);
+  assert.equal(errorCode2106(refused), 'TRACK_ONLY_PICK');
+  assert.deepEqual(storedState2106(repositories), before);
+});
+
+test('WORK-2026122106 F04: suppress on a Track Only pick still succeeds and records its audit row', async () => {
+  const { repositories, result } = await submitTrackOnly2106('suppress');
+  const before = storedState2106(repositories);
+  const suppressed = await overridePromotionController(
+    result.pick.id,
+    { action: 'suppress', reason: 'operator test', actor: 'operator:test' },
+    repositories,
+  );
+  assert.equal(suppressed.status, 200);
+  const added = storedState2106(repositories).audit.slice(before.audit.length) as Array<{ action: string; entity_id: string }>;
+  assert.equal(
+    added.filter((row) => row.action === 'promotion.override.suppress' && row.entity_id === result.pick.id).length,
+    1,
+  );
+});
+
+test('WORK-2026122106 F05: an ordinary pick can still be force-promoted to every target', async () => {
+  for (const target of FORCE_PROMOTE_TARGETS_2106) {
+    const { repositories, result } = await submitSmartForm1902(
+      `2106 ordinary ${target ?? 'none'}`,
+      { distributionMode: 'delivery-eligible' },
+      UTV2_1902_BELOW_THRESHOLD_SCORES,
+    );
+    const promoted = await forcePromote2106(result.pick.id, repositories, target);
+    assert.equal(promoted.status, 200, `target ${target ?? '(none)'}`);
+    const stored = await repositories.picks.findPickById(result.pick.id);
+    assert.equal(stored?.promotion_status, 'qualified');
+    assert.equal(stored?.promotion_target, target ?? 'best-bets');
+  }
+});
+
+test('WORK-2026122106 F05: human capper, finished and invalid requests keep their responses', async () => {
+  const human = await submitSmartForm1902(
+    '2106 human capper',
+    { distributionMode: 'delivery-eligible', deliveryAuthorization: AUTHORIZED_2106 },
+    UTV2_1902_BELOW_THRESHOLD_SCORES,
+  );
+  const humanRefused = await forcePromote2106(human.result.pick.id, human.repositories, 'best-bets');
+  assert.equal(humanRefused.status, 409);
+  assert.equal(errorCode2106(humanRefused), 'HUMAN_CAPPER_DELIVERY_PICK');
+
+  const { repositories, result } = await submitTrackOnly2106('precedence');
+  const invalid = [
+    [{ reason: ' ' }, 400, 'REASON_REQUIRED'],
+    [{ actor: '' }, 400, 'ACTOR_REQUIRED'],
+    [{ action: 'promote' }, 400, 'INVALID_ACTION'],
+    [{ target: 'official-picks' }, 400, 'INVALID_TARGET'],
+  ] as const;
+  for (const [extra, status, code] of invalid) {
+    const response = await forcePromote2106(result.pick.id, repositories, undefined, extra);
+    assert.equal(response.status, status, code);
+    assert.equal(errorCode2106(response), code);
+  }
+  const missing = await forcePromote2106('no-such-pick', repositories);
+  assert.equal(missing.status, 404);
+  assert.equal(errorCode2106(missing), 'PICK_NOT_FOUND');
+
+  for (const status of ['settled', 'voided'] as const) {
+    const finishedPicks = new Proxy(repositories.picks, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== 'function') return value;
+        if (prop !== 'findPickById') return value.bind(target);
+        return async (pickId: string) => {
+          const record = await target.findPickById(pickId);
+          return record ? { ...record, status } : record;
+        };
+      },
+    });
+    const finished = await forcePromote2106(result.pick.id, { ...repositories, picks: finishedPicks });
+    assert.equal(finished.status, 400, status);
+    assert.equal(errorCode2106(finished), 'TERMINAL_STATE', status);
   }
 });
