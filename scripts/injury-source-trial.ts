@@ -6,7 +6,9 @@
  *   tsx scripts/injury-source-trial.ts poll nba                          today's list, once (the $9.99 plan is enough)
  *   tsx scripts/injury-source-trial.ts measure nba 2026-12-21            the result, for games from that day on
  *
- * The key comes from BALLDONTLIE_API_KEY and is never printed. Fetching can be stopped and started again.
+ * This script never holds the key. The cloud environment keeps it as a network secret for the host below and
+ * puts it in the `Authorization` header on the way out, so run with NODE_USE_ENV_PROXY=1. Anywhere else the
+ * service answers 401. Fetching can be stopped and started again.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,13 +69,12 @@ function save(file: string, value: unknown) {
 
 let lastRequest = 0;
 async function get(path: string, query: string[][]): Promise<{ data: Row[]; meta?: { next_cursor?: unknown } }> {
-  const key = process.env['BALLDONTLIE_API_KEY'];
-  if (!key) throw new Error('BALLDONTLIE_API_KEY is not set');
   for (let attempt = 1; ; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, lastRequest + PAUSE_MS - Date.now())));
     lastRequest = Date.now();
-    const response = await fetch(`${HOST}${path}?${new URLSearchParams(query)}`, { headers: { Authorization: key }, signal: AbortSignal.timeout(30_000) });
+    const response = await fetch(`${HOST}${path}?${new URLSearchParams(query)}`, { headers: { Authorization: 'added-by-the-environment' }, signal: AbortSignal.timeout(30_000) });
     if (response.ok) return await response.json() as { data: Row[]; meta?: { next_cursor?: unknown } };
+    if (response.status === 401) throw new Error('The key was not accepted. Is it saved as a network secret, and is this plan allowed to read it?');
     if ((response.status !== 429 && response.status < 500) || attempt === 5) throw new Error(`${path} answered ${response.status}`);
     lastRequest = Date.now() + attempt * 30_000;
   }

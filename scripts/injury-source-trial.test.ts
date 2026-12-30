@@ -73,6 +73,7 @@ test('the trial counts who was listed out before the game and who then played', 
   const readings = [
     list('2026-12-24T20:00:00Z', nba(4, 'Out')),
     list('2026-12-24T22:00:00Z', nba(1, 'Out'), nba(3, 'Out')),
+    list('2026-12-24T22:40:00Z', nba(1, 'Out'), nba(3, 'Out')),
     list('2026-12-24T23:20:00Z', nba(1, 'Out'), nba(2, 'Questionable'), nba(3, 'Out')),
     list('2026-12-24T23:45:00Z', nba(2, 'Out')),
   ];
@@ -83,6 +84,12 @@ test('the trial counts who was listed out before the game and who then played', 
   assert.deepEqual(result.notListed, [{ gameId: 5, playerId: 2, status: 'Questionable' }]);
   assert.deepEqual([result.listedOut, result.listedOutButPlayed], [2, 1]);
   assert.deepEqual([result.leftList, result.leftListAndPlayed], [1, 1]);
+});
+
+test('warning time does not reach back across a gap in the readings', () => {
+  const readings = [list('2026-12-20T12:00:00Z', nba(1, 'Out')), list('2026-12-24T23:30:00Z', nba(1, 'Out'))];
+  const result = measureInjurySource(games, [...early, ...played(5, 2, 3, 4)], readings, '2026-12-25T00:00:00Z', TRIAL_RULES.nba);
+  assert.deepEqual(result.leadMinutes, [30]);
 });
 
 test('a game with no recent reading, or no players stored, is not measured', () => {

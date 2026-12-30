@@ -26,7 +26,7 @@ export interface TrialRules {
   /** A regular played in at least `minAppearances` of the team's last `recentGames` games. */
   recentGames: number;
   minAppearances: number;
-  /** A game counts only when a reading exists this close to the cutoff. */
+  /** A game counts only when a reading exists this close to the cutoff. A longer gap also ends an unbroken "out". */
   maxReadingAgeMinutes: number;
 }
 export interface TrialResult {
@@ -107,7 +107,8 @@ export function measureInjurySource(
         }
         result.missedListedOut += 1;
         let first = at;
-        while (first > 0 && readings[first - 1]!.players.get(playerId)?.status === 'out') first -= 1;
+        // Across a longer gap nobody knows what the status was, so the warning starts after it.
+        while (first > 0 && times[first]! - times[first - 1]! <= rules.maxReadingAgeMinutes * MINUTE_MS && readings[first - 1]!.players.get(playerId)?.status === 'out') first -= 1;
         result.leadMinutes.push(Math.round((start - times[first]!) / MINUTE_MS));
       }
     }
