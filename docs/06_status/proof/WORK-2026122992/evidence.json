@@ -98,7 +98,11 @@
     },
     "local_role_test": {
       "result": "PASS",
-      "where": "local throwaway Postgres 17 container",
+      "where": "local throwaway Postgres 17.12 container",
+      "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+      "denial_sqlstate": "42501",
+      "stops_on_first_failure": true,
+      "negative_controls": 3,
       "output": "verification.md"
     },
     "live_grants_readback": {

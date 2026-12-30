@@ -21,9 +21,9 @@ The access migrations were applied before merge. That is an owner-approved excep
 ## ASSERTIONS:
 
 - [x] **Files match production.** Each access migration's SHA-256 equals the statement in production's history.
-- [x] **Public roles are closed out.** `anon` and `authenticated` have no select, insert, update or delete on the seven objects, in production and staging.
-- [x] **The applications keep access.** `service_role` can read all seven and insert into `raw_payloads`. New rows arrived after the change.
-- [x] **Reversible.** Apply, undo and apply again converge for all seven migrations. The schema drill leaves out grants, so the six access migrations were also tested by role on a local database.
+- [x] **Public roles are closed out.** `anon` and `authenticated` have no table or column privileges on the seven objects, in production and staging.
+- [x] **The applications keep access.** `service_role` can read all seven and insert into `raw_payloads`. New rows arrived after the change, though the count doesn't identify which role wrote them.
+- [x] **Reversible.** Apply, undo and apply again converge for all seven migrations. The schema drill leaves out grants, so the six access migrations were also tested by role on a local database, where every step had to succeed.
 - [x] **The repository matches production.** Live Schema Parity passes with these files.
 - [x] **Fresh install works.** All seven apply to an empty database, and the live suites pass.
 - [x] **Reviewed.** Codex reviewed ac53ee8e, which has the same SQL. Its findings and the answers are below.
@@ -88,6 +88,16 @@ rows_since_change: 72
 newest: 2026-12-29 21:51:07.666198+00
 ```
 
+### All table privileges, 2026-12-30 03:00 UTC
+
+A wider read-only check in both environments: select, insert, update, delete, truncate, references, trigger and maintain, for three roles on all seven objects, plus column-level grants for `anon` and `authenticated`:
+
+```text
+environment  checks  anon/authenticated privileges  service_role can read  service_role can insert into raw_payloads
+production   168     0                              7 of 7                 yes
+staging      168     0                              7 of 7                 yes
+```
+
 ### Reads as the application roles, 2026-12-30 UTC
 
 Under `set local role service_role` in a read-only transaction, `select ... limit 1` succeeded on all seven objects in production and in staging. In production:
@@ -101,158 +111,118 @@ column grants to anon, authenticated or PUBLIC on the seven objects: 0
 
 ### Access by role on a fresh database
 
-Local throwaway Postgres 17, built from this repository's migrations with production's grants, then with staging's. Each check runs as the named role. Production-like output:
+A local throwaway Postgres 17.12, on df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4. The script below builds everything from this repository, once with production's grants on `provider_offers` and once with staging's. A denial counts only if Postgres returns 42501, its permission error. The script stops at the first unexpected result. The fingerprint covers table and column grants, view options, row-security settings and full policy definitions.
 
 ```text
--- prodlike: before
-  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  insert raw_payloads: anon=ok[row ] service=ok[row ]
-  delete via provider_offers: anon=DENIED
-  shadow reads provider_offers=ok[0 ] warehouse reads raw_payloads=ok[1 ]
-  acl df2d50f815874d2deece0908003000f6  -
-  applied 20261229194137_service_role_only_raw_payloads_provider_offers.sql
-  applied 20261229194155_service_role_only_picks_current_state.sql
-  applied 20261229194235_service_role_only_current_certification_state.sql
-  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql
-  applied 20261229194238_service_role_only_sgo_replay_coverage.sql
-  applied 20261229194239_revoke_governed_pick_performance_anon.sql
--- prodlike: after
-  read picks_current_state: anon=DENIED auth=DENIED service=ok[0 ]
-  read current_certification_state: anon=DENIED auth=DENIED service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=DENIED auth=DENIED service=ok[1 ]
-  read sgo_replay_coverage: anon=DENIED auth=DENIED service=ok[0 ]
-  read v_governed_pick_performance: anon=DENIED auth=DENIED service=ok[0 ]
-  read provider_offers: anon=DENIED auth=DENIED service=ok[0 ]
-  read raw_payloads: anon=DENIED auth=DENIED service=ok[1 ]
-  insert raw_payloads: anon=DENIED service=ok[row ]
-  delete via provider_offers: anon=DENIED
-  shadow reads provider_offers=ok[0 ] warehouse reads raw_payloads=ok[1 ]
-  acl 38691004f0ba38c31ce1125b19f2b3c8  -
-6
-  re-apply: identical
-  applied 20261229194239_revoke_governed_pick_performance_anon.down.sql
-  applied 20261229194238_service_role_only_sgo_replay_coverage.down.sql
-  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql
-  applied 20261229194235_service_role_only_current_certification_state.down.sql
-  applied 20261229194155_service_role_only_picks_current_state.down.sql
-  applied 20261229194137_service_role_only_raw_payloads_provider_offers.down.sql
--- prodlike: undone
-  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  insert raw_payloads: anon=ok[row ] service=ok[row ]
-  delete via provider_offers: anon=DENIED
-  shadow reads provider_offers=ok[0 ] warehouse reads raw_payloads=ok[1 ]
-6
-  apply after undo: identical
+prodlike: open: 26 role checks as expected
+prodlike: up   20261229194137_service_role_only_raw_payloads_provider_offers.sql
+prodlike: up   20261229194155_service_role_only_picks_current_state.sql
+prodlike: up   20261229194235_service_role_only_current_certification_state.sql
+prodlike: up   20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql
+prodlike: up   20261229194238_service_role_only_sgo_replay_coverage.sql
+prodlike: up   20261229194239_revoke_governed_pick_performance_anon.sql
+prodlike: closed: 34 role checks as expected, public privileges left: 0
+prodlike: fingerprint 9e10a7d53661799982a71416f49aebdfb67f67b31735a7c6d4a39399a392874a
+prodlike: up again: same fingerprint
+prodlike: down 20261229194239_revoke_governed_pick_performance_anon.down.sql
+prodlike: down 20261229194238_service_role_only_sgo_replay_coverage.down.sql
+prodlike: down 20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql
+prodlike: down 20261229194235_service_role_only_current_certification_state.down.sql
+prodlike: down 20261229194155_service_role_only_picks_current_state.down.sql
+prodlike: down 20261229194137_service_role_only_raw_payloads_provider_offers.down.sql
+prodlike: open: 26 role checks as expected
+prodlike: closed: 34 role checks as expected, public privileges left: 0
+prodlike: up after down: same fingerprint
+stagelike: open: 26 role checks as expected
+stagelike: up   20261229194137_service_role_only_raw_payloads_provider_offers.sql
+stagelike: up   20261229194155_service_role_only_picks_current_state.sql
+stagelike: up   20261229194235_service_role_only_current_certification_state.sql
+stagelike: up   20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql
+stagelike: up   20261229194238_service_role_only_sgo_replay_coverage.sql
+stagelike: up   20261229194239_revoke_governed_pick_performance_anon.sql
+stagelike: closed: 34 role checks as expected, public privileges left: 0
+stagelike: fingerprint 346387cec59e6f9aae16d97b045ac741e0504b1efc8a335b974c0cba3562eb18
+stagelike: up again: same fingerprint
+stagelike: down 20261229194239_revoke_governed_pick_performance_anon.down.sql
+stagelike: down 20261229194238_service_role_only_sgo_replay_coverage.down.sql
+stagelike: down 20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql
+stagelike: down 20261229194235_service_role_only_current_certification_state.down.sql
+stagelike: down 20261229194155_service_role_only_picks_current_state.down.sql
+stagelike: down 20261229194137_service_role_only_raw_payloads_provider_offers.down.sql
+stagelike: open: 26 role checks as expected
+stagelike: closed: 34 role checks as expected, public privileges left: 0
+stagelike: up after down: same fingerprint
+PASS: every step succeeded
 ```
 
-Staging-like output:
+Three deliberate faults, to show that the test can fail. Each one exited 1:
 
 ```text
--- stagelike: before
-  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  insert raw_payloads: anon=ok[row ] service=ok[row ]
-  delete via provider_offers: anon=ok[]
-  acl 3fdbd077d08166d08673ca2cd6d5f74c  -
-  applied 20261229194137_service_role_only_raw_payloads_provider_offers.sql
-  applied 20261229194155_service_role_only_picks_current_state.sql
-  applied 20261229194235_service_role_only_current_certification_state.sql
-  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql
-  applied 20261229194238_service_role_only_sgo_replay_coverage.sql
-  applied 20261229194239_revoke_governed_pick_performance_anon.sql
--- stagelike: after
-  read picks_current_state: anon=DENIED auth=DENIED service=ok[0 ]
-  read current_certification_state: anon=DENIED auth=DENIED service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=DENIED auth=DENIED service=ok[1 ]
-  read sgo_replay_coverage: anon=DENIED auth=DENIED service=ok[0 ]
-  read v_governed_pick_performance: anon=DENIED auth=DENIED service=ok[0 ]
-  read provider_offers: anon=DENIED auth=DENIED service=ok[0 ]
-  read raw_payloads: anon=DENIED auth=DENIED service=ok[1 ]
-  insert raw_payloads: anon=DENIED service=ok[row ]
-  delete via provider_offers: anon=DENIED
-  acl cfffbf799e6158a2628ab2ca3d9e48da  -
-6
-  re-apply: identical
-  applied 20261229194239_revoke_governed_pick_performance_anon.down.sql
-  applied 20261229194238_service_role_only_sgo_replay_coverage.down.sql
-  applied 20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql
-  applied 20261229194235_service_role_only_current_certification_state.down.sql
-  applied 20261229194155_service_role_only_picks_current_state.down.sql
-  applied 20261229194137_service_role_only_raw_payloads_provider_offers.down.sql
--- stagelike: undone
-  read picks_current_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read current_certification_state: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read canonical_reference_bootstrap_summary: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  read sgo_replay_coverage: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read v_governed_pick_performance: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read provider_offers: anon=ok[0 ] auth=ok[0 ] service=ok[0 ]
-  read raw_payloads: anon=ok[1 ] auth=ok[1 ] service=ok[1 ]
-  insert raw_payloads: anon=ok[row ] service=ok[row ]
-  delete via provider_offers: anon=DENIED
-6
-  apply after undo: identical
+a migration that errors             FAIL: supabase/migrations/20261229194238_service_role_only_sgo_replay_coverage.sql
+a denial with another error         FAIL: anon should get 42501: truncate no_such_table: rc=1 ERROR:  42P01
+one migration replaced by a no-op   FAIL: anon should get 42501: select * from v_governed_pick_performance limit 1: rc=0
 ```
 
-`acl` is an MD5 of the grants, options and policies on the seven objects. The database was built by applying this repository's baseline after this setup:
-
-```sql
-do $$ begin
- if not exists(select 1 from pg_roles where rolname='anon') then create role anon; create role authenticated; create role service_role bypassrls; create role warehouse_reader bypassrls; create role shadow_parity_reader bypassrls noinherit; end if; end $$;
-grant usage on schema public to anon,authenticated,service_role,warehouse_reader,shadow_parity_reader;
-alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
-alter default privileges in schema public grant all on functions to anon,authenticated,service_role;
-```
-
-Then this script ran. `$U` is the local database address:
+The whole script:
 
 ```bash
-W=/tmp/acl
-R="$W/supabase/migrations"; D="$W/db/migrations-rollback"
-VIEWS="picks_current_state current_certification_state canonical_reference_bootstrap_summary sgo_replay_coverage v_governed_pick_performance provider_offers raw_payloads"
-psql $U/postgres -qc "drop database if exists prodlike" -c "drop database if exists stagelike" 2>/dev/null
-psql $U/postgres -qc "create database stagelike template base" -c "create database prodlike template base"
-psql $U/prodlike -q <<'S'
-revoke all on provider_offers from anon,authenticated,service_role; grant select,maintain on provider_offers to anon,authenticated,service_role;
-grant select on provider_offers to shadow_parity_reader;
-revoke all on provider_offers_legacy_quarantine from anon,authenticated;
-grant select on raw_payloads, provider_offers_legacy_quarantine to warehouse_reader;
-S
-as(){ # db role sql
- out=$(psql $U/$1 -qtA -v ON_ERROR_STOP=1 -c "begin; set local role $2; $3; rollback;" 2>&1 | tr '\n' ' '); case "$out" in *ERROR*) echo "DENIED";; *) echo "ok[$out]";; esac; }
-INS="insert into raw_payloads(provider_key,league,run_id,kind,payload_hash,payload,snapshot_at) values('t','NBA',gen_random_uuid(),'odds','h','{}',now()) returning 'row'"
-probe(){ db=$1; echo "-- $db: $2"
- for v in $VIEWS; do echo "  read $v: anon=$(as $db anon "select count(*) from $v") auth=$(as $db authenticated "select count(*) from $v") service=$(as $db service_role "select count(*) from $v")"; done
- echo "  insert raw_payloads: anon=$(as $db anon "$INS") service=$(as $db service_role "$INS")"
- echo "  delete via provider_offers: anon=$(as $db anon "delete from provider_offers where false")"
- [ $db = prodlike ] && echo "  shadow reads provider_offers=$(as $db shadow_parity_reader "select count(*) from provider_offers") warehouse reads raw_payloads=$(as $db warehouse_reader "select count(*) from raw_payloads")"; }
-run(){ for f in $2; do psql $U/$1 -q -v ON_ERROR_STOP=1 -f $f >/tmp/o 2>&1 && echo "  applied $(basename $f)" || { echo "  FAILED $f"; cat /tmp/o; }; done; }
-acl(){ psql $U/$1 -qtA -c "select relname,relacl,reloptions,relrowsecurity,(select string_agg(polname||polcmd::text||polroles::text,',' order by polname) from pg_policy where polrelid=c.oid) from pg_class c where relname = any(string_to_array('$VIEWS',' ')) order by 1" | md5sum; }
-for db in prodlike stagelike; do
- psql $U/$db -qc "$(echo "$INS" | sed "s/ returning.*//")" 
- psql $U/$db -q -c "insert into certification_records select * from certification_records" 2>/dev/null
- probe $db before; echo "  acl $(acl $db)"
- run $db "$(ls $R/*.sql)"; probe $db after; A=$(acl $db); echo "  acl $A"
- run $db "$(ls $R/*.sql)" | grep -c applied; [ "$A" = "$(acl $db)" ] && echo "  re-apply: identical"
- run $db "$(ls -r $D/*.sql)"; probe $db undone
- run $db "$(ls $R/*.sql)" | grep -c applied;  [ "$A" = "$(acl $db)" ] && echo "  apply after undo: identical"
+#!/usr/bin/env bash
+# Usage: role-test.sh <repository root> <psql base address of an empty Postgres 17>
+# Stops at the first unexpected result. A denial counts only if it is SQLSTATE 42501.
+set -euo pipefail
+cd "$1"; U=$2
+M=supabase/migrations; D=db/migrations-rollback
+BASE=$M/00000000000000_baseline_live_schema.sql
+UP=$(ls $M/202612291942* $M/2026122919413* $M/2026122919415* | sort)
+[ "$(wc -w <<<"$UP")" = 6 ]
+OBJ="picks_current_state current_certification_state canonical_reference_bootstrap_summary sgo_replay_coverage v_governed_pick_performance provider_offers raw_payloads"
+INS="insert into raw_payloads(provider_key,league,run_id,kind,payload_hash,payload,snapshot_at) values('t','NBA',gen_random_uuid(),'odds','h','{}',now())"
+fail(){ echo "FAIL: $*"; exit 1; }
+sql(){ psql "$U/$DB" -X -q -v ON_ERROR_STOP=1 -c "$1" >/dev/null; }
+file(){ psql "$U/$DB" -X -q -v ON_ERROR_STOP=1 -f "$1" >/dev/null 2>/tmp/role-test.err || { cat /tmp/role-test.err; fail "$1"; }; }
+expect(){ # allow|deny role statement
+  local out rc=0
+  out=$(psql "$U/$DB" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -c "begin; set local role $2; $3; rollback;" 2>&1 >/dev/null) || rc=$?
+  if [ "$1" = allow ]; then [ $rc = 0 ] || fail "$2 should be allowed: $3: $out"
+  else [ $rc != 0 ] && [ "$out" = "ERROR:  42501" ] || fail "$2 should get 42501: $3: rc=$rc $out"; fi
+  N=$((N+1)); }
+state(){ # open|closed
+  N=0; local p=allow o r; [ "$1" = closed ] && p=deny
+  for o in $OBJ; do
+    for r in anon authenticated; do expect $p $r "select * from $o limit 1"; done
+    expect allow service_role "select * from $o limit 1"
+  done
+  for r in anon authenticated; do expect $p $r "$INS"; done
+  expect allow service_role "$INS"
+  if [ "$1" = closed ]; then
+    for r in anon authenticated; do
+      expect deny $r "delete from raw_payloads"; expect deny $r "update raw_payloads set kind = kind"
+      expect deny $r "truncate raw_payloads"; expect deny $r "delete from provider_offers"
+    done
+    left=$(psql "$U/$DB" -X -tA -v ON_ERROR_STOP=1 -c "select count(*) from unnest(string_to_array('$OBJ',' ')) o, unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete','truncate','references','trigger','maintain']) p where has_table_privilege(r, 'public.'||o, p) or (p in ('select','insert','update','references') and has_any_column_privilege(r, 'public.'||o, p))")
+    [ "$left" = 0 ] || fail "$left privileges left"
+  fi
+  expect allow shadow_parity_reader "select * from provider_offers limit 1"
+  expect allow warehouse_reader "select * from raw_payloads limit 1"
+  echo "$DB: $1: $N role checks as expected${left:+, public privileges left: $left}"; left=; }
+print(){ psql "$U/$DB" -X -tA -v ON_ERROR_STOP=1 -c "select c.relname, c.relacl, c.reloptions, c.relrowsecurity, c.relforcerowsecurity, (select string_agg(attname||attacl::text, ',' order by attnum) from pg_attribute where attrelid = c.oid and attacl is not null), (select string_agg(p::text, ',' order by policyname) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname = any(string_to_array('$OBJ', ' ')) order by 1" | sha256sum | cut -c1-64; }
+
+DB=postgres
+sql "create role anon; create role authenticated; create role service_role bypassrls; create role warehouse_reader bypassrls; create role shadow_parity_reader bypassrls noinherit"
+for DB in prodlike stagelike; do
+  psql "$U/postgres" -X -q -v ON_ERROR_STOP=1 -c "create database $DB"
+  sql "grant usage on schema public to anon, authenticated, service_role, warehouse_reader, shadow_parity_reader; alter default privileges in schema public grant all on tables to anon, authenticated, service_role; alter default privileges in schema public grant all on functions to anon, authenticated, service_role"
+  file $BASE
+  sql "grant select on provider_offers to shadow_parity_reader; grant select on raw_payloads, provider_offers_legacy_quarantine to warehouse_reader"
+  if [ $DB = prodlike ]; then sql "revoke all on provider_offers from anon, authenticated, service_role; grant select, maintain on provider_offers to anon, authenticated, service_role; revoke all on provider_offers_legacy_quarantine from anon, authenticated"; fi
+  sql "$INS"
+  state open
+  for f in $UP; do file $f; echo "$DB: up   $(basename $f)"; done; state closed; A=$(print); echo "$DB: fingerprint $A"
+  for f in $UP; do file $f; done; [ "$A" = "$(print)" ] || fail "re-apply differs"; echo "$DB: up again: same fingerprint"
+  for f in $(sort -r <<<"$UP"); do g=$D/$(basename $f .sql).down.sql; file $g; echo "$DB: down $(basename $g)"; done; state open
+  for f in $UP; do file $f; done; [ "$A" = "$(print)" ] || fail "up after down differs"; state closed; echo "$DB: up after down: same fingerprint"
 done
+echo "PASS: every step succeeded"
 ```
 
 ### Live Schema Parity
@@ -390,7 +360,7 @@ Applying migration 20261229194239_revoke_governed_pick_performance_anon.sql...
 
 ## Independent review
 
-Codex (gpt-6.2-sol, read-only) reviewed ac53ee8e, which has the same SQL as the verified source commit. It reported no P0 or P1 and asked for changes on three P2 and two P3 findings. The access SQL must stay identical to what production ran, so they are answered here, not by editing it. It then re-checked 71697c5c, confirmed that the SQL was unchanged, and asked for corrections to this proof and the work order. Those are made in this version.
+Codex (gpt-6.2-sol, read-only) reviewed ac53ee8e, which has the same SQL as the verified source commit. It reported no P0 or P1 and asked for changes on three P2 and two P3 findings. The access SQL must stay identical to what production ran, so they are answered here, not by editing it. It then re-checked 71697c5c, confirmed that the SQL was unchanged, and asked for corrections to this proof and the work order. At 24bd43ac it accepted those and asked for a stricter local role test. The test above replaces the earlier one.
 
 | Finding | Answer |
 |---|---|
