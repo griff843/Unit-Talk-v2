@@ -38,7 +38,8 @@
     "apps/api/src/t1-proof-work-2026110705-provider-offer-reader-live.test.ts",
     "scripts/ops/track-only/odds-api-scores-staging.t1-proof.test.ts",
     "apps/api/src/t1-proof-work-2026121518-closing-price-live.test.ts",
-    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts"
+    "apps/ingestor/src/t1-proof-work-2026121528-skipped-prices-live.test.ts",
+    "apps/api/src/recap-accuracy-disposable.test.ts"
   ],
   "known_gaps": {},
   "populated_known_gaps": {},
