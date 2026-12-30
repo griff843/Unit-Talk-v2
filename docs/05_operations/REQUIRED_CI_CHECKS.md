@@ -120,7 +120,7 @@ The following workflows exist under `.github/workflows/` but are intentionally *
 
 - **Status:** removed 2026-07-30. The workflow file no longer exists; do not re-add it as a required check.
 - **Why removed:** dormant (`vars.SUPABASE_BRANCHING_ENABLED` unset, so `validate` never ran) and structurally unable to pass once UTV2-1630 put `ci:assert-staging` in front of `pnpm test:db` — a preview branch is its own project ref, which that gate refuses by design. Its `teardown` job was not behind the branching gate and so held `SUPABASE_ACCESS_TOKEN` (org-wide management API) on every closed migration PR, with nothing to tear down; four preview branches parented on production were nonetheless still live.
-- **What replaces it:** `live-schema-parity.yml` replays every repo migration against a fresh Supabase local stack and diffs the result against live — a full replay, stronger than the preview branch's pending-only push, and holding no management token. `ci.yml` / `staging-db-proof.yml` run `pnpm test:db` against the staging project via the `staging-ci` environment.
+- **What replaces it:** `live-schema-parity.yml` replays every repo migration against a fresh Supabase local stack and diffs the result against live — a full replay, stronger than the preview branch's pending-only push, and holding no management token. It runs daily and after each merge, not on pull requests. `ci.yml` / `staging-db-proof.yml` run `pnpm test:db` against the staging project via the `staging-ci` environment.
 - **`ci-doctor` impact:** checks `CV1`–`CV6` degrade to `skip` when the preview workflow is absent — this is the designed behaviour of `runPreviewChecks`, not a regression.
 
 ### 5.2 `doc-truth-gate` (`doc-truth-gate.yml`)

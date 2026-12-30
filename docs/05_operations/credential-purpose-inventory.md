@@ -21,6 +21,7 @@ workflow that is not classified fails the required `verify` graph.
 | `SUPABASE_ANON_KEY`                          | Canonical production project                     | Production client/runtime access                                                               | No writable PR job                                          |
 | `SUPABASE_SERVICE_ROLE_KEY`                  | Canonical production project                     | Production API/worker runtime                                                                  | Never supplied to PR proof jobs                              |
 | `SUPABASE_DB_URL` / `SUPABASE_DB_POOLER_URL` | Canonical production Postgres                    | Approved production operations, schema observations, and deploy-time DB work                   | No ordinary PR job                                          |
+| `MONITORING_*`                               | Canonical production project                     | Scheduled monitoring jobs, from the `production-monitoring` environment                        | Never. The environment serves `main` only                   |
 | `SUPABASE_ACCESS_TOKEN`                      | Supabase management plane                        | Approved production operations outside ordinary PR proof workflows                             | Never passed to test or proof processes                     |
 
 `CI_SUPABASE_*` credentials must resolve to one non-production project ref.

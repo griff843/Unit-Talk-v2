@@ -58,6 +58,7 @@ const PRODUCTION_SECRET_REFERENCES = [
   'secrets.SUPABASE_URL',
   'secrets.SUPABASE_ANON_KEY',
   'secrets.SUPABASE_SERVICE_ROLE_KEY',
+  'secrets.MONITORING_SUPABASE_SECRET_KEY',
 ];
 
 const ISOLATED_SECRET_REFERENCES = [
@@ -200,7 +201,8 @@ export function validateDatabaseWriterInventory(
       }
       if (
         !source.includes('secrets.SUPABASE_ANON_KEY') ||
-        source.includes('secrets.SUPABASE_SERVICE_ROLE_KEY')
+        source.includes('secrets.SUPABASE_SERVICE_ROLE_KEY') ||
+        source.includes('secrets.MONITORING_SUPABASE_SECRET_KEY')
       ) {
         errors.push(
           `production-read-only workflow must use anon credentials without a service-role credential: ${workflow.path}`,

@@ -20,6 +20,8 @@ permissions:
 jobs:
   monitor:
     name: Track A CLV-path monitor
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
 
     steps:
@@ -57,7 +59,7 @@ jobs:
       - name: Run Track A monitor (read-only)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           LINEAR_API_TOKEN: ${{ secrets.LINEAR_API_TOKEN }}
         run: |
           mkdir -p artifacts

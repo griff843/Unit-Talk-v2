@@ -24,13 +24,15 @@ jobs:
   # ---------------------------------------------------------------------------
   snapshot:
     name: Collect burn-in snapshot
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.generate_report != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
       UNIT_TALK_DEPLOY_HEALTH_URL: ${{ secrets.UNIT_TALK_DEPLOY_HEALTH_URL }}
       BURN_IN_DEPLOYMENT_SHA: ${{ vars.BURN_IN_DEPLOYMENT_SHA || 'bd952fd7211d92eab782da273f11fa386dc22ca0' }}
       STALE_THRESHOLD_MINUTES: '30'
@@ -113,6 +115,8 @@ jobs:
   # ---------------------------------------------------------------------------
   report:
     name: Generate burn-in report
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.generate_report == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

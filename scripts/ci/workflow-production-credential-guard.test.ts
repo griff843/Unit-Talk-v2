@@ -639,11 +639,12 @@ jobs:
 test('the scanner reads real workflows and does not pass vacuously', () => {
   // If `on:` parsing ever broke, every workflow would be skipped and the live
   // assertion above would pass while checking nothing.
-  const scanned = findProductionCredentialExposures(WORKFLOW_DIR, []);
-  assert.ok(
-    scanned.length >= READ_ONLY_EXEMPTIONS.length,
-    'scanner found fewer production-credential jobs than there are exemptions — trigger parsing is likely broken',
-  );
+  // So put a production key into the real ci.yml and require the scanner to see it.
+  const ci = readFileSync(join(WORKFLOW_DIR, 'ci.yml'), 'utf8');
+  const leaky = ci.replace('secrets.CI_SUPABASE_SECRET_KEY', 'secrets.MONITORING_SUPABASE_SECRET_KEY');
+  assert.notEqual(leaky, ci, 'ci.yml no longer reads the staging key this test swaps');
+  const found = findProductionCredentialExposures(fixtureDir({ 'ci.yml': leaky }), []);
+  assert.deepEqual(found.map((item) => item.secrets), [['MONITORING_SUPABASE_SECRET_KEY']]);
 });
 
 // Production post-migration verifier regression coverage lives in this already-wired
