@@ -1,0 +1,133 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122992",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "migration",
+  "status": "ready_for_review",
+  "pr_number": 2083,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2083",
+  "sha_binding": {
+    "merge_sha": "1c788f61d1361048c99168600a6ed1a3cb4ee8e2",
+    "verified_source_sha": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-30T04:02:57.913Z"
+  },
+  "source_sha256": {
+    ".ops/work/WORK-2026122992.md": "9901f50e2e1b03644ff636144a61f02cd6643ec101a2fd6b0d8d70603b9f5c36",
+    "db/migrations-rollback/20261228052553_drop_eight_unused_legacy_quarantine_indexes.down.sql": "58e0d5811805432132070f8101ebcc594df9b956bc363e81b757a37620be7ad3",
+    "db/migrations-rollback/20261229194137_service_role_only_raw_payloads_provider_offers.down.sql": "a282ec71d57c3a951aacbf3f3cea42f66b5c38c00f933db28e1545f1fab391fd",
+    "db/migrations-rollback/20261229194155_service_role_only_picks_current_state.down.sql": "e8e51f58d4c8127833cf39f74e377e50c8c3b275c17586b188bacbc88188c52d",
+    "db/migrations-rollback/20261229194235_service_role_only_current_certification_state.down.sql": "4b81a902334945b21d3e74a72fda76b5b3d22e42b8139e21f233445b2b56791d",
+    "db/migrations-rollback/20261229194237_service_role_only_canonical_reference_bootstrap_summary.down.sql": "64bb67df316fb08476f6e998a654fc4b705ff527f098a5f6ef2483a5ddad7385",
+    "db/migrations-rollback/20261229194238_service_role_only_sgo_replay_coverage.down.sql": "e0c65213917ead236afc2951da65afca949eb5efbc8cbb1658a9d1c1c29282cf",
+    "db/migrations-rollback/20261229194239_revoke_governed_pick_performance_anon.down.sql": "eb689716a6895fbdf52ba486d9758c994b6f13f4cdb9ac4cdd88a3cc6c7f6002",
+    "supabase/migrations/20261228052553_drop_eight_unused_legacy_quarantine_indexes.sql": "3a488167948d8a6df95f2d0fea2d829dd2e10083b3b0d194928f6617b1f05d6f",
+    "supabase/migrations/20261229194137_service_role_only_raw_payloads_provider_offers.sql": "8d6b6565774faf3a8b3d3e8ccb5b1f580ea9bb52959b5c2733de5b0a4b7c0979",
+    "supabase/migrations/20261229194155_service_role_only_picks_current_state.sql": "376b381028757d82121bb34c3131755c45626fba2884475f1acd24b77d787069",
+    "supabase/migrations/20261229194235_service_role_only_current_certification_state.sql": "ee22003c58fdb5dc8f3117d3eaf607d1fea625075e2571742934fb4faa6acbeb",
+    "supabase/migrations/20261229194237_service_role_only_canonical_reference_bootstrap_summary.sql": "3083909671e012511896a9cead3f7febde3ab891e8d80e31765dfe11fcdd3682",
+    "supabase/migrations/20261229194238_service_role_only_sgo_replay_coverage.sql": "60fae1f81b427d981c110ebf060315d51f7d8309539e7ed0945cb7a2ca62e4a4",
+    "supabase/migrations/20261229194239_revoke_governed_pick_performance_anon.sql": "832eedb7f8649c552395604479ca5ab23bccc41498fd98511c800be1bb304059"
+  },
+  "static_proof": {
+    "status": "PASS",
+    "head_sha": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+    "command": "pnpm verify",
+    "run": 52661786985,
+    "job": 162971980506,
+    "where": "Staging DB Proof workflow, step \"Run complete repository verification against staging\"",
+    "pr_ci": {
+      "command": "pnpm verify:static, then the required verify job, which checks the static, fresh-install and upgrade receipts",
+      "run": 52661784492,
+      "verify_job": 162975245394
+    },
+    "note": "Not run locally."
+  },
+  "runtime_proof": {
+    "status": "PASS",
+    "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+    "note": "The six access migrations were applied to production and then hosted staging on 2026-12-29, before this PR, with owner approval. The index removal was applied to production on 2026-12-28 and has not been applied to staging.",
+    "precondition_drill": {
+      "result": "PASS",
+      "run": 52661784294,
+      "job": 162971649425,
+      "workflow": "migration-reversibility-gate / Fail-closed precondition drill (scratch Postgres)",
+      "cases": [
+        "the drill refuses its own fixture whose declared guard never fires",
+        "five view migrations pass every privilege-only case on scratch Postgres",
+        "all seven migrations were applied to an empty scratch database by \"ephemeral-db-proof / Fresh install + live suites\", run 52661784492, job 162971765083, not by this drill. The proof schema requires the empty-database result in this list. Its own receipt is runtime_proof.fresh_install"
+      ],
+      "not_covered": "The index record and the raw_payloads/provider_offers migration create nothing and declare NO-PRECONDITION-REQUIRED, so this drill does not exercise them."
+    },
+    "fresh_install": {
+      "result": "PASS",
+      "run": 52661784492,
+      "job": 162971765083,
+      "workflow": "ephemeral-db-proof / Fresh install + live suites",
+      "detail": "All seven migrations apply to an empty database and the live suites pass."
+    },
+    "schema_roundtrip_drill": {
+      "result": "PASS",
+      "run": 52661784294,
+      "job": 162971649711,
+      "workflow": "migration-reversibility-gate / Schema round-trip drill (scratch Postgres — all new migrations)",
+      "detail": "apply, rollback and reapply converge for all seven migrations"
+    },
+    "writable_db_proof_staging": {
+      "result": "PASS",
+      "run": 52661786985,
+      "job": 162971980506,
+      "workflow": "Staging DB Proof / Writable DB proof (staging only)",
+      "event": "workflow_dispatch",
+      "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+      "target": "xskgrzbteyqdufktjrjx",
+      "detail": "Existing suites pass on hosted staging, which has the six access migrations. This run applies no migration. The same job ran the literal `pnpm verify`."
+    },
+    "live_schema_parity": {
+      "result": "PASS",
+      "run": 52661784438,
+      "job": 162975978960,
+      "workflow": "Live Schema Parity / Live Schema Parity",
+      "detail": "The repository schema with these seven migrations matches production on relations, columns, constraints, indexes, policies and triggers. One extension difference is on the allow list. Grants are not compared."
+    },
+    "local_role_test": {
+      "result": "PASS",
+      "where": "local throwaway Postgres 17.12 container",
+      "head": "df48e7b3e83cc68ecab733ad2a73fa48d49dd9e4",
+      "denial_sqlstate": "42501",
+      "stops_on_first_failure": true,
+      "negative_controls": 3,
+      "output": "verification.md"
+    },
+    "live_grants_readback": {
+      "result": "PASS",
+      "where": "production and hosted staging, read-only catalog query, 2026-12-29 21:55 UTC",
+      "output": "verification.md"
+    }
+  },
+  "independent_review": {
+    "by": "Codex gpt-6.2-sol",
+    "head": "ac53ee8e3e83ba99152681f513b13c2b29253dc7",
+    "verdict": "request_changes",
+    "findings": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 3,
+      "P3": 2
+    },
+    "disposition": "verification.md, Independent review"
+  },
+  "not_covered": [
+    "The index removal is not applied to hosted staging",
+    "Live Schema Parity does not compare grants; the read-back does",
+    "No new live-DB test file is added",
+    "The index record is not the exact statement production ran"
+  ]
+}

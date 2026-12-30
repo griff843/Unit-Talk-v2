@@ -1,0 +1,81 @@
+name: Business Backup
+
+# WORK-2026122991: a daily copy of Unit Talk's business records outside Supabase.
+#
+# One job: dump production with a read-only login, restore the dump into a throwaway PostgreSQL on this
+# runner, compare the copy with production, then encrypt it and upload it to a private Cloudflare R2 bucket.
+# A dump that does not restore is never uploaded.
+#
+# - Secrets live in the `business-backup` environment, limited to `main`. The job also refuses other refs.
+# - This log is public. The scripts print object names and counts of tables, never rows or connection strings.
+# - The runner holds the unencrypted dump while the job runs, then is destroyed. Nothing is kept as an artifact.
+# - The key that can decrypt a backup is never stored in GitHub. Only its public half is here.
+# Setup, restore and what is not covered: docs/05_operations/BUSINESS_BACKUP_RUNBOOK.md
+
+on:
+  schedule:
+    - cron: '43 9 * * *' # 09:43 UTC: after the last games and the 04:17 archive, before the day's slate
+  workflow_dispatch:
+
+concurrency:
+  group: business-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: Back up and prove a restore
+    runs-on: ubuntu-latest
+    environment: business-backup
+    timeout-minutes: 50
+    steps:
+      - name: Refuse unless running from main
+        env:
+          RUN_REF: ${{ github.ref }}
+        run: |
+          [ "$RUN_REF" = refs/heads/main ] || { echo "::error::the business backup runs only from main"; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Dump, restore and compare
+        timeout-minutes: 35 # a step timeout counts as a failure and alerts; a job timeout would not
+        env:
+          BACKUP_SOURCE_URL: ${{ secrets.BUSINESS_BACKUP_SOURCE_URL }}
+        run: |
+          [ -n "$BACKUP_SOURCE_URL" ] || { echo "::error::BUSINESS_BACKUP_SOURCE_URL is not set"; exit 1; }
+          . scripts/backup/business-scope.sh # POSTGRES_IMAGE
+          mkdir -m 700 "$RUNNER_TEMP/backup"
+          sudo chown 999:999 "$RUNNER_TEMP/backup"
+          docker run --rm --user 999:999 --env BACKUP_SOURCE_URL \
+            --volume "$GITHUB_WORKSPACE/scripts/backup:/scripts:ro" --volume "$RUNNER_TEMP/backup:/backup" \
+            "$POSTGRES_IMAGE" bash /scripts/business-backup.sh /backup/out
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/backup"
+
+      - name: Encrypt and upload
+        timeout-minutes: 8
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          GPG_BACKUP_KEY_ID: ${{ secrets.GPG_BACKUP_KEY_ID }}
+          BACKUP_GPG_PUBLIC_KEY: ${{ vars.BACKUP_GPG_PUBLIC_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -yqq rclone >/dev/null
+          gpg --batch --quiet --import <<<"$BACKUP_GPG_PUBLIC_KEY"
+          bash scripts/backup/r2-backup.sh "$RUNNER_TEMP/backup/out/business.sql.gz"
+
+      - name: Alert on failure
+        if: ${{ failure() || cancelled() }}
+        env:
+          WEBHOOK: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$WEBHOOK" ] || { echo "::warning::no ops webhook is set, so nobody was messaged"; exit 0; }
+          curl --fail --silent --show-error --output /dev/null --header 'Content-Type: application/json' \
+            --data "{\"content\":\"backup.r2.failure: today's Unit Talk business backup did not complete. $RUN_URL\"}" "$WEBHOOK"

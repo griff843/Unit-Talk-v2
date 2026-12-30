@@ -4,8 +4,14 @@ import { chromium } from 'playwright';
 
 const AUTH_TIMEOUT_MS = 300_000;
 
+/** Points QA at another folder of saved sign-ins, so a fixture never touches the real ones. */
+export const PERSONA_DIR_ENV = 'UNIT_TALK_QA_PERSONA_DIR';
+
+export class MissingStorageStateError extends Error {}
+
 export function personaStorageStatePath(product: string, persona: string): string {
-  return resolve(process.cwd(), 'personas', `${product}-${persona}.json`);
+  const dir = process.env[PERSONA_DIR_ENV] || resolve(process.cwd(), 'personas');
+  return resolve(dir, `${product}-${persona}.json`);
 }
 
 export async function storageStateExists(path: string): Promise<boolean> {
@@ -20,7 +26,7 @@ export async function storageStateExists(path: string): Promise<boolean> {
 export async function assertStorageState(product: string, persona: string): Promise<string> {
   const path = personaStorageStatePath(product, persona);
   if (!(await storageStateExists(path))) {
-    throw new Error(
+    throw new MissingStorageStateError(
       `Missing Playwright storage state for ${product}/${persona}: ${path}. ` +
       `Run pnpm qa:auth --product ${product} --persona ${persona}.`,
     );

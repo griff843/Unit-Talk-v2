@@ -845,6 +845,17 @@ test('UTV2-1923: a manually settled human pick settles, and its recap is gated b
   assert.deepEqual(recapRun?.details, { recapKind: 'settlement-pick', pickId, settlementRecordId: response.body.data.settlementRecordId, pickCount: 1, posted: false, reason: 'kill-switch-engaged' });
 });
 
+test('WORK-2026122995: a result saved while recaps are stopped is reported as saved, not refused', async () => {
+  const { repositories, pickId } = await deliverApprovedPick('settle-saved');
+  repositories.pickNotices = { ownsSettlement: async () => true } as unknown as NonNullable<typeof repositories.pickNotices>;
+  const response = await withEnv({ UNIT_TALK_APP_ENV: 'production' }, () =>
+    settlePickController(pickId, SETTLEMENT, repositories),
+  );
+  assert.ok(response.body.ok);
+  if (!response.body.ok) return;
+  assert.deepEqual(response.body.data.humanCapperRecap, { posted: false, reason: 'sent_as_pick_notice' });
+});
+
 test('UTV2-1923: with the target released, the recap is attempted and reports why it did not post', async () => {
   const { repositories, pickId } = await deliverApprovedPick('settle-released');
   // WORK-2026092901: a recap needs its own release as well as the delivery

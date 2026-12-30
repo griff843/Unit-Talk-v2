@@ -152,13 +152,15 @@ export function buildCopySql(
   selectSql: string,
   destinationPath: string,
   rowGroupSize = DEFAULT_ROW_GROUP_SIZE,
+  exportId?: string,
 ): string {
   if (!Number.isInteger(rowGroupSize) || rowGroupSize <= 0) {
     throw new ExportError('invalid_row_group_size', 'rowGroupSize must be a positive integer');
   }
   return (
     `COPY (${selectSql}) TO ${quote(destinationPath)} ` +
-    `(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE ${rowGroupSize})`
+    `(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE ${rowGroupSize}` +
+    `${exportId === undefined ? '' : `, KV_METADATA {export_id: ${quote(exportId)}}`})`
   );
 }
 
@@ -269,6 +271,8 @@ export interface ExportOptions {
   destinationPath: string;
   rowGroupSize?: number;
   maxWindowRows?: number;
+  /** Stored in the file's own metadata, so two exports of the same rows are different files. */
+  exportId?: string;
 }
 
 /**
@@ -302,7 +306,7 @@ export async function exportWindowToParquet(options: ExportOptions): Promise<Exp
   }
 
   await options.connection.run(
-    buildCopySql(buildSelectSql(source, relationExpr), options.destinationPath, rowGroupSize),
+    buildCopySql(buildSelectSql(source, relationExpr), options.destinationPath, rowGroupSize, options.exportId),
   );
 
   if (!fs.existsSync(options.destinationPath)) {
