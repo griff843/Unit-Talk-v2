@@ -67,9 +67,12 @@ export async function handleSearchTeams(
   }
 
   try {
-    let results = await repository.searchTeams(params.sport, params.q);
+    const [found, event] = await Promise.all([
+      repository.searchTeams(params.sport, params.q),
+      params.eventId ? repository.getEventBrowse(params.eventId) : null,
+    ]);
+    let results = found;
     if (params.eventId) {
-      const event = await repository.getEventBrowse(params.eventId);
       if (!event) {
         return errorResponse(404, 'EVENT_NOT_FOUND', `Event not found: ${params.eventId}`);
       }
@@ -101,12 +104,15 @@ export async function handleSearchPlayers(
   }
 
   try {
-    let results = await repository.searchPlayers(params.sport, params.q);
+    const [found, event] = await Promise.all([
+      repository.searchPlayers(params.sport, params.q),
+      params.eventId ? repository.getEventBrowse(params.eventId) : null,
+    ]);
+    let results = found;
     if (params.teamId) {
       results = results.filter((result) => result.teamId === params.teamId);
     }
     if (params.eventId) {
-      const event = await repository.getEventBrowse(params.eventId);
       if (!event) {
         return errorResponse(404, 'EVENT_NOT_FOUND', `Event not found: ${params.eventId}`);
       }

@@ -3272,6 +3272,30 @@ test('a window with only a void still gets a recap, without a top play or an ROI
   assert.ok(!names.includes('ROI'));
 });
 
+for (const [results, shown] of [
+  [['loss'], null],
+  [['loss', 'loss'], null],
+  [['push'], null],
+  [['loss', 'push'], null],
+  [['loss', 'win', 'push'], 'win'],
+  [['win'], 'win'],
+] as const) {
+  test(`Top Play is only ever a win: ${results.join(', ')}`, async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    for (const result of results) await settledInWindow(repositories, `PICK ${result}`, result);
+    const summary = await computeRecapSummary('daily', repositories, RECAP_NOON);
+    assert.ok(summary);
+    assert.ok(summary.topPlay.pickId, 'the recap is still filed under a pick');
+    const fields = buildRecapEmbed(summary).fields;
+    const topPlay = fields.find((field) => field.name === 'Top Play');
+    if (shown) assert.match(topPlay?.value ?? '', new RegExp(`PICK ${shown}[^]*Result: Win`));
+    else assert.equal(topPlay, undefined);
+    // Leaving the heading out hides no result.
+    const settled = fields.find((field) => field.name === 'Settled Picks')?.value ?? '';
+    for (const result of results) assert.match(settled, new RegExp(`PICK ${result}`));
+  });
+}
+
 test('a recap without a void or a correction says nothing about either', async () => {
   const repositories = createInMemoryRepositoryBundle();
   await settledInWindow(repositories, 'WON', 'win');
@@ -3292,7 +3316,7 @@ test('a pick corrected inside the window counts once, at its corrected result, a
   assert.equal(summary.netUnits, -2);
   const text = JSON.stringify(buildRecapEmbed(summary));
   assert.match(text, /Loss \(corrected, was Win\) · \*\*REGRADED\*\*/);
-  assert.match(text, /Result: Loss \(corrected, was Win\)/);
+  assert.doesNotMatch(text, /Top Play/);
 });
 
 test('the first result after a manual review is not labelled corrected, even when the review is older than the window', async () => {

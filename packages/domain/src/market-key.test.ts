@@ -49,6 +49,15 @@ test('MARKET_KEY_MAP includes legacy labels plus smart-form market ids', () => {
   assert.equal(MARKET_KEY_MAP['totals'], 'game_total_ou');
 });
 
+test('normalizeMarketKey maps football props to the names SGO results use, and leaves tackles open', () => {
+  assert.equal(normalizeMarketKey('player.rush_rec_yards'), 'rushing+receiving_yards-all-game-ou');
+  assert.equal(normalizeMarketKey('player.touchdowns'), 'touchdowns-all-game-ou');
+  assert.equal(normalizeMarketKey('player.interceptions'), 'passing_interceptions-all-game-ou');
+  assert.equal(normalizeMarketKey('player_rush_rec_yards_ou'), 'rushing+receiving_yards-all-game-ou');
+  assert.equal(normalizeMarketKey('player_sacks_ou'), 'defense_sacks-all-game-ou');
+  assert.equal(normalizeMarketKey('player.tackles'), 'player.tackles');
+});
+
 // ── UTV2-615: NHL + MLB strikeout entries ─────────────────────────────────────
 
 test('normalizeMarketKey maps NHL player prop keys to canonical grading keys', () => {

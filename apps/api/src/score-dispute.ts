@@ -15,6 +15,9 @@ export const SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
 /** The most rows one database response carries, so a larger limit would read no more. */
 export const SCORE_CHANGE_READ_LIMIT = 1000;
 
+/** The most stored-result reads one review runs at once. A caller may ask for every pick at once. */
+const RESULT_READ_CONCURRENCY = 8;
+
 export type ScoreReviewRepositories = Partial<
   Pick<RepositoryBundle, 'runs' | 'gradeResults' | 'picks'>
 >;
@@ -82,7 +85,7 @@ export interface ScoreReview {
       participantId: string | null;
       storedAt: string;
     },
-    outcome: GradedOutcome,
+    outcome: GradedOutcome | 'void',
   ): Promise<ScoreDispute['reason'] | null>;
   /** Every change that was read, newest first. */
   changes(): Promise<{ changes: ScoreChange[]; complete: boolean }>;
@@ -95,6 +98,7 @@ export interface ScoreReview {
 export function openScoreReview(repositories: ScoreReviewRepositories): ScoreReview {
   let log: Promise<ScoreChangeLog> | undefined;
   const readLog = () => (log ??= readScoreChanges(repositories.runs));
+  const readResults = openResultReader(repositories.gradeResults);
 
   return {
     async forPick(pickOrId, history) {
@@ -110,7 +114,7 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
           typeof pickOrId === 'string'
             ? await repositories.picks?.findPickById(pickOrId)
             : pickOrId;
-        const participant = await readGradedParticipant(graded.context, repositories);
+        const participant = await readGradedParticipant(graded.context, readResults);
         changes = sameMarket
           .filter(
             (change) => participant === undefined || change.participantId === participant,
@@ -221,12 +225,36 @@ function findGradedRow(
   return null;
 }
 
+type ResultReader = (
+  eventId: string,
+) => ReturnType<RepositoryBundle['gradeResults']['listByEvent']> | Promise<undefined>;
+
+/** Reads each event's stored results once per review, a few events at a time. */
+function openResultReader(gradeResults: ScoreReviewRepositories['gradeResults']): ResultReader {
+  if (!gradeResults) return () => Promise.resolve(undefined);
+  const byEvent = new Map<string, ReturnType<typeof gradeResults.listByEvent>>();
+  const lanes = Array.from({ length: RESULT_READ_CONCURRENCY }, () => Promise.resolve());
+  return (eventId) => {
+    const known = byEvent.get(eventId);
+    if (known) return known;
+    const lane = byEvent.size % RESULT_READ_CONCURRENCY;
+    const read = lanes[lane]!.then(() => gradeResults.listByEvent(eventId));
+    // The caller gets a failed read; the reads queued behind it still run.
+    lanes[lane] = read.then(
+      () => undefined,
+      () => undefined,
+    );
+    byEvent.set(eventId, read);
+    return read;
+  };
+}
+
 /** Whose result the pick was graded on. Undefined when unknown, so every change counts. */
 async function readGradedParticipant(
   graded: GradedRow,
-  repositories: ScoreReviewRepositories,
+  readResults: ResultReader,
 ): Promise<string | null | undefined> {
-  const results = await repositories.gradeResults?.listByEvent(graded.eventId);
+  const results = await readResults(graded.eventId);
   return results?.find((row) => row.id === graded.gameResultId)?.participant_id;
 }
 

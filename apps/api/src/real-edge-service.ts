@@ -94,6 +94,8 @@ export interface RealEdgeOptions {
   marketKey: string;
   /** The pick's selection side (for over/under resolution) */
   selection: string;
+  /** The pick's line, or null when it has none. Only offers at this line are used. */
+  line: number | null;
   /** Submitted American odds (for confidence delta fallback) */
   submittedOdds: number;
   /** Provider offers repository */
@@ -167,7 +169,7 @@ export function readPersistedRealEdgeScope(
 export async function computeRealEdge(
   options: RealEdgeOptions,
 ): Promise<RealEdgeResult> {
-  const { confidence, marketKey, selection, submittedOdds, providerOffers, scope } = options;
+  const { confidence, marketKey, selection, line, submittedOdds, providerOffers, scope } = options;
 
   // UTV2-1379: classify only what the code can prove. A missing/empty market
   // key means no tier lookup is even possible — distinct from "we looked and
@@ -219,6 +221,7 @@ export async function computeRealEdge(
       providerEventId: scope.providerEventId,
       providerMarketKey: resolvedKey,
       providerParticipantId: scope.providerParticipantId,
+      line,
       canonicalMarketKey: marketKey,
       notBefore: new Date(scope.now.getTime() - PROVIDER_OFFER_MAX_AGE_MS),
     };
@@ -356,6 +359,8 @@ interface ScopedOfferLookupContext {
   /** Provider-native key, already translated. Used ONLY for the query. */
   providerMarketKey: string;
   providerParticipantId: string | null;
+  /** The pick's line; offers at any other line are not matched. */
+  line: number | null;
   /** Canonical key. Used for participant and side semantics. */
   canonicalMarketKey: string;
   /** Offers with `snapshot_at` before this instant are refused. */
@@ -454,6 +459,7 @@ async function tryProviderEdge(
       providerEventId: lookup.providerEventId,
       providerMarketKey: lookup.providerMarketKey,
       providerParticipantId: lookup.providerParticipantId,
+      line: lookup.line,
       ...(providerKey ? { providerKey } : {}),
     }),
     lookup,
@@ -512,6 +518,7 @@ async function tryConsensusEdge(
         providerEventId: lookup.providerEventId,
         providerMarketKey: lookup.providerMarketKey,
         providerParticipantId: lookup.providerParticipantId,
+        line: lookup.line,
         providerKey,
       }),
       lookup,
@@ -555,7 +562,7 @@ function resolveSelectionParticipantKey(marketKey: string, selection: string): s
   return normalized.length > 0 ? normalized : null;
 }
 
-function resolveSelectionFairProbability(
+export function resolveSelectionFairProbability(
   canonicalMarketKey: string,
   selection: string,
   devigged: { overFair: number; underFair: number },
@@ -572,5 +579,8 @@ function resolveSelectionFairProbability(
     return devigged.overFair;
   }
 
-  return /\bunder\b/i.test(selection) ? devigged.underFair : devigged.overFair;
+  // Smart Form writes the side as "O 28.5" / "U 28.5", so the abbreviation counts as well as the word.
+  return /\bunder\b/i.test(selection) || /\bU\s+\d/.test(selection)
+    ? devigged.underFair
+    : devigged.overFair;
 }

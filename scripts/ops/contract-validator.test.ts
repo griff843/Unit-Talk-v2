@@ -165,42 +165,42 @@ model: claude-sonnet-4-6
 
 test('validateAgent A7: governance agent with Edit tool fails', () => {
   const content = `---
-name: codex-return-reviewer
+name: ci-triage
 description: Reviews Codex PRs.
 model: claude-sonnet-4-6
 tools:
   - Bash
   - Edit
 ---`;
-  const result = validateAgent('/path/to/codex-return-reviewer.md', content);
+  const result = validateAgent('/path/to/ci-triage.md', content);
   assert.strictEqual(result.valid, false);
   assert.ok(result.failures.some((f) => f.code === 'A7'), 'Expected A7');
 });
 
 test('validateAgent A7: governance agent with Write tool fails', () => {
   const content = `---
-name: db-proof-reviewer
+name: ci-triage
 description: Validates T1 evidence bundles.
 model: claude-sonnet-4-6
 tools:
   - Read
   - Write
 ---`;
-  const result = validateAgent('/path/to/db-proof-reviewer.md', content);
+  const result = validateAgent('/path/to/ci-triage.md', content);
   assert.strictEqual(result.valid, false);
   assert.ok(result.failures.some((f) => f.code === 'A7'), 'Expected A7');
 });
 
 test('validateAgent A7: governance agent with Agent tool fails', () => {
   const content = `---
-name: lane-reconciler
+name: ci-triage
 description: Reconciles ghost lanes.
 model: claude-sonnet-4-6
 tools:
   - Bash
   - Agent
 ---`;
-  const result = validateAgent('/path/to/lane-reconciler.md', content);
+  const result = validateAgent('/path/to/ci-triage.md', content);
   assert.strictEqual(result.valid, false);
   assert.ok(result.failures.some((f) => f.code === 'A7'), 'Expected A7');
 });
@@ -302,11 +302,7 @@ category: ${cat}
 
 // ── Integration: all existing agents pass ────────────────────────────────
 
-const EXISTING_AGENTS = [
-  'codex-return-reviewer',
-  'db-proof-reviewer',
-  'pr-risk-reviewer',
-];
+const EXISTING_AGENTS = ['ci-triage'];
 
 for (const agent of EXISTING_AGENTS) {
   test(`integration: existing agent "${agent}" passes contract validation`, () => {
@@ -329,13 +325,11 @@ const EXISTING_SKILLS = [
   'db-verify',
   'doc-truth-audit',
   'frontend-design',
-  'linear-execution',
   'merge-conflict-resolution',
   'operator-surface',
   'outbox-worker',
   'pick-lifecycle',
   'promotion-routing',
-  'proof-closeout',
   'repo-convergence',
   'runtime-delivery',
   'smart-form-submission',

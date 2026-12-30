@@ -516,7 +516,7 @@ test('recent results leave a disputed pick out, and only an operator can read th
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
-  const recent = await get('/api/settlements/recent');
+  const recent = await get('/api/settlements/recent', 'operator');
   assert.deepEqual([recent.body['count'], recent.body['heldForReview']], [0, 1]);
   assert.equal((await get('/api/operator/score-disputes')).status, 401);
   assert.equal((await get('/api/operator/score-disputes', 'bot')).status, 403);
@@ -525,7 +525,7 @@ test('recent results leave a disputed pick out, and only an operator can read th
   assert.deepEqual((list.body['disputes'] as { pickId: string }[]).map((d) => d.pickId), [w.id]);
   await w.byHand(w.id, 'loss', new Date().toISOString());
   mock.timers.reset();
-  assert.equal((await get('/api/settlements/recent')).body['count'], 1);
+  assert.equal((await get('/api/settlements/recent', 'operator')).body['count'], 1);
 });
 
 test('the record type is the one the collector writes', () => {
@@ -533,4 +533,57 @@ test('the record type is the one the collector writes', () => {
     new URL('../../ingestor/src/results-resolver.ts', import.meta.url), 'utf8',
   );
   assert.ok(writer.includes(`RESULT_SCORE_CHANGED_RUN_TYPE = '${SCORE_CHANGED_RUN_TYPE}'`));
+});
+
+test('asking about every pick at once reads each game once, eight games at a time', async () => {
+  const eventOf = (index: number) => `event-${index % 20}`;
+  const running = { now: 0, most: 0 };
+  const reads: string[] = [];
+  const review = openScoreReview({
+    runs: {
+      listByType: async () =>
+        Array.from({ length: 20 }, (_, index) => ({
+          id: `change-${index}`, started_at: CHANGED,
+          details: {
+            eventId: eventOf(index), eventName: null, heldBecause: null,
+            // Only the even games changed for the player these picks were graded on.
+            changes: [{
+              marketKey: POINTS_KEY, participantId: index % 2 ? 'someone-else' : 'ann',
+              stored: 30, reported: 20,
+            }],
+          },
+        })),
+    },
+    gradeResults: {
+      listByEvent: async (eventId: string) => {
+        reads.push(eventId);
+        running.most = Math.max(running.most, ++running.now);
+        await new Promise((resolve) => setImmediate(resolve));
+        running.now -= 1;
+        if (eventId === 'event-19') throw new Error('fixture: database unavailable');
+        return [{ id: `result-${eventId}`, participant_id: 'ann' }];
+      },
+    },
+  } as unknown as Parameters<typeof openScoreReview>[0]);
+  const ask = (index: number) =>
+    review.forPick(`pick-${index}`, [{
+      status: 'settled', source: 'grading', result: 'win', created_at: GRADED,
+      payload: {
+        gradingContext: {
+          eventId: eventOf(index), marketKey: POINTS_KEY, gameResultId: `result-${eventOf(index)}`,
+        },
+      },
+    } as unknown as SettlementRecord]);
+  const answers = await Promise.allSettled(Array.from({ length: 301 }, (_, index) => ask(index)));
+
+  assert.equal(reads.length, 20);
+  assert.equal(running.most, 8);
+  for (const [index, answer] of answers.entries()) {
+    if (index % 20 === 19) {
+      assert.equal(answer.status, 'rejected', 'a failed read is never "no dispute"');
+      continue;
+    }
+    assert.ok(answer.status === 'fulfilled');
+    assert.equal(answer.value()?.reason ?? null, index % 2 ? null : 'score-disputed');
+  }
 });
