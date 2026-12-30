@@ -5,6 +5,7 @@ import {
   isMemberVisibleDeliveryAudience,
 } from '@unit-talk/contracts';
 import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
+import type { ScoreDispute } from './score-dispute.js';
 
 /**
  * WORK-2026092901: whether recap traffic about human-capper picks is stopped.
@@ -88,6 +89,7 @@ export async function readResultNoticeHold(
 export type RecapLeftOutReason =
   | 'no-final-result'
   | 'earlier-recap'
+  | ScoreDispute['reason']
   | 'evidence-only'
   | 'track-only'
   | 'private-audience'

@@ -66,6 +66,7 @@ import {
   type RepositoryBundle,
 } from '@unit-talk/db';
 
+import { overridePromotionController } from './controllers/override-promotion-controller.js';
 import { handleSubmitPick } from './handlers/submit-pick.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
 import { recordPickSettlement } from './settlement-service.js';
@@ -557,5 +558,103 @@ test(
       settlements.map((entry) => [entry.result, Number(entry.stake_units)]),
       [['win', 0.5]],
     );
+  },
+);
+
+// WORK-2026122106: a Track Only pick cannot be force-promoted. The rows are read
+// back through PostgREST in full, so a write to any of them would show.
+async function promotionState(pickId: string) {
+  const [picks, history, audit, outbox] = await Promise.all([
+    restQuery<Record<string, unknown>>(`picks?id=eq.${pickId}&select=*`),
+    restQuery<Record<string, unknown>>(`pick_promotion_history?pick_id=eq.${pickId}&select=*&order=id`),
+    restQuery<Record<string, unknown>>(`audit_log?entity_ref=eq.${pickId}&select=*&order=id`),
+    restQuery<Record<string, unknown>>(`distribution_outbox?pick_id=eq.${pickId}&select=*&order=id`),
+  ]);
+  return { picks, history, audit, outbox };
+}
+
+test(
+  'WORK-2026122106 live: force promote on a Track Only pick is refused and changes no stored row',
+  { skip: skipReason },
+  async () => {
+    const capperId = `t1-proof-2106-${RUN_NAMESPACE}`.toLowerCase();
+    await restUpsert('cappers', {
+      id: capperId,
+      display_name: 'WORK-2026122106 fixture',
+      active: true,
+      metadata: {},
+    });
+    const request = body(capperId, '2106-track-only', 'track-only');
+    request.metadata.proof_issue = 'WORK-2026122106';
+    const response = await handleSubmitPick({ body: request, auth: auth(capperId) }, repositories);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    assert.ok(response.body.ok);
+    if (!response.body.ok) return;
+    const pickId = response.body.data.pickId;
+    assert.equal((await readPick(pickId)).metadata['distributionMode'], 'track-only');
+
+    const before = await promotionState(pickId);
+    assert.equal(before.picks.length, 1);
+    assert.ok(before.history.length > 0, 'submission recorded promotion history');
+    assert.ok(before.audit.length > 0, 'submission recorded audit rows');
+    assert.equal(before.outbox.length, 0);
+
+    for (const target of [undefined, 'best-bets', 'trader-insights', 'exclusive-insights']) {
+      const refused = await overridePromotionController(
+        pickId,
+        {
+          action: 'force_promote',
+          reason: 'WORK-2026122106 proof',
+          actor: 'ci-proof',
+          ...(target ? { target } : {}),
+        },
+        repositories,
+      );
+      assert.equal(refused.status, 409, `target ${target ?? '(none)'}`);
+      assert.ok(!refused.body.ok);
+      if (!refused.body.ok) assert.equal(refused.body.error.code, 'TRACK_ONLY_PICK');
+      assert.deepEqual(await promotionState(pickId), before, `target ${target ?? '(none)'}`);
+    }
+
+    // Positive control on the same pick: suppress is allowed, and the same reads see it.
+    const suppressed = await overridePromotionController(
+      pickId,
+      { action: 'suppress', reason: 'WORK-2026122106 proof', actor: 'ci-proof' },
+      repositories,
+    );
+    assert.equal(suppressed.status, 200, JSON.stringify(suppressed.body));
+    const after = await promotionState(pickId);
+    assert.equal(after.history.length, before.history.length + 1);
+    assert.equal(after.audit.filter((row) => row['action'] === 'promotion.override.suppress').length, 1);
+    assert.equal(after.outbox.length, 0);
+  },
+);
+
+test(
+  'WORK-2026122106 live: an ordinary pick can still be force-promoted, and nothing is queued',
+  { skip: skipReason },
+  async () => {
+    const { pick } = await processSubmission(
+      {
+        source: 'api',
+        market: 'NBA points',
+        selection: `Northgate ${RUN_NAMESPACE} 2106 over 21.5`,
+        odds: 100,
+        stakeUnits: 1,
+        metadata: { proof_issue: 'WORK-2026122106', proof_run: RUN_NAMESPACE },
+      },
+      repositories,
+    );
+    const promoted = await overridePromotionController(
+      pick.id,
+      { action: 'force_promote', target: 'best-bets', reason: 'WORK-2026122106 proof', actor: 'ci-proof' },
+      repositories,
+    );
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
+    const after = await promotionState(pick.id);
+    assert.equal(after.picks[0]?.['promotion_status'], 'qualified');
+    assert.equal(after.picks[0]?.['promotion_target'], 'best-bets');
+    assert.equal(after.history.filter((row) => row['override_action'] === 'force_promote').length, 1);
+    assert.equal(after.outbox.length, 0, 'an override queues nothing');
   },
 );

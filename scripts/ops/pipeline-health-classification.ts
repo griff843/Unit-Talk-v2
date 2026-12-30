@@ -1,3 +1,4 @@
+import { validDeliveryPolicy } from './deployed-delivery-policy.js';
 // WORK-2026092701: pure classification for scripts/pipeline-health.ts.
 //
 // The monitor used to judge the outbox against `discord:canary` — the fallback
@@ -15,7 +16,7 @@
 // WORK-2026092708: the authority-boundary check judged 100 arbitrary receipts
 // against a hardcoded two-target list that never named `official-picks`.
 
-import { governedDeliveryTargets, type TargetRegistryEntry } from '@unit-talk/contracts';
+import { governedDeliveryTargets } from '@unit-talk/contracts';
 import { classifyDeadLetter } from './outbox-triage.js';
 
 export type WorkerTargetSource = 'heartbeat' | 'env' | 'unknown';
@@ -151,43 +152,6 @@ export function partitionHeldPendingRows<Row extends OutboxRowLike>(
     (isHeld ? held : rest).push(row);
   }
   return { held, rest };
-}
-
-export interface MissingWorkerTarget {
-  target: string;
-  requiredWorkerTarget: string;
-  reason: 'missing-worker';
-}
-
-/**
- * Enabled targets the deployed worker does not poll, where new work would strand.
- *
- * The registry alone can't say this: without the deployment's own settings it falls back to
- * defaults that enable targets production has stopped. So a target the kill switch stops is left
- * out, by the worker's own rule (no row means stopped). Once released it counts again, and a row
- * already pending outside the worker is reported either way. `killSwitchRows = null` means the
- * table could not be read: nothing is left out.
- */
-export function findMissingWorkerTargets(
-  registry: readonly TargetRegistryEntry[],
-  workerTargets: readonly string[],
-  killSwitchRows: readonly KillSwitchRow[] | null,
-  appEnv?: string,
-): MissingWorkerTarget[] {
-  const released = killSwitchRows && new Set(killSwitchRows.filter((row) => row.killed === false).map((row) => row.target));
-  // Judged by where the work goes: canary, which every target uses locally, has no kill switch.
-  const stopped = (destination: string) => {
-    const key = killSwitchKeyForTarget(destination);
-    return released !== null && key !== null && !released.has(key);
-  };
-  return registry
-    .filter((entry) => entry.enabled)
-    .map((entry) => ({
-      target: entry.target,
-      requiredWorkerTarget: appEnv === 'local' ? 'discord:canary' : `discord:${entry.target}`,
-      reason: 'missing-worker' as const,
-    }))
-    .filter(({ requiredWorkerTarget }) => !stopped(requiredWorkerTarget) && !workerTargets.includes(requiredWorkerTarget));
 }
 
 /**
@@ -431,4 +395,31 @@ export function newestGovernedReceiptByTarget(rows: readonly ReceiptRowLike[]): 
     if (current === undefined || ms > Date.parse(current)) out[target] = row.recorded_at;
   }
   return out;
+}
+
+export const routingAdvice =
+  'Compare the deployment with the reviewed declaration. Griff must approve changes to targets, switches or mode.';
+
+export function compareWorkerPolicy(policy: unknown, worker: ResolvedWorkerTargets) {
+  const missing: string[] = [];
+  const extra: string[] = [];
+  if (!validDeliveryPolicy(policy)) {
+    return { result: 'unverified', missing, extra, reason: 'invalid delivery declaration' };
+  }
+  if (worker.source !== 'heartbeat') {
+    return { result: 'unverified', missing, extra, reason: 'fresh worker heartbeat required' };
+  }
+  const observed = new Set(worker.targets);
+  const expected = new Set<string>(policy.targets);
+  for (const target of expected) {
+    if (!observed.has(target)) missing.push(target);
+  }
+  for (const target of observed) {
+    if (!expected.has(target)) extra.push(target);
+  }
+  const reason = [
+    missing.length ? 'missing ' + missing.join(', ') : '',
+    extra.length ? 'extra ' + extra.join(', ') : '',
+  ].filter(Boolean).join('; ');
+  return { result: reason ? 'drift' : 'verified', missing, extra, reason };
 }

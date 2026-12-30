@@ -1,10 +1,15 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deployedDeliveryPolicy } from './deployed-delivery-policy.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluateQueueHealth } from '@unit-talk/observability';
 import { governedDeliveryTargets } from '@unit-talk/contracts';
 import {
+  compareWorkerPolicy,
   classifyReceiptDestination,
-  findMissingWorkerTargets,
   deadLetterBucket,
   killSwitchKeyForTarget,
   newestDeliveredReceiptAt,
@@ -16,7 +21,6 @@ import {
   readAllPages,
   receiptLogicalTarget,
   resolveDeployedWorkerTargets,
-  type KillSwitchRow,
   type RangeQuery,
 } from './pipeline-health-classification.js';
 import { bucketDeadLetterRows } from './readiness-refresh.js';
@@ -394,26 +398,6 @@ test('a recap is a known destination, and never counts as a fresh pick delivery'
   assert.equal(newestDeliveredReceiptAt([recap]), null);
 });
 
-test('an enabled target the worker does not poll is missing only once its kill switch is released', () => {
-  const registry = [
-    { target: 'best-bets' as const, enabled: true, rolloutPct: 100 },
-    { target: 'trader-insights' as const, enabled: true, rolloutPct: 100 },
-    { target: 'exclusive-insights' as const, enabled: false, rolloutPct: 100 },
-  ];
-  const missing = (rows: KillSwitchRow[] | null, worker = ['discord:official-picks']) =>
-    findMissingWorkerTargets(registry, worker, rows).map((entry) => entry.target);
-  // Stopped, with a row or without one.
-  assert.deepEqual(missing([{ target: 'best-bets', killed: true }]), []);
-  assert.deepEqual(missing([{ target: 'best-bets', killed: false }]), ['best-bets']);
-  assert.deepEqual(missing([{ target: 'best-bets', killed: false }], ['discord:best-bets']), []);
-  assert.deepEqual(missing([{ target: 'exclusive-insights', killed: false }]), []);
-  // The switch could not be read, so nothing is explained away.
-  assert.deepEqual(missing(null), ['best-bets', 'trader-insights']);
-  // Locally everything goes to canary, which has no kill switch.
-  assert.equal(findMissingWorkerTargets(registry, [], [{ target: 'best-bets', killed: true }], 'local').length, 2);
-  assert.equal(findMissingWorkerTargets(registry, ['discord:canary'], [], 'local').length, 0);
-});
-
 test('a governed-looking channel cannot launder an ungoverned payload.target', () => {
   assert.equal(classifyReceiptDestination(receipt('r11', 'discord:official-picks', 'discord:strategy-room')), 'unrecognized');
 });
@@ -491,4 +475,138 @@ test('newest governed receipt is reported per logical target, control and simula
     'discord:official-picks': minutesAgo(300),
     'discord:best-bets': minutesAgo(700),
   });
+});
+
+// Run the CLI in a separate process with only synthetic rows. Stub the two
+// boundaries before loading the entry point so local.env is never opened.
+function policyRun(scenario: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'monitor-policy-'));
+  try {
+    const output = join(dir, 'report.json');
+    const script = String.raw`
+      const scenario = process.argv[1];
+      const now = new Date().toISOString();
+      const official = 'discord:official-picks';
+      const receipts = [{id:'pick', recorded_at: now, payload:{target:official}}];
+      if (scenario === 'recap' || scenario === 'unknown') receipts.push({id:scenario, recorded_at:now,
+        channel:'discord:123456789123456789',payload:{target:scenario === 'recap' ? 'discord:recaps' : 'discord:elsewhere'}});
+      const targets = scenario === 'extra' ? [official, 'discord:canary'] : [official];
+      const heartbeat = {status:'succeeded', started_at:now, finished_at:now, details:{targets}};
+      const warning = scenario === 'warning';
+      const outbox = warning || scenario === 'pending' ? Array.from({length:warning?32:1}, (_,i)=>({
+        id:String(i),status:warning?'processing':'pending',target:'utv2-1497-canary-test',
+        created_at:'2026-01-01T00:00:00Z',updated_at:now,claimed_at:now,attempt_count:1
+      })) : [];
+      if (scenario === 'dead' || scenario === 'stuck') outbox.push({
+        id:'bad',target:official,status:scenario==='dead'?'dead_letter':'processing',
+        attempt_count:2,last_error:'timeout',created_at:'2026-01-01T00:00:00Z',
+        claimed_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z'
+      });
+      function from(table) {
+        let data = table === 'distribution_receipts' ? receipts :
+          table === 'distribution_outbox' ? outbox : [];
+        return {
+          select(){return this}, order(){return this}, limit(){return this}, range(){return this},
+          neq(){return this}, gte(){return this},
+          eq(field,value){
+            data = value === 'worker.heartbeat' && scenario !== 'fallback' ? [heartbeat] : [];
+            return this;
+          },
+          then(resolve){
+            const incomplete = scenario === 'partial' && table === 'distribution_receipts';
+            const failed = scenario === 'switches' && table === 'delivery_kill_switch';
+            resolve({data,count:data.length+Number(incomplete),error:failed?{message:'unavailable'}:null});
+          }
+        };
+      }
+      const stub = (id,exports) => {
+        const filename = require.resolve(id);
+        require.cache[filename] = {id:filename,filename,loaded:true,exports};
+      };
+      global.fetch = () => {throw Error('No network in monitor fixtures')};
+      stub('@unit-talk/config',{loadEnvironment:()=>({
+        SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture',
+        UNIT_TALK_APP_ENV:'local',UNIT_TALK_ENABLED_TARGETS:'trader-insights',
+        UNIT_TALK_DISTRIBUTION_TARGETS:official
+      })});
+      stub('@unit-talk/db/privileged-client-boundary',{createPrivilegedClient:()=>({from})});
+      require('./scripts/pipeline-health.ts');
+    `;
+    const result = spawnSync(process.execPath, [
+      '--require', 'tsx/cjs', '-e', script, scenario, '--output-json', output,
+    ], { encoding: 'utf8', env: { PATH: process.env.PATH, NODE_PATH: process.env.NODE_PATH }, timeout: 30000 });
+    assert.ifError(result.error);
+    assert.ok(existsSync(output), result.stderr + result.stdout);
+    return { status: result.status, stdout: result.stdout, report: JSON.parse(readFileSync(output, 'utf8')) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const official = 'discord:official-picks';
+const observed = { source: 'heartbeat' as const, targets: [official], heartbeatAt: NOW.toISOString(), note: '' };
+
+test('declared delivery policy is independent and requires an exact fresh match', () => {
+  const compare = (targets: string[]) => compareWorkerPolicy(deployedDeliveryPolicy, { ...observed, targets });
+  assert.equal(compare([official, official]).result, 'verified');
+  assert.deepEqual(compare([]).missing, [official]);
+  for (const name of ['best-bets', 'trader-insights', 'exclusive-insights', 'canary', 'other']) {
+    const other = 'discord:' + name;
+    assert.deepEqual(compare([official, other, other]).extra, [other]);
+    assert.deepEqual(compare([other]).missing, [official]);
+    assert.deepEqual(compare([other]).extra, [other]);
+  }
+  for (const source of ['env', 'unknown'] as const) {
+    assert.equal(compareWorkerPolicy(deployedDeliveryPolicy, { ...observed, source }).result, 'unverified');
+  }
+  for (const invalid of [null, undefined, {}, {mode:'other'}, {targets:[]}, {environment:'local'},
+    {targets:[official, official]}, {targets:['discord:canary']}, {targets:official}]) {
+    const policy = invalid && Object.keys(invalid).length ? {...deployedDeliveryPolicy, ...invalid} : invalid;
+    assert.equal(compareWorkerPolicy(policy, observed).result, 'unverified');
+  }
+});
+
+test('both human-capper modes in the deployment declare exactly the reviewed worker target', () => {
+  const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
+  const branch = deploy.match(/elif \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper" \] \|\| \[ "\$SYNDICATE_MACHINE_MODE" = "human-capper-data" \]; then([\s\S]*?)\n\s*(?:elif|else|fi)\b/);
+  assert.ok(branch);
+  const assignments = branch[1]!.split('\n').map(l => l.trim()).filter(l => l.startsWith('_dist_targets='));
+  assert.deepEqual(assignments, ['_dist_targets="' + deployedDeliveryPolicy.targets.join(',') + '"']);
+  assert.equal(compareWorkerPolicy({...deployedDeliveryPolicy, mode:'human-capper-data'}, observed).result, 'verified');
+});
+
+test('production CLI writes JSON before failing on a receipt from an unknown destination alone', () => {
+  const { status, report } = policyRun('unknown');
+  assert.equal(report.worker_policy.result, 'verified');
+  assert.equal(report.criticals.length, 1);
+  assert.match(report.criticals[0], /receipt/);
+  assert.equal(status, 1);
+});
+
+test('production CLI allows healthy and warning-only reports, rejects fallback and extra targets', () => {
+  for (const scenario of ['healthy', 'warning', 'recap']) {
+    const { status, report } = policyRun(scenario);
+    assert.deepEqual(report.criticals, []);
+    assert.equal(status, 0);
+    if (scenario === 'warning') assert.match(report.warns.join(' '), /32 processing/);
+  }
+  for (const scenario of ['extra', 'fallback', 'pending']) {
+    const { status, report, stdout } = policyRun(scenario);
+    assert.equal(status, 1);
+    assert.match(stdout, /Griff must approve/);
+    assert.doesNotMatch(stdout + JSON.stringify(report), /add (?:this|the) target|align worker targets/i);
+  }
+});
+
+test('production CLI still fails on independent delivery faults', () => {
+  for (const [scenario, reason] of [
+    ['partial', /receipt read incomplete/],
+    ['switches', /kill_switch could not be read/],
+    ['dead', /dead_letter/],
+    ['stuck', /stuck processing/],
+  ] as const) {
+    const {status, report} = policyRun(scenario);
+    assert.equal(status, 1, scenario);
+    assert.match(report.criticals.join(' '), reason);
+  }
 });
