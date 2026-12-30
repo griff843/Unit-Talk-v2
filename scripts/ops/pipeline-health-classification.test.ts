@@ -385,10 +385,17 @@ test('a dry-run receipt is simulated, not a delivery', () => {
 });
 
 test('a destination the registry does not govern is unrecognized — including a bare channel id and a missing channel', () => {
-  assert.equal(classifyReceiptDestination(receipt('r7', 'discord:recaps')), 'unrecognized');
+  assert.equal(classifyReceiptDestination(receipt('r7', 'discord:game-threads')), 'unrecognized');
   assert.equal(classifyReceiptDestination(receipt('r8', 'discord:1519728782355857529')), 'unrecognized');
   assert.equal(classifyReceiptDestination(receipt('r9', null)), 'unrecognized');
   assert.equal(classifyReceiptDestination({ id: 'r10', channel: '  ', payload: { target: '' } }), 'unrecognized');
+});
+
+test('a recap is a known destination, and never counts as a fresh pick delivery', () => {
+  const recap = receiptAt('recap', '1300411261854547968', 'discord:recaps', minutesAgo(1));
+  assert.equal(classifyReceiptDestination(recap), 'recap');
+  assert.equal(classifyReceiptDestination(receipt('bare', '1300411261854547968')), 'unrecognized');
+  assert.equal(newestDeliveredReceiptAt([recap]), null);
 });
 
 test('a governed-looking channel cannot launder an ungoverned payload.target', () => {
@@ -481,8 +488,8 @@ function policyRun(scenario: string) {
       const now = new Date().toISOString();
       const official = 'discord:official-picks';
       const receipts = [{id:'pick', recorded_at: now, payload:{target:official}}];
-      if (scenario === 'recap') receipts.push({id:'recap', recorded_at:now,
-        channel:'discord:123456789123456789',payload:{target:'discord:recaps'}});
+      if (scenario === 'recap' || scenario === 'unknown') receipts.push({id:scenario, recorded_at:now,
+        channel:'discord:123456789123456789',payload:{target:scenario === 'recap' ? 'discord:recaps' : 'discord:elsewhere'}});
       const targets = scenario === 'extra' ? [official, 'discord:canary'] : [official];
       const heartbeat = {status:'succeeded', started_at:now, finished_at:now, details:{targets}};
       const warning = scenario === 'warning';
@@ -568,19 +575,16 @@ test('both human-capper modes in the deployment declare exactly the reviewed wor
   assert.equal(compareWorkerPolicy({...deployedDeliveryPolicy, mode:'human-capper-data'}, observed).result, 'verified');
 });
 
-test('production CLI writes JSON before failing on the recap alone', () => {
-  const { status, report } = policyRun('recap');
+test('production CLI writes JSON before failing on a receipt from an unknown destination alone', () => {
+  const { status, report } = policyRun('unknown');
   assert.equal(report.worker_policy.result, 'verified');
   assert.equal(report.criticals.length, 1);
   assert.match(report.criticals[0], /receipt/);
   assert.equal(status, 1);
-  const recap = { payload: { target: 'discord:recaps' }, channel: 'discord:123', recorded_at: NOW.toISOString() };
-  assert.equal(classifyReceiptDestination(recap), 'unrecognized');
-  assert.equal(newestDeliveredReceiptAt([recap]), null);
 });
 
 test('production CLI allows healthy and warning-only reports, rejects fallback and extra targets', () => {
-  for (const scenario of ['healthy', 'warning']) {
+  for (const scenario of ['healthy', 'warning', 'recap']) {
     const { status, report } = policyRun(scenario);
     assert.deepEqual(report.criticals, []);
     assert.equal(status, 0);
