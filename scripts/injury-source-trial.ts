@@ -48,6 +48,9 @@ export function judge(result: TrialResult): { verdict: 'pass' | 'fail' | 'not en
   return { verdict, listedOutShare, falseOutShare, medianLead };
 }
 
+/** Twelve hours after the UTC day ends, a game that started in its last minute is over and its players are listed. */
+export const isDaySettled = (dayStart: number, now: number) => now >= dayStart + 36 * 3_600_000;
+
 const idOf = (value: unknown) => (typeof value === 'object' && value !== null ? (value as Row)['id'] : undefined);
 const minutes = (value: unknown) => Number.parseInt(String(value ?? '').split(':')[0] || '0', 10) || 0;
 
@@ -104,8 +107,8 @@ async function getAll(path: string, query: string[][], progress?: string): Promi
 async function fetchDays(league: TrialLeague, from: string, to: string) {
   const { path } = INJURY_LEAGUES[league];
   for (let day = Date.parse(`${from}T00:00:00Z`); day <= Date.parse(`${to}T00:00:00Z`); day += 86_400_000) {
-    // A day that is not over yet would be saved half full and then never read again.
-    if (day + 86_400_000 > Date.now()) break;
+    // Saved days are never read again, so wait until the day's last game has long finished.
+    if (!isDaySettled(day, Date.now())) break;
     const date = new Date(day).toISOString().slice(0, 10);
     const file = (kind: string) => join(folder(league), `${kind}-${date}.json`);
     if (!existsSync(file('games'))) save(file('games'), await getAll(`${path}/games`, [['dates[]', date], ['per_page', '100']]));

@@ -5,7 +5,7 @@ import {
 } from '../packages/alert-runtime/src/balldontlie-injuries.js';
 import { measureInjurySource, type TrialAppearance, type TrialGame } from '../packages/alert-runtime/src/injury-source-trial.js';
 import { decideAvailabilityChange } from '../packages/alert-runtime/src/pick-availability.js';
-import { judge, readTrialAppearance, readTrialGame, TRIAL_RULES } from './injury-source-trial.js';
+import { isDaySettled, judge, readTrialAppearance, readTrialGame, TRIAL_RULES } from './injury-source-trial.js';
 
 const nba = (id: number, status: string) => ({ player: { id }, status, description: 'Knee', return_date: 'Jan 4' });
 const nfl = (id: number, status: string, date: string) => ({ player: { id }, status, comment: 'Ankle', date });
@@ -134,4 +134,10 @@ test('hockey games and players are read from their own shapes, and a resting goa
   const reading = readInjuryList('nhl', [{ player: { id: 2 }, status: 'Injured Reserve' }], '2026-12-24T23:20:00Z');
   const result = measureInjurySource(games, [...withGoalie, ...played(5, 3, 4)], [reading], '2026-12-25T00:00:00Z', TRIAL_RULES.nhl);
   assert.deepEqual([result.missed, result.missedListedOut, result.goaliesMissed, result.goaliesMissedListedOut], [1, 1, 1, 0]);
+});
+
+test('a day is saved only once its last games are long over', () => {
+  const day = Date.parse('2026-12-29T00:00:00Z');
+  assert.equal(isDaySettled(day, Date.parse('2026-12-30T00:15:00Z')), false);
+  assert.equal(isDaySettled(day, Date.parse('2026-12-30T12:00:00Z')), true);
 });
