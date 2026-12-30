@@ -41,7 +41,7 @@ import {
   comparePickDate,
   EVENT_ID_FROM_NAME,
 } from './grading-service.js';
-import { PROVIDER_OFFER_MAX_AGE_MS } from './real-edge-service.js';
+import { PROVIDER_OFFER_MAX_AGE_MS, resolveSelectionFairProbability } from './real-edge-service.js';
 import type { RealEdgeMarketScope } from './real-edge-service.js';
 import { waivesEventExistenceGate } from './smart-form-validation.js';
 import type { SmartFormValidationOutcome } from './smart-form-validation.js';
@@ -305,9 +305,10 @@ export async function processSubmission(
     normalizedMarketKey,
     repositories.providerOffers,
     offerScope,
+    materialized.pick.line ?? null,
   );
   let kellySizing = resolveKellySizing(
-    deviggingResult,
+    pickedSideFair(deviggingResult, normalizedMarketKey, materialized.pick.selection),
     materialized.pick.odds,
     normalizedMarketKey,
   );
@@ -326,6 +327,7 @@ export async function processSubmission(
         confidence: materialized.pick.confidence,
         marketKey: normalizedMarketKey,
         selection: materialized.pick.selection,
+        line: materialized.pick.line ?? null,
         submittedOdds: materialized.pick.odds,
         providerOffers: repositories.providerOffers,
         scope: offerScope,
@@ -384,7 +386,7 @@ export async function processSubmission(
         );
         kellySizing = resolveKellySizing(
           {
-            overFair: modelProbability,
+            selectionFair: modelProbability,
             providerMarketKey: normalizedMarketKey,
           },
           materialized.pick.odds,
@@ -637,9 +639,10 @@ export async function processShadowSubmission(
       { ...enrichedMetadata, ...normalizedIdentity },
       repositories,
     ),
+    materialized.pick.line ?? null,
   );
   const kellySizing = resolveKellySizing(
-    deviggingResult,
+    pickedSideFair(deviggingResult, normalizedMarketKey, materialized.pick.selection),
     materialized.pick.odds,
     normalizedMarketKey,
   );
@@ -1056,12 +1059,14 @@ async function resolveDeviggingResult(
   normalizedMarketKey: string,
   providerOffers: ProviderOfferRepository,
   scope: RealEdgeMarketScope,
+  line: number | null,
 ) {
   try {
     const matchingOffer = await findLatestMatchingOffer(
       normalizedMarketKey,
       providerOffers,
       scope,
+      line,
     );
     if (!matchingOffer) {
       return null;
@@ -1205,6 +1210,7 @@ async function findLatestMatchingOffer(
   normalizedMarketKey: string,
   providerOffers: ProviderOfferRepository,
   scope: RealEdgeMarketScope,
+  line: number | null,
 ): Promise<ProviderOfferRecord | null> {
   // UTV2-1898: refuse rather than widen. Previously this path derived the
   // participant from the canonical key and so happened to scope correctly,
@@ -1222,6 +1228,7 @@ async function findLatestMatchingOffer(
     sportKey: scope.sportKey,
     providerEventId: scope.providerEventId,
     providerParticipantId: scope.providerParticipantId,
+    line,
   };
 
   // Translate canonical key to SGO provider-native format (e.g., 'player.points-all-game-ou'
@@ -1265,10 +1272,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Kelly sizes the side the pick is on, so an under must not be sized on the over's probability. */
+function pickedSideFair(
+  devigged: { overFair: number; underFair: number; providerMarketKey: string } | null,
+  marketKey: string,
+  selection: string,
+) {
+  return devigged && {
+    selectionFair: resolveSelectionFairProbability(marketKey, selection, devigged),
+    providerMarketKey: devigged.providerMarketKey,
+  };
+}
+
 function resolveKellySizing(
   deviggingResult:
     | {
-        overFair: number;
+        selectionFair: number;
         providerMarketKey: string;
       }
     | null,
@@ -1279,14 +1298,14 @@ function resolveKellySizing(
     return null;
   }
 
-  if (!Number.isFinite(deviggingResult.overFair)) {
-    console.warn(`Kelly sizing skipped: overFair is not a finite number for market ${normalizedMarketKey}`);
+  if (!Number.isFinite(deviggingResult.selectionFair)) {
+    console.warn(`Kelly sizing skipped: selectionFair is not a finite number for market ${normalizedMarketKey}`);
     return null;
   }
 
   try {
     return computeKellySize(
-      deviggingResult.overFair,
+      deviggingResult.selectionFair,
       americanToDecimal(odds as number),
       DEFAULT_BANKROLL_CONFIG,
     );
