@@ -34,6 +34,7 @@ import {
   buildManualEnteredParticipants,
   buildSubmissionPayload,
   canOfferManualPlayer,
+  describeSearchResultContext,
   describeOffersState,
   easternDateIso,
   describeInvalidFields,
@@ -211,29 +212,6 @@ function formatTimestampLabel(isoString: string) {
     hour: 'numeric',
     minute: '2-digit',
   })}`;
-}
-
-function formatSearchTimestamp(isoString: string) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(isoString)) {
-    const [year, month, day] = isoString.split('-').map((value) => Number.parseInt(value, 10));
-    const dateOnly = new Date(year, (month ?? 1) - 1, day ?? 1);
-    return dateOnly.toLocaleDateString([], {
-      month: 'short',
-      day: 'numeric',
-    });
-  }
-
-  const timestamp = new Date(isoString);
-  if (Number.isNaN(timestamp.getTime())) {
-    return 'Unknown time';
-  }
-
-  return timestamp.toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 }
 
 function buildSearchResultTone(resultType: BrowseSearchResult['resultType']) {
@@ -1231,6 +1209,8 @@ export function BetForm({
     ),
     [selectedMatchup],
   );
+  const matchupAwayTeam = matchupTeams.find((team) => team.role === 'away');
+  const matchupHomeTeam = matchupTeams.find((team) => team.role === 'home');
   const moneylineOfferMap = useMemo(() => {
     const offers = new Map<string, EventOfferBrowseResult>();
     if (!eventBrowse || !isMoneylineMarketType(selectedMarketType)) {
@@ -2653,6 +2633,7 @@ export function BetForm({
                 {browseSearchResults.map((result) => {
                   const isSelected = result.matchup.eventId === selectedMatchupId;
                   const isLive = isLiveGame(result.matchup);
+                  const searchContext = describeSearchResultContext(result);
 
                   return (
                     <button
@@ -2673,9 +2654,9 @@ export function BetForm({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1">
                           <p className="font-medium text-foreground">{result.displayName}</p>
-                          <p className="text-xs text-muted-foreground">{result.contextLabel}</p>
+                          {searchContext ? <p className="text-xs text-muted-foreground">{searchContext}</p> : null}
                           <p className="text-xs text-muted-foreground">
-                            {formatMatchup(result.matchup)} · {formatSearchTimestamp(result.matchup.eventDate)}
+                            {formatMatchup(result.matchup)} · {formatTimestampLabel(result.matchup.startTime ?? result.matchup.eventDate)}
                             {isLive ? (
                               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
                                 LIVE
@@ -4920,14 +4901,14 @@ export function BetForm({
                 : null,
               teamParticipantId: selectedTeamId
                 ? mediaTeamParticipantId(selectedTeamId, matchupTeams)
-                : selectedMarketType !== 'player-prop' ? matchupTeams[0]?.participantId ?? awayParticipantId : null,
+                : selectedMarketType !== 'player-prop' ? matchupAwayTeam?.participantId ?? awayParticipantId : null,
               secondaryTeamParticipantId: !selectedTeamId && selectedMarketType !== 'player-prop'
-                ? matchupTeams[1]?.participantId ?? homeParticipantId : null,
+                ? matchupHomeTeam?.participantId ?? homeParticipantId : null,
               playerName: watchedValues.playerName,
               teamName: selectedTeamId
                 ? matchupTeams.find(team => team.participantId === selectedTeamId || team.teamId === selectedTeamId)?.displayName ?? watchedValues.team
-                : matchupTeams[0]?.displayName ?? watchedValues.awayParticipantName,
-              secondaryTeamName: matchupTeams[1]?.displayName ?? watchedValues.homeParticipantName,
+                : matchupAwayTeam?.displayName ?? watchedValues.awayParticipantName,
+              secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
             submissionBlocked={missingQaIdentity}
             values={watchedValues}

@@ -1,5 +1,5 @@
 import type { CatalogData } from './catalog';
-import type { EventOffersState } from './api-client';
+import type { BrowseSearchResult, EventOffersState } from './api-client';
 export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
 import { exactPlayerStat } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
@@ -40,6 +40,22 @@ export function easternDateIso(now: Date): string {
   const parts = easternDateFormatter.formatToParts(now);
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+/**
+ * Who a search result belongs to: a player's team, or a team's opponent. The game and its start
+ * time are shown once, on their own line. The API's `contextLabel` is not used here because it
+ * formats the game's date as a time, so every game read "12:00 AM".
+ */
+export function describeSearchResultContext(result: BrowseSearchResult): string | null {
+  if (result.resultType === 'player') return result.teamName ?? 'Team not listed';
+  if (result.resultType !== 'team') return null;
+  const isTeam = (team: BrowseSearchResult['matchup']['teams'][number]) =>
+    team.teamId === result.participantId || team.participantId === result.participantId;
+  const opponent = result.matchup.teams.some(isTeam)
+    ? result.matchup.teams.find((team) => !isTeam(team))
+    : undefined;
+  return opponent ? `vs ${opponent.displayName}` : null;
 }
 
 export interface SubmissionContext {

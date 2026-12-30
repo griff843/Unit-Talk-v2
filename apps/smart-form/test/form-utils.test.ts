@@ -8,6 +8,7 @@ import {
   canOfferManualPlayer,
   describeInvalidFields,
   describeOffersState,
+  describeSearchResultContext,
   easternDateIso,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
@@ -22,6 +23,7 @@ import {
 import type { CanonicalParticipantResolution } from '@unit-talk/contracts';
 import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
 import type { CatalogData } from '../lib/catalog.ts';
+import type { BrowseSearchResult } from '../lib/api-client.ts';
 
 function buildBaseValues(overrides: Partial<BetFormValues> = {}): BetFormValues {
   return {
@@ -79,6 +81,28 @@ const catalog: CatalogData = {
   ticketTypes: [],
   cappers: [{ id: 'griff843', displayName: 'griff843' }],
 };
+
+test('describeSearchResultContext names the team or the opponent and never a time', () => {
+  const result = (overrides: Partial<BrowseSearchResult>): BrowseSearchResult => ({
+    resultType: 'team', participantId: 'home-id', displayName: 'Chiefs', teamId: 'home-id', teamName: 'Chiefs',
+    contextLabel: 'vs Jaguars · Dec 28, 12:00 AM',
+    matchup: {
+      eventId: 'evt', externalId: null, eventName: 'Jacksonville Jaguars vs. Kansas City Chiefs', eventDate: '2026-12-28',
+      startTime: '2026-12-28T18:00:00Z', status: 'scheduled', sportId: 'NFL', leagueId: null,
+      teams: [
+        { participantId: 'home-id', teamId: null, displayName: 'Chiefs', role: 'home' },
+        { participantId: 'away-id', teamId: 'away-team', displayName: 'Jaguars', role: 'away' },
+      ],
+    },
+    ...overrides,
+  });
+  assert.equal(describeSearchResultContext(result({})), 'vs Jaguars');
+  assert.equal(describeSearchResultContext(result({ participantId: 'away-team' })), 'vs Chiefs');
+  assert.equal(describeSearchResultContext(result({ participantId: 'unknown' })), null);
+  assert.equal(describeSearchResultContext(result({ resultType: 'player', participantId: 'p' })), 'Chiefs');
+  assert.equal(describeSearchResultContext(result({ resultType: 'player', participantId: 'p', teamName: null })), 'Team not listed');
+  assert.equal(describeSearchResultContext(result({ resultType: 'matchup', participantId: null })), null);
+});
 
 test('calcPayout returns profit for positive American odds', () => {
   assert.equal(calcPayout(2, 150), 3);
