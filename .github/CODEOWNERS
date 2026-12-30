@@ -1,10 +1,65 @@
-# Repo protection baseline ownership
-* @griff843
+# Only changes the owner must decide. Everything else merges on green checks and a
+# clean independent review, and reaches members only through an approved deployment.
+# The last matching line wins.
 
-# Core runtime and governance surfaces
-/packages/db/** @griff843
-/apps/api/src/controllers/** @griff843
-/supabase/migrations/** @griff843
-/docs/06_status/** @griff843
-/.github/workflows/** @griff843
-/.claude/** @griff843
+# Takes effect on the production database.
+/supabase/migrations/                                      @griff843
+/db/migrations-rollback/                                   @griff843
+/apps/api/src/apply-all-migrations.ts                      @griff843
+/apps/api/src/grant-rpc-access.ts                          @griff843
+
+# Automation and the server.
+/.github/                                                  @griff843
+/deploy/                                                   @griff843
+/scripts/deploy.sh                                         @griff843
+/scripts/warehouse/                                        @griff843
+/scripts/warehouse/**/*.test.ts
+
+# Scheduled production monitoring.
+/scripts/ops/db-health-tripwire.ts                         @griff843
+/scripts/grading-alert-check.ts                            @griff843
+/scripts/ingestor-alert-check.ts                           @griff843
+/scripts/roi-by-sport.ts                                   @griff843
+/scripts/pipeline-health.ts                                @griff843
+/scripts/ops/burn-in-report.ts                             @griff843
+/scripts/ops/burn-in-snapshot.ts                           @griff843
+/scripts/ops/readiness-refresh.ts                          @griff843
+/scripts/ops/readiness-ledger-store.ts                     @griff843
+/scripts/ops/track-a-monitor.ts                            @griff843
+/scripts/ops/track-a-triggers.ts                           @griff843
+
+# What may be sent to members, and to whom.
+/packages/contracts/src/promotion.ts                       @griff843
+/packages/contracts/src/delivery-audience.ts               @griff843
+/packages/db/src/privileged-client-boundary.ts             @griff843
+/apps/api/src/routes/kill-switch.ts                        @griff843
+/apps/api/src/capper-delivery-authorization.ts             @griff843
+/apps/api/src/distribution-service.ts                      @griff843
+/apps/api/src/human-capper-recap-gate.ts                   @griff843
+/apps/command-center/src/app/operations/discord/actions.ts @griff843
+/docs/05_operations/DELIVERY_KILL_SWITCH.md                @griff843
+
+# Prices, and what each membership includes.
+/apps/web/src/app/pricing/                                 @griff843
+/apps/web/src/app/terms/                                   @griff843
+/apps/web/src/lib/site-config.ts                           @griff843
+/packages/domain/src/member-lifecycle.ts                   @griff843
+/apps/api/src/routes/member-tiers.ts                       @griff843
+/apps/api/src/trial-expiry-service.ts                      @griff843
+/docs/03_product/COMMERCIAL_FEATURE_LEDGER.md              @griff843
+/docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md            @griff843
+/docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md           @griff843
+/docs/05_operations/MEMBER_TIER_MODEL_CONTRACT.md          @griff843
+
+# Files that can hold secrets.
+.env                                                       @griff843
+.env.*                                                     @griff843
+local.env                                                  @griff843
+.env.example
+
+# What agents may do without asking.
+/.claude/settings.json                                     @griff843
+/.claude/hooks/                                            @griff843
+
+# What the owner reserved.
+/docs/mission/intent.md                                    @griff843
