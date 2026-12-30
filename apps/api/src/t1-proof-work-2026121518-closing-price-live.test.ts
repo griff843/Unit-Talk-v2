@@ -6,6 +6,7 @@
  *
  * - Which price `findClosingLine` returns, including a tie, SGO's opening price and paging.
  * - Which row the closing marker marks, in both history tables.
+ * - WORK-2026122844: that a late reply never moves a game's start back, so the close stays right.
  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
  * - WORK-2026122511: that another feed's price under the same key is never the close, as in memory.
  * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
@@ -143,6 +144,41 @@ test('real database: the closing price follows the written rule', options, async
   assert.deepEqual([inHistory.error, inCompact.error], [null, null]);
   const expected = [{ idempotency_key: `${marked}:c:current` }];
   assert.deepEqual([inHistory.data, inCompact.data], [expected, expected], 'the marker marks the live price, never the opening one');
+});
+
+test('real database: a late, older reply never replaces the current price', options, async (t) => {
+  const { client, repositories } = await connect();
+  const event = `work2845-${run}-${randomUUID().slice(0, 8)}`;
+  t.after(async () => {
+    const history = await client.from('provider_offer_history').delete().eq('provider_event_id', event).gte('snapshot_at', EARLIER).lte('snapshot_at', AFTER);
+    const current = await client.from('provider_offer_current').delete().eq('provider_event_id', event);
+    assert.deepEqual([history.error, current.error], [null, null]);
+  });
+  const price = (market: string, snapshotAt: string, line: number) => ({
+    providerKey: 'sgo', providerEventId: event, providerMarketKey: market, providerParticipantId: null, sportKey: 'NBA',
+    line, overOdds: -110, underOdds: -110, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+    snapshotAt, idempotencyKey: `${event}:${market}:${line}:${snapshotAt}`, bookmakerKey: 'fanatics',
+  });
+  const save = repositories.providerOffers.upsertBatch.bind(repositories.providerOffers);
+  const current = async () => {
+    const pages = await Promise.all([0, 1000].map((from) => client.from('provider_offer_current').select('provider_market_key, line, snapshot_at')
+      .eq('provider_event_id', event).order('provider_market_key').range(from, from + 999)));
+    assert.deepEqual(pages.map((page) => page.error), [null, null]);
+    return pages.flatMap((page) => page.data ?? []).map((row) => [row.provider_market_key, row.line, Date.parse(row.snapshot_at)]);
+  };
+
+  // More markets than one answer can hold, so the check has to read every page.
+  const markets = Array.from({ length: 1050 }, (_, index) => `m${String(index).padStart(4, '0')}`);
+  const all = (line: number) => markets.map((market) => [market, line, Date.parse(LAST)]);
+  await save(markets.map((market) => price(market, LAST, 9.5)));
+  await save([...markets.map((market) => price(market, EARLIER, 7.5)), price('only-in-the-late-reply', EARLIER, 7.5)]);
+  assert.deepEqual(await current(), [...all(9.5), ['only-in-the-late-reply', 7.5, Date.parse(EARLIER)]]);
+
+  // The older price is still saved to history, and a repeat of the same poll or a newer one still lands.
+  const kept = await client.from('provider_offer_history').select('line').eq('provider_event_id', event).eq('provider_market_key', 'm0000').gte('snapshot_at', EARLIER).lte('snapshot_at', AFTER).order('snapshot_at');
+  assert.deepEqual([kept.error, kept.data], [null, [{ line: 7.5 }, { line: 9.5 }]]);
+  await save([price('m0000', LAST, 10.5), price('m0001', AFTER, 11.5)]);
+  assert.deepEqual((await current()).slice(0, 3), [['m0000', 10.5, Date.parse(LAST)], ['m0001', 11.5, Date.parse(AFTER)], ['m0002', 9.5, Date.parse(LAST)]]);
 });
 
 test('real database: grading saves one-sided and two-sided evidence, and no other label is allowed', options, async (t) => {
@@ -507,6 +543,114 @@ test('real database: recovery marks the trusted close on real saves, writes noth
   await runClosingLineRecovery({ closingPrices }, { now: () => new Date(moved + 60 * 1000) });
   assert.deepEqual(await markedKeys(), [save(4, -140, moved).idempotencyKey], 'only the new close is marked');
   assert.deepEqual(await closingOver(), [{ closing_line: 8.5, closing_over_odds: -140 }]);
+});
+
+test('real database: a late reply never moves a game\'s start back, so the close stays the right one', options, async (t) => {
+  const { client, repositories } = await connect();
+  const prefix = `work2844-${run}-${randomUUID().slice(0, 8)}`;
+  const day = 24 * 60 * 60 * 1000;
+  // Noon Eastern or so, 2 days ago: every time below is on one Eastern and one UTC day.
+  const base = midnight - 2 * day + 17 * 60 * 60 * 1000;
+  const iso = (minutes: number) => new Date(base + minutes * 60 * 1000).toISOString();
+  const addTeam = (name: string) => repositories.participants.upsertByExternalId({
+    externalId: `${prefix}-${name}`, displayName: `Proof ${name} ${prefix}`, participantType: 'team', sport: 'NBA', league: 'NBA',
+    metadata: { proof_issue: 'WORK-2026122844' },
+  });
+  const home = await addTeam('Hosts');
+  const away = await addTeam('Visitors');
+  const externals: string[] = [];
+  const gameIds: string[] = [];
+  t.after(async () => {
+    const removed = [
+      await client.from('provider_offer_history').delete().in('provider_event_id', externals).gte('snapshot_at', iso(-120)).lte('snapshot_at', iso(120)),
+      await client.from('provider_offer_current').delete().in('provider_event_id', externals),
+      await client.from('system_runs').delete().in('idempotency_key', gameIds.map((id) => `closing-starts:${id}`)),
+      await client.from('events').delete().in('external_id', externals),
+      await client.from('participants').delete().in('id', [home.id, away.id]),
+    ];
+    assert.deepEqual(removed.map((result) => result.error), [null, null, null, null, null]);
+  });
+
+  /** A reply as the collector saves it: collected at `at`, saying the game starts at `start`. */
+  const reply = (external: string, at: number, start: number, status: 'scheduled' | 'in_progress' | 'completed' | 'postponed' = 'scheduled') =>
+    repositories.events.upsertByExternalId({
+      externalId: external, sportId: 'NBA', eventName: `${away.display_name} vs. ${home.display_name}`,
+      eventDate: new Date(base + start * 60 * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), status,
+      metadata: {
+        source: 'sgo', providerKey: 'sgo', ingestionSource: 'ingestor.cycle', ingestionCycleRunId: `${external}:${at}`,
+        ingestionMode: 'live', ingestedAt: iso(at), starts_at: iso(start), proof_issue: 'WORK-2026122844',
+      },
+    });
+  const stored = async (external: string) => {
+    const row = await repositories.events.findByExternalId(external);
+    return [row?.metadata && (row.metadata as Record<string, unknown>)['starts_at'], row?.status];
+  };
+
+  // The start moved from 0 to 45, and in the second game from 45 to 0. The old start would take
+  // a price from 50 minutes before the game in one, and one from during the game in the other.
+  for (const [name, was, is] of [['later', 0, 45], ['earlier', 45, 0]] as const) {
+    const external = `${prefix}-${name}`;
+    externals.push(external);
+    const game = await reply(external, -90, was);
+    gameIds.push(game.id);
+    await repositories.eventParticipants.upsert({ eventId: game.id, participantId: home.id, role: 'home' });
+    await repositories.eventParticipants.upsert({ eventId: game.id, participantId: away.id, role: 'away' });
+    const price = (at: number, over: number) => ({
+      providerKey: 'sgo', providerEventId: external, providerMarketKey: 'points-all-game-ml', providerParticipantId: null, sportKey: 'NBA',
+      line: null, overOdds: over, underOdds: 120, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
+      snapshotAt: iso(at), bookmakerKey: 'pinnacle', idempotencyKey: `${external}:${at}`,
+    });
+    await repositories.providerOffers.upsertBatch([price(-5, -125)]);
+    await repositories.providerOffers.upsertBatch([price(40, -300)]);
+    const closing = async () => {
+      const outcome = await computeCLVOutcome({
+        id: randomUUID(), market: 'moneyline', selection: home.display_name, line: null, odds: -110,
+        metadata: { sport: 'NBA', eventId: game.id, teamId: home.id, team: home.display_name },
+      } as unknown as Parameters<typeof computeCLVOutcome>[0], repositories);
+      return [outcome.status, outcome.result?.closingOdds ?? null];
+    };
+    const right = ['computed', is === 45 ? -300 : -125];
+
+    await reply(external, -60, is);
+    assert.deepEqual(await stored(external), [iso(is), 'scheduled'], `${name}: a newer reply still moves the start`);
+    assert.deepEqual(await closing(), right);
+
+    await reply(external, -70, was, 'postponed');
+    assert.deepEqual(await stored(external), [iso(is), 'scheduled'], `${name}: the late reply changes nothing`);
+    assert.deepEqual(await closing(), right, `${name}: the close is still the last price before the real start`);
+    // Recovery marks the close on the saved prices from the same start.
+    await runClosingLineRecovery({ closingPrices: ownGamesOnly(repositories.closingPrices!, () => [game.id]) }, { now: () => new Date(iso(60)) });
+    const marked = await client.from('provider_offer_history').select('over_odds').eq('provider_event_id', external)
+      .gte('snapshot_at', iso(-120)).lte('snapshot_at', iso(120)).eq('is_closing', true);
+    assert.deepEqual([marked.error, marked.data?.map((row) => row.over_odds)], [null, [right[1]]], `${name}: the marked close`);
+
+    // Results read in the same cycle carry the same time and must be saved.
+    await reply(external, -60, is, 'in_progress');
+    assert.deepEqual(await stored(external), [iso(is), 'in_progress']);
+    // A late final still finishes the game, without its old start.
+    await reply(external, -65, was, 'completed');
+    assert.deepEqual(await stored(external), [iso(is), 'completed']);
+    assert.deepEqual(await closing(), right);
+  }
+
+  // Both replies on their way at the same moment: the newer one wins, whichever lands last.
+  for (let round = 0; round < 10; round += 1) {
+    const external = `${prefix}-race-${round}`;
+    externals.push(external);
+    await reply(external, -90, 0);
+    await Promise.all(round % 2 ? [reply(external, -70, 0), reply(external, -60, 45)] : [reply(external, -60, 45), reply(external, -70, 0)]);
+    assert.deepEqual(await stored(external), [iso(45), 'scheduled'], `round ${round}`);
+  }
+
+  // Without a time to compare, or from a backfill, a save works as before.
+  const plain = `${prefix}-plain`;
+  externals.push(plain);
+  await reply(plain, -60, 45);
+  await repositories.events.upsertByExternalId({
+    externalId: plain, sportId: 'NBA', eventName: 'Backfill', eventDate: iso(0).slice(0, 10), status: 'scheduled',
+    metadata: { providerKey: 'sgo', ingestionMode: 'historical', ingestedAt: iso(-80), starts_at: iso(0) },
+  });
+  assert.deepEqual(await stored(plain), [iso(0), 'scheduled']);
 });
 
 // ---------------------------------------------------------------------------

@@ -34,7 +34,10 @@ import {
   buildManualEnteredParticipants,
   buildSubmissionPayload,
   canOfferManualPlayer,
+  describeSearchResultContext,
   describeOffersState,
+  describeUnreadOffers,
+  formatObservedAt,
   easternDateIso,
   describeInvalidFields,
   evaluateSubmissionGuards,
@@ -88,6 +91,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
+import { formatTimeInEST } from '@/lib/betting-utils';
 import { lineInputExample, matchupInputExample } from '@/lib/input-examples';
 import { createSessionSubmissionGuard } from '@/lib/submission-guard';
 import { isQaAuthBypassEnabled } from '@/lib/auth-config';
@@ -209,33 +213,7 @@ function formatTimestampLabel(isoString: string) {
   }
   const dateStr = easternDateIso(timestamp);
   const prefix = getRelativeDayPrefix(dateStr);
-  return `${prefix}${timestamp.toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  })}`;
-}
-
-function formatSearchTimestamp(isoString: string) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(isoString)) {
-    const [year, month, day] = isoString.split('-').map((value) => Number.parseInt(value, 10));
-    const dateOnly = new Date(year, (month ?? 1) - 1, day ?? 1);
-    return dateOnly.toLocaleDateString([], {
-      month: 'short',
-      day: 'numeric',
-    });
-  }
-
-  const timestamp = new Date(isoString);
-  if (Number.isNaN(timestamp.getTime())) {
-    return 'Unknown time';
-  }
-
-  return timestamp.toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return `${prefix}${formatTimeInEST(timestamp)} ET`;
 }
 
 function buildSearchResultTone(resultType: BrowseSearchResult['resultType']) {
@@ -291,13 +269,6 @@ function getLatestOfferSnapshotAt(eventBrowse: EventBrowseResult | null) {
     .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null;
 }
 
-function formatOfferSnapshotTime(snapshotAt: string) {
-  return new Date(snapshotAt).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function isOfferSnapshotStale(snapshotAt: string | null) {
   if (!snapshotAt) {
     return false;
@@ -307,10 +278,10 @@ function isOfferSnapshotStale(snapshotAt: string | null) {
   return ageMinutes !== null && ageMinutes > OFFER_STALE_NOTE_MINUTES;
 }
 
-function buildOfferStatus(eventBrowse: EventBrowseResult | null, filteredCount?: number) {
-  if (!eventBrowse || eventBrowse.offers.length === 0) {
+function buildOfferStatus(eventBrowse: EventBrowseResult, filteredCount?: number) {
+  if (eventBrowse.offers.length === 0) {
     // WORK-2026110705: stale (with its last-observed time) is not the same as no offers.
-    const notice = describeOffersState(eventBrowse?.offersState);
+    const notice = describeOffersState(eventBrowse.offersState);
     if (notice) {
       return { tone: notice.tone, label: notice.label };
     }
@@ -1245,6 +1216,16 @@ export function BetForm({
     ),
     [selectedMatchup],
   );
+  const matchupAwayTeam = matchupTeams.find((team) => team.role === 'away');
+  const matchupHomeTeam = matchupTeams.find((team) => team.role === 'home');
+  // A player can be chosen before a price is, and only the price sets the team field.
+  const slipPlayer = selectedMarketType === 'player-prop'
+    ? eventBrowse?.participants.find((participant) => participant.participantType === 'player' &&
+      (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId))
+    : undefined;
+  const slipPlayerTeam = slipPlayer?.teamId
+    ? matchupTeams.find((team) => matchupTeamKey(team) === slipPlayer.teamId)
+    : undefined;
   const moneylineOfferMap = useMemo(() => {
     const offers = new Map<string, EventOfferBrowseResult>();
     if (!eventBrowse || !isMoneylineMarketType(selectedMarketType)) {
@@ -1315,12 +1296,15 @@ export function BetForm({
     ];
   }, [availableStatTypes, eventBrowse, selectedMarketType, selectedOfferParticipantId]);
   // Before a market is chosen, no offer matches one, which says nothing about the book.
-  const offerStatus = buildOfferStatus(
-    eventBrowse,
-    selectedMarketType || !selectedCatalogSportsbook
-      ? filteredOffers.length
-      : eventBrowse?.offers.filter((offer) => offerMatchesSelectedSportsbook(offer, selectedSportsbookValue)).length,
-  );
+  const offerStatus = eventBrowse
+    ? buildOfferStatus(
+      eventBrowse,
+      selectedMarketType || !selectedCatalogSportsbook
+        ? filteredOffers.length
+        : eventBrowse.offers.filter((offer) => offerMatchesSelectedSportsbook(offer, selectedSportsbookValue)).length,
+    )
+    // "No live offers" is a finding about a game's prices, so it waits until they were read.
+    : { tone: 'none' as const, label: describeUnreadOffers(Boolean(selectedMatchup), Boolean(eventBrowseError)) };
   const offersStateNotice = describeOffersState(eventBrowse?.offersState);
   const latestOfferSnapshotAt = getLatestOfferSnapshotAt(eventBrowse);
   const isLatestOfferSnapshotStale = isOfferSnapshotStale(latestOfferSnapshotAt);
@@ -2610,6 +2594,7 @@ export function BetForm({
             </p>
           </div>
           <div
+            data-testid="offer-status"
             className={cn(
               'rounded-full px-3 py-1 text-xs font-semibold',
               offerStatus.tone === 'live' && 'bg-emerald-500/15 text-emerald-300',
@@ -2680,6 +2665,7 @@ export function BetForm({
                 {browseSearchResults.map((result) => {
                   const isSelected = result.matchup.eventId === selectedMatchupId;
                   const isLive = isLiveGame(result.matchup);
+                  const searchContext = describeSearchResultContext(result);
 
                   return (
                     <button
@@ -2700,9 +2686,9 @@ export function BetForm({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1">
                           <p className="font-medium text-foreground">{result.displayName}</p>
-                          <p className="text-xs text-muted-foreground">{result.contextLabel}</p>
+                          {searchContext ? <p className="text-xs text-muted-foreground">{searchContext}</p> : null}
                           <p className="text-xs text-muted-foreground">
-                            {formatMatchup(result.matchup)} · {formatSearchTimestamp(result.matchup.eventDate)}
+                            {formatMatchup(result.matchup)} · {formatTimestampLabel(result.matchup.startTime ?? result.matchup.eventDate)}
                             {isLive ? (
                               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
                                 LIVE
@@ -2814,7 +2800,7 @@ export function BetForm({
 
             {isLatestOfferSnapshotStale && latestOfferSnapshotAt ? (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-200">
-                Odds as of {formatOfferSnapshotTime(latestOfferSnapshotAt)}
+                Odds as of {formatObservedAt(latestOfferSnapshotAt)}
               </div>
             ) : null}
 
@@ -4947,19 +4933,22 @@ export function BetForm({
             artwork={identityMode === 'manual' ? undefined : {
               sport: selectedSport,
               playerParticipantId: selectedMarketType === 'player-prop'
-                ? eventBrowse?.participants.find(participant => participant.participantType === 'player' &&
-                  (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId))?.participantId ?? selectedPlayerId
+                ? slipPlayer?.participantId ?? selectedPlayerId
                 : null,
               teamParticipantId: selectedTeamId
                 ? mediaTeamParticipantId(selectedTeamId, matchupTeams)
-                : selectedMarketType !== 'player-prop' ? matchupTeams[0]?.participantId ?? awayParticipantId : null,
+                : selectedMarketType === 'player-prop'
+                  ? slipPlayerTeam?.participantId ?? null
+                  : matchupAwayTeam?.participantId ?? awayParticipantId,
               secondaryTeamParticipantId: !selectedTeamId && selectedMarketType !== 'player-prop'
-                ? matchupTeams[1]?.participantId ?? homeParticipantId : null,
+                ? matchupHomeTeam?.participantId ?? homeParticipantId : null,
               playerName: watchedValues.playerName,
               teamName: selectedTeamId
                 ? matchupTeams.find(team => team.participantId === selectedTeamId || team.teamId === selectedTeamId)?.displayName ?? watchedValues.team
-                : matchupTeams[0]?.displayName ?? watchedValues.awayParticipantName,
-              secondaryTeamName: matchupTeams[1]?.displayName ?? watchedValues.homeParticipantName,
+                : selectedMarketType === 'player-prop'
+                  ? slipPlayerTeam?.displayName ?? slipPlayer?.teamName ?? watchedValues.team
+                  : matchupAwayTeam?.displayName ?? watchedValues.awayParticipantName,
+              secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
             submissionBlocked={missingQaIdentity}
             values={watchedValues}

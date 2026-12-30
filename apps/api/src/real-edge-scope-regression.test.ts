@@ -71,6 +71,7 @@ async function edgeFor(
     confidence: 0.8,
     marketKey: 'moneyline',
     selection: 'Lions',
+    line: null,
     submittedOdds: -105,
     providerOffers,
     scope,
@@ -271,6 +272,7 @@ test('the repository refuses a participant it cannot match, never falling back t
     // The value the old positional API received whenever the caller could not
     // resolve a participant. It must match nothing, not everything.
     providerParticipantId: undefined as unknown as string | null,
+    line: null,
   });
 
   assert.equal(unscoped, null);
@@ -283,6 +285,7 @@ test('the repository applies every discriminating predicate independently', asyn
     providerEventId: NFL_SCOPE.providerEventId as string,
     providerMarketKey: 'moneyline',
     providerParticipantId: 'DETROIT_LIONS_NFL',
+    line: null,
   };
 
   assert.ok(await repo.findLatestScopedOffer(base), 'control: the exact scope matches');
@@ -290,6 +293,7 @@ test('the repository applies every discriminating predicate independently', asyn
   assert.equal(await repo.findLatestScopedOffer({ ...base, providerEventId: 'other' }), null);
   assert.equal(await repo.findLatestScopedOffer({ ...base, providerMarketKey: 'spread' }), null);
   assert.equal(await repo.findLatestScopedOffer({ ...base, providerParticipantId: null }), null);
+  assert.equal(await repo.findLatestScopedOffer({ ...base, line: 3.5 }), null);
   assert.equal(
     await repo.findLatestScopedOffer({ ...base, providerParticipantId: 'NEW_ORLEANS_SAINTS_NFL' }),
     null,
@@ -310,11 +314,13 @@ async function edgeForMarket(
   selection: string,
   offers: ProviderOfferUpsertInput[],
   scope: RealEdgeMarketScope,
+  line: number | null = offers[0]?.line ?? null,
 ) {
   return computeRealEdge({
     confidence: 0.8,
     marketKey: canonicalMarketKey,
     selection,
+    line,
     submittedOdds: -110,
     providerOffers: await seed(...offers),
     scope,
@@ -379,4 +385,50 @@ test('a participant-scoped market still reads its own over/under side', async ()
     over.marketProbability > under.marketProbability,
     'the -130 over must devig to a higher fair probability than the +110 under',
   );
+});
+
+// ── line ────────────────────────────────────────────────────────────────────
+
+test('an edge comes only from a price at the line the pick was made at, for overs and unders', async () => {
+  // Books often hang different lines on one player, all stored at one instant.
+  const prop = {
+    providerMarketKey: 'passing-yards-all-game-ou',
+    providerParticipantId: 'JARED_GOFF_1_NFL',
+  };
+  const books = [
+    offer({ ...prop, bookmakerKey: 'draftkings', line: 1.5, overOdds: -250, underOdds: 200 }),
+    offer({ ...prop, bookmakerKey: 'fanduel', line: 2.5, overOdds: 100, underOdds: -132 }),
+    offer({ ...prop, bookmakerKey: 'betmgm', line: 3.5, overOdds: 220, underOdds: -280 }),
+  ];
+  const scope = { ...NFL_SCOPE, providerParticipantId: 'JARED_GOFF_1_NFL' };
+  const at = async (side: 'O' | 'U', line: number | null, offers = books) =>
+    edgeForMarket(prop.providerMarketKey, `Jared Goff Yards ${side} ${line}`, offers, scope, line);
+
+  for (const offers of [books, [...books].reverse()]) {
+    assert.equal((await at('O', 2.5, offers)).marketProbability.toFixed(4), '0.4677');
+    assert.equal((await at('U', 2.5, offers)).marketProbability.toFixed(4), '0.5323');
+    assert.equal((await at('O', 1.5, offers)).marketProbability.toFixed(4), '0.6818');
+    assert.equal((await at('U', 3.5, offers)).marketProbability.toFixed(4), '0.7022');
+  }
+
+  assertEdgeUnavailable(await at('O', 4.5), 'no-provider-offer');
+  assertEdgeUnavailable(await at('U', 4.5), 'no-provider-offer');
+  // A pick with no line can't be compared with a price that has one.
+  assertEdgeUnavailable(await at('U', null), 'no-provider-offer');
+});
+
+test('a book quoting one side only does not hide a two-sided price at the same line', async () => {
+  const prop = {
+    providerMarketKey: 'passing-yards-all-game-ou',
+    providerParticipantId: 'JARED_GOFF_1_NFL',
+    line: 2.5,
+  };
+  const oneSided = offer({ ...prop, bookmakerKey: 'bet365', overOdds: 100, underOdds: null });
+  const twoSided = offer({ ...prop, bookmakerKey: 'fanduel', overOdds: 100, underOdds: -132 });
+  const scope = { ...NFL_SCOPE, providerParticipantId: 'JARED_GOFF_1_NFL' };
+
+  for (const offers of [[oneSided, twoSided], [twoSided, oneSided]]) {
+    const result = await edgeForMarket(prop.providerMarketKey, 'Jared Goff Yards U 2.5', offers, scope);
+    assert.equal(result.marketProbability.toFixed(4), '0.5323');
+  }
 });
