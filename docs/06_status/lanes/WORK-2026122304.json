@@ -34,9 +34,9 @@
     "docs/06_status/proof/WORK-2026122304/evidence.json",
     "docs/06_status/proof/WORK-2026122304/verification.md"
   ],
-  "status": "in_review",
+  "status": "parked",
   "started_at": "2026-12-24T03:09:12.407Z",
-  "heartbeat_at": "2026-12-24T04:05:24.893Z",
+  "heartbeat_at": "2026-12-30T16:03:32.729Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122304-claude-model-routing.json",
