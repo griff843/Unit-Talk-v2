@@ -5857,7 +5857,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     const rows = deduped.map((offer) =>
       mapProviderOfferInsertToHistoryRow(offer),
     );
-    const currentRows = buildProviderOfferCurrentRows(rows);
+    const builtCurrentRows = buildProviderOfferCurrentRows(rows);
     const historyRows = rows.filter((row) => savedKeys.has(row.idempotency_key));
 
     // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
@@ -5888,6 +5888,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       insertedCount += count;
     }
 
+    const currentRows = await this.withoutOlderThanCurrent(builtCurrentRows);
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = currentRows.slice(i, i + UPSERT_CHUNK_SIZE);
       const { error } = await (fromUntyped(
@@ -5913,6 +5914,51 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       totalProcessed: rows.length,
       historyCount: historyRows.length,
     };
+  }
+
+  /**
+   * Leaves out rows older than the current price they would replace, such as those of a late
+   * reply. It asks only for current prices newer than the batch, so a normal poll gets an empty
+   * answer. This is a check before the write, not a lock: two writers saving the same game at
+   * the same moment can still pass each other. (WORK-2026122845)
+   */
+  private async withoutOlderThanCurrent(
+    rows: ReturnType<typeof buildProviderOfferCurrentRows>,
+  ): Promise<ReturnType<typeof buildProviderOfferCurrentRows>> {
+    const newerThan = new Map<string, number>();
+    for (const providerKey of new Set(rows.map((row) => row.provider_key))) {
+      const own = rows.filter((row) => row.provider_key === providerKey);
+      const oldest = new Date(
+        own.reduce((least, row) => Math.min(least, Date.parse(row.snapshot_at)), Infinity),
+      ).toISOString();
+      const events = [...new Set(own.map((row) => row.provider_event_id))];
+      for (let i = 0; i < events.length; i += 100) {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+            .select('identity_key, snapshot_at')
+            .eq('provider_key', providerKey)
+            .in('provider_event_id', events.slice(i, i + 100))
+            .gt('snapshot_at', oldest)
+            // Newest first, so the snapshot index answers it. By identity_key alone, Postgres
+            // reads the whole table (10 s on production's size).
+            .order('snapshot_at', { ascending: false })
+            .order('identity_key', { ascending: true })
+            .range(from, from + 999) as unknown as Promise<{
+            data: Array<{ identity_key: string; snapshot_at: string }> | null;
+            error: { message: string } | null;
+          }>);
+          if (error) {
+            throw new Error(`Failed to check for newer current offers: ${error.message}`);
+          }
+          const page = data ?? [];
+          for (const row of page) newerThan.set(row.identity_key, Date.parse(row.snapshot_at));
+          if (page.length < 1000) break;
+        }
+      }
+    }
+    return rows.filter(
+      (row) => Date.parse(row.snapshot_at) >= (newerThan.get(row.identity_key) ?? -Infinity),
+    );
   }
 
   async getLatestMergedCycleStatus(
@@ -11720,6 +11766,7 @@ type UntypedQueryBuilder = PromiseLike<UntypedQueryResult> & {
   ): UntypedQueryBuilder;
   update(values: Record<string, unknown>): UntypedQueryBuilder;
   eq(column: string, value: unknown): UntypedQueryBuilder;
+  gt(column: string, value: unknown): UntypedQueryBuilder;
   gte(column: string, value: unknown): UntypedQueryBuilder;
   lte(column: string, value: unknown): UntypedQueryBuilder;
   lt(column: string, value: unknown): UntypedQueryBuilder;
