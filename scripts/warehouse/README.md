@@ -7,8 +7,8 @@ queryable **without a production database credential**.
 Contract: [`docs/05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md`](../../docs/05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md).
 Architecture: [`docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md`](../../docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md).
 
-**There is no prune. Nothing here deletes anything.** Adding a delete is a PM-gated decision, and
-its preconditions are `WAREHOUSE_ARCHIVE_CONTRACT.md` §6.
+**The archive job deletes nothing.** Removing a proved day from Postgres is a separate job with its own
+logins (`WAREHOUSE_ARCHIVE_CONTRACT.md` §10), off until the owner turns it on.
 
 ---
 
@@ -23,14 +23,15 @@ its preconditions are `WAREHOUSE_ARCHIVE_CONTRACT.md` §6.
 | `export-partition.ts` | one bounded window → one Parquet file, measured from the file |
 | `manifest.ts` | the archive manifest, its validation, and the prune gate |
 | `verify-archive.ts` | fail-closed verification against the uploaded object |
-| `conveyor.ts` | the scheduled daily run: plan, export, upload, verify, manifest, heartbeat |
+| `conveyor.ts` | the scheduled daily run: plan, export, upload, verify, manifest, heartbeat; catches up on missed days |
+| `retention.ts` | steps that remove and restore an archived window or whole price day; `warehouse-price-removal.yml` runs the whole-day steps, off until switched on |
 | `backfill.ts` | a bounded, dispatched range of past days through the conveyor's own path |
 | `query.ts` | DuckDB over the bucket; the representative analytics query |
 | `db-audit.ts` | read-only sizing/retention audit and candidate assessment |
 | `cli.ts` | `pnpm warehouse <subcommand>` |
 
-The daily policy archives `provider_offer_history` (45 days hot, `canonical/markets/`),
-`raw_payloads` (21), `odds_snapshots` (45) and `system_runs` (90), the last three under
+The daily policy archives `provider_offer_history` (14 days hot, `canonical/markets/`),
+`raw_payloads` (21), `odds_snapshots` (14) and `system_runs` (90), the last three under
 `raw/{table}/`. Each is also a `backfill --source`.
 
 ## Usage
@@ -60,8 +61,8 @@ Configuration and provisioning:
 3. **Bounded.** One half-open day per source per run, a required `ORDER BY`, and a hard row cap
    that refuses before writing anything.
 4. **Idempotent and retry-safe.** Keys are pure functions of the target; the manifest is written
-   last, only after verification passed. An interrupted run leaves an object with no manifest —
-   invisible to the prune gate and overwritten by the next attempt.
+   last, only after verification passed. An interrupted run leaves a manifest that says
+   unverified — refused by the prune gate and overwritten by the next attempt.
 5. **Readable without production.** `query.test.ts` answers a market question from a connection
    that has never seen the source, with no Supabase variable in its environment.
 
