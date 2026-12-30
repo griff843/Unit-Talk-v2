@@ -57,5 +57,9 @@
 local.env                                                  @griff843
 .env.example
 
+# What agents may do without asking.
+/.claude/settings.json                                     @griff843
+/.claude/hooks/                                            @griff843
+
 # What the owner reserved.
 /docs/mission/intent.md                                    @griff843
