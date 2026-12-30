@@ -392,7 +392,7 @@ test('scoped repo brief keeps universal sections for a scripts-only lane', () =>
   assert.ok(brief.length < source.length / 2);
 });
 
-test('scoped repo brief selects DB, delivery, provider and proof guidance by scope', () => {
+test('scoped repo brief selects DB, delivery and provider guidance by scope', () => {
   assert.deepEqual(
     selectRepoBriefSectionIds(createTestManifest({
       lane_type: 'migration',
@@ -419,7 +419,7 @@ test('scoped repo brief selects DB, delivery, provider and proof guidance by sco
       lane_type: 'verification',
       file_scope_lock: ['scripts/ops/runtime-proof.ts'],
     })),
-    [11, 13, 16, 18],
+    [11, 13, 16],
   );
 });
 

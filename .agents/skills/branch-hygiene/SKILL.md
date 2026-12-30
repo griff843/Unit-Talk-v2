@@ -8,12 +8,12 @@ trigger: Splitting mixed work, staging coherent slices, merging finished branche
 
 # Branch Hygiene
 
-Use this when repo state is mixed or when finishing a lane.
+Use this when repo state is mixed or when finishing a task.
 
 ## Core habits
 
-- one issue or coherent slice per branch
-- stage only the intended lane
+- one task per branch
+- stage only that task's files
 - verify before commit when feasible
 - keep `main` clean and synced
 - never delete active worktree branches blindly
@@ -30,8 +30,8 @@ git diff --stat
 git add <intended files>
 git diff --cached --name-only
 ```
-3. Commit on a dedicated `codex/...` branch.
-4. After merge, delete only branches fully represented on `main`.
+3. Commit on the task's own branch.
+4. After merge, remove your worktree as `AGENTS.md` says. GitHub squashes merges, so a merged branch still looks unmerged to `git branch --merged`: check the pull request instead.
 
 ## Never do
 
@@ -39,6 +39,4 @@ git diff --cached --name-only
 - broad cleanup without a branch/worktree audit
 - deleting branches with attached worktrees unless explicitly intended
 
-## Reference
-
-- [CLAUDE.md](C:/Dev/Unit-Talk-v2-main/CLAUDE.md)
+- `git worktree prune`, or `--force` on `git worktree remove`

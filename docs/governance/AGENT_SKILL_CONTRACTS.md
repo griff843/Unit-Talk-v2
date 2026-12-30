@@ -10,7 +10,7 @@
 
 This document defines machine-readable schema contracts for execution agents (`.claude/agents/`) and reusable skills (`.agents/skills/`). These schemas enable automated validation of roles, ownership, authority boundaries, and proof responsibilities.
 
-The prose role inventory lives in `docs/05_operations/agent-role-contracts.md`. This document provides the validation rules and TypeScript interface definitions that enforce that contract mechanically.
+The files themselves are the list of what exists. Pull requests are reviewed by Codex (`independent-review`), so the repository keeps no reviewer agents of its own.
 
 ---
 
@@ -137,7 +137,7 @@ Output format (JSON):
 {
   "agents": [
     {
-      "file": ".claude/agents/codex-return-reviewer.md",
+      "file": ".claude/agents/ci-triage.md",
       "valid": true,
       "failures": [],
       "contract": { "name": "...", "description": "...", "model": "...", "tools": [...] }
@@ -152,7 +152,7 @@ Output format (JSON):
     }
   ],
   "summary": {
-    "agentsValid": 4,
+    "agentsValid": 1,
     "agentsInvalid": 0,
     "skillsValid": 19,
     "skillsWithNotes": 19
