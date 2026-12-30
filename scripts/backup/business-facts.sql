@@ -1,7 +1,10 @@
 -- One line per object in the business schemas: kind, tab, name, tab, fingerprint.
 -- Run on production inside the backup's snapshot and again on the restored copy; the two must match.
 -- psql variables: schemas, a comma-separated list; platform_roles, a pattern for Supabase's own roles.
-with s as (select oid, nspname from pg_namespace where nspname = any(string_to_array(:'schemas', ',')))
+-- s: the schemas whose tables are saved. every_s: also warehouse_load, whose tables are not saved but whose
+-- permissions, default grants, functions and types are.
+with every_s as (select oid, nspname from pg_namespace where nspname = any(string_to_array(:'schemas', ',') || 'warehouse_load'::text))
+, s as (select * from every_s where nspname = any(string_to_array(:'schemas', ',')))
 , acl as (
   select c.oid, string_agg(x.line, ' ' order by x.line) v from pg_class c join s on s.oid = c.relnamespace,
     lateral (select coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type || ':' || a.is_grantable line
@@ -37,13 +40,13 @@ with s as (select oid, nspname from pg_namespace where nspname = any(string_to_a
   select 'function', f.oid::regprocedure::text, pg_get_functiondef(f.oid) || ' grants=' || coalesce(
          (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
           from aclexplode(coalesce(f.proacl, acldefault('f', f.proowner))) a left join pg_roles g on g.oid = a.grantee), '')
-    from pg_proc f join s on s.oid = f.pronamespace where f.prokind in ('f', 'p')
+    from pg_proc f join every_s s on s.oid = f.pronamespace where f.prokind in ('f', 'p')
   union all
   select 'type', t.oid::regtype::text, t.typtype::text || ' ' || coalesce((select string_agg(e.enumlabel, ',' order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid), '')
-    from pg_type t join s on s.oid = t.typnamespace where t.typtype in ('e', 'd')
+    from pg_type t join every_s s on s.oid = t.typnamespace where t.typtype in ('e', 'd')
   union all
   select 'schema', s.nspname, coalesce((select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
-         from pg_namespace n, aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee where n.oid = s.oid and g.rolname is distinct from 'pg_database_owner'), '') from s
+         from pg_namespace n, aclexplode(n.nspacl) a left join pg_roles g on g.oid = a.grantee where n.oid = s.oid and g.rolname is distinct from 'pg_database_owner'), '') from every_s s
   union all
   -- Login is left out: a restored role can't log in until someone sets a password.
   select 'role', rolname::text, 'bypassrls=' || rolbypassrls || ' inherit=' || rolinherit || ' createrole=' || rolcreaterole || ' createdb=' || rolcreatedb
@@ -55,7 +58,7 @@ with s as (select oid, nspname from pg_namespace where nspname = any(string_to_a
   union all
   select 'default grants', s.nspname || ' ' || d.defaclobjtype::text, (select string_agg(coalesce(g.rolname, 'PUBLIC') || ':' || a.privilege_type, ' ' order by g.rolname, a.privilege_type)
          from aclexplode(d.defaclacl) a left join pg_roles g on g.oid = a.grantee)
-    from pg_default_acl d join s on s.oid = d.defaclnamespace where d.defaclrole = (select oid from pg_roles where rolname = 'postgres')
+    from pg_default_acl d join every_s s on s.oid = d.defaclnamespace where d.defaclrole = (select oid from pg_roles where rolname = 'postgres')
   union all
   select 'event trigger', e.evtname, e.evtevent || ' ' || e.evtenabled::text || ' ' || e.evtfoid::regprocedure || ' ' || coalesce(e.evttags::text, '')
     from pg_event_trigger e join pg_proc f on f.oid = e.evtfoid join s on s.oid = f.pronamespace)

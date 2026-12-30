@@ -66,6 +66,8 @@ ask "$TABLE_IDS_SQL" | LC_ALL=C sort > "$W/tables"
 
 UNKNOWN=$(ask "select string_agg(nspname, ', ') from pg_namespace where nspname !~ '$PLATFORM_SCHEMAS' and nspname <> all(string_to_array(:'schemas', ',')) and nspname <> '$SCRATCH_SCHEMA';")
 [ -z "$UNKNOWN" ] || die "schemas this backup does not know about: $UNKNOWN. Add them to business-scope.sh"
+STRAY=$(ask "select string_agg(relname, ', ') from pg_class where relnamespace = to_regnamespace('$SCRATCH_SCHEMA') and relkind not in ('i', 'I', 't') and not (relkind = 'r' and relname ~ '$SCRATCH_TABLES');")
+[ -z "$STRAY" ] || die "$SCRATCH_SCHEMA holds something other than copies of old prices, which would not be saved: $STRAY"
 DEFAULTS=$(ask "select count(*) from pg_default_acl where (defaclnamespace = 0 or defaclnamespace::regnamespace::text = any(string_to_array(:'schemas', ','))) and defaclrole::regrole::text not in ('postgres', 'supabase_admin') or (defaclnamespace = 0 and defaclrole = 'postgres'::regrole);")
 [ "$DEFAULTS" = 0 ] || die "production has default grants this backup can't restore: database-wide, or set by another role"
 for t in auth.users storage.objects vault.secrets; do
@@ -138,6 +140,10 @@ TABLES=$(ask "$TABLES_SQL")
   copy_block "backup_info.taken" "select now(), current_setting('server_version')"
 } | gzip -6 > "$W/unproven.sql.gz"
 echo "commit;" >&"${HOLD[1]}"; kill "$HOLDER" 2>/dev/null || true; HOLDER=
+
+# From here on nothing starts the backup again: a copy that doesn't match is always reported.
+if table_removed; then exit "$RESTART"; fi
+rm -f "$W/tables"
 
 # --- Prove it restores -------------------------------------------------------------------------
 "$HERE/business-restore.sh" "$W/unproven.sql.gz" --throwaway

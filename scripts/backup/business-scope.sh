@@ -4,8 +4,10 @@
 # Every application schema. business-backup.sh stops if production grows another one.
 BUSINESS_SCHEMAS=(public reporting supabase_migrations)
 # Holds copies of old prices while they are checked against the archive or put back. The schema and its
-# permissions are saved. Its tables are not: they come and go, and their rows are in the archive.
+# permissions are saved and compared. Those copies are not: they come and go, and their rows are in the archive.
+# They are known by the names the price removal gives them. Anything else in there stops the backup.
 SCRATCH_SCHEMA=warehouse_load
+SCRATCH_TABLES='^(proof|restore)_[0-9a-f]{32}_[0-9a-f]{16}$'
 PLATFORM_SCHEMAS='^(pg_.*|information_schema|auth|cron|extensions|graphql|graphql_public|net|pgbouncer|realtime|storage|supabase_functions|vault)$'
 
 # Tables whose structure is saved but whose rows are not: provider prices, raw provider replies and

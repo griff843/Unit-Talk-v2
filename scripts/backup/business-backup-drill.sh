@@ -88,21 +88,26 @@ restore "$T/good.sql.gz" || bad "restore into a separate empty database"; ok "re
 grep -q 'business_backup_reader.*password' "$T/good.sql" && bad "no password in the file"; ok "no password in the file"
 grep -q '^grant drill_member to authenticator with' "$T/good.sql" || bad "role memberships are saved"; ok "role memberships are saved"
 
+altered() { sed "$1" "$T/good.sql" | gzip -1 > "$T/altered.sql.gz"; ! cmp -s <(gzip -dc "$T/altered.sql.gz") "$T/good.sql" || bad "the '$1' alteration changed nothing"; restore "$T/altered.sql.gz" --throwaway; }
+
 # --- Old prices are being checked, put back or removed while it runs --------------------------------
 # A stand-in for pg_dump runs $T/meanwhile just before the structure dump and just before the data dump.
 mkdir "$T/bin"
 printf '#!/usr/bin/env bash\ncase "$*" in *"section pre-data"*|*"section data"*) bash "%s/meanwhile" "$*" ;; esac\nexec %s "$@"\n' "$T" "$(command -v pg_dump)" > "$T/bin/pg_dump"; chmod +x "$T/bin/pg_dump"
 meanwhile() { rm -f "$T/count"; { echo "sql() { psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d app -c \"\$1\"; }"; echo "$1"; } > "$T/meanwhile"; }
 restarts() { grep -c 'a table was removed while the backup ran' "$T/log" || true; }
+COPY=proof_0123456789abcdef0123456789abcdef_0123456789abcdef
 new_day() { echo "create table public.provider_offer_history_p$1 partition of public.provider_offer_history for values from ('$2') to ('$3')"; }
 
 [ "$(DB=copy admin -c "select has_schema_privilege('warehouse_retention_recovery', 'warehouse_load', 'usage')")" = t ] || bad "the price copies' schema is restored with its permissions"; ok "the price copies' schema is restored with its permissions"
+refuses "a lost permission on the price copies' schema" "schema.*warehouse_load" altered '/^GRANT USAGE ON SCHEMA warehouse_load TO warehouse_retention_recovery;/d'
+admin -c 'alter table public.member_tiers set schema warehouse_load'; refuses "a business table moved in with the price copies" "would not be saved: .*member_tiers" backup; admin -c 'alter table warehouse_load.member_tiers set schema public'
 for part in pre-data data; do
-  admin -c 'create table warehouse_load.proof_drill (g bigserial primary key)' -c 'insert into warehouse_load.proof_drill default values'
-  meanwhile "case \"\$1\" in *'section $part'*) sql 'drop table warehouse_load.proof_drill' ;; esac"
+  admin -c "create table warehouse_load.$COPY (g bigint primary key)" -c "insert into warehouse_load.$COPY values (1)"
+  meanwhile "case \"\$1\" in *'section $part'*) sql 'drop table warehouse_load.$COPY' ;; esac"
   PATH="$T/bin:$PATH" backup || bad "a price copy dropped before the $part dump"
   [ "$(restarts)" = 0 ] || bad "a price copy dropped before the $part dump (it started again)"
-  gzip -dc "$T/out/business.sql.gz" > "$T/during.sql"; ! grep -q proof_drill "$T/during.sql" || bad "a price copy is left out"
+  gzip -dc "$T/out/business.sql.gz" > "$T/during.sql"; ! grep -q $COPY "$T/during.sql" || bad "a price copy is left out"
   ok "a price copy dropped before the $part dump does not stop it, and is left out"
   admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
   meanwhile "case \"\$1\" in *'section $part'*) [ -e '$T/count' ] || sql 'drop table public.provider_offer_history_p20990101'; touch '$T/count' ;; esac"
@@ -117,13 +122,16 @@ PATH="$T/bin:$PATH" refuses "a table removed during every attempt" "removed duri
 admin -c 'drop table public.provider_offer_history_p20990101'
 meanwhile 'case "$1" in *"section data"*) kill $PPID ;; esac'
 PATH="$T/bin:$PATH" refuses "any other failure, without starting again" "the data dump failed" backup; [ "$(restarts)" = 0 ] || bad "it started again after another failure"
+mkdir "$T/scripts"; cp "$B"/business-* "$T/scripts/"
+printf '#!/usr/bin/env bash\npsql -X -q -h 127.0.0.1 -U postgres -d app -c "drop table public.provider_offer_history_p20990101"\necho "ERROR: the restored copy does not match production" >&2; exit 1\n' > "$T/scripts/business-restore.sh"
+admin -c "$(new_day 20990101 2099-01-01 2099-01-02)"
+SCRIPTS="$T/scripts" refuses "a copy that doesn't match, without starting again even if a table is removed then" "does not match production" backup; [ "$(restarts)" = 0 ] || bad "it started again after a mismatch"
 rm -rf "$T/out"
 
 # --- It refuses ----------------------------------------------------------------------------------
 refuses "a target that already has tables" "already has tables" restore "$T/good.sql.gz"
 RESTORE_TARGET_URL='postgresql://postgres.zfzdnfwdarxucxtaojxm@127.0.0.1/copy' refuses "the production project" "refusing to restore into production" restore "$T/good.sql.gz"
 head -c 200000 "$T/good.sql.gz" > "$T/cut.sql.gz"; refuses "a cut-off file" "damaged" restore "$T/cut.sql.gz" --throwaway
-altered() { sed "$1" "$T/good.sql" | gzip -1 > "$T/altered.sql.gz"; ! cmp -s <(gzip -dc "$T/altered.sql.gz") "$T/good.sql" || bad "the '$1' alteration changed nothing"; restore "$T/altered.sql.gz" --throwaway; }
 refuses "one changed value" "rows.*public.picks" altered '0,/smart-form/s/smart-form/smart-farm/'
 refuses "a missing row" "rows.*public.member_tiers" altered '/\tdrill-77\t/d'
 refuses "a missing index" "index" altered '/^CREATE INDEX picks_status_idx /d'
