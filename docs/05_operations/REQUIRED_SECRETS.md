@@ -805,6 +805,83 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
         ".github/workflows/warehouse-archive-conveyor.yml"
       ],
       "purpose": "Secret access key for the price archive's bucket. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "BUSINESS_BACKUP_SOURCE_URL",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Session pooler connection for business_backup_reader, the read-only login of the daily business backup. The job stops without it."
+    },
+    {
+      "name": "R2_ACCOUNT_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Cloudflare account that holds the business backup bucket."
+    },
+    {
+      "name": "R2_BUCKET",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Private bucket for encrypted business backups."
+    },
+    {
+      "name": "R2_ENDPOINT",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "S3 endpoint of the business backup bucket."
+    },
+    {
+      "name": "R2_ACCESS_KEY_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Access key ID limited to the business backup bucket."
+    },
+    {
+      "name": "R2_SECRET_ACCESS_KEY",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Secret access key limited to the business backup bucket."
+    },
+    {
+      "name": "GPG_BACKUP_KEY_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Fingerprint of the backup encryption key. Its private half is never stored in GitHub."
     }
   ]
 }
