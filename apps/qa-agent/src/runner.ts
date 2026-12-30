@@ -15,7 +15,7 @@ import type {
   SkillResult,
   QAExpectationResult,
 } from './core/types.js';
-import { assertStorageState } from './core/auth-state.js';
+import { assertStorageState, MissingStorageStateError } from './core/auth-state.js';
 import { runPreflightChecks } from './core/preflight.js';
 import { calculateFinalVerdict, evaluateSelectorContracts, selectorRecommendations } from './core/trust.js';
 
@@ -65,50 +65,55 @@ export async function runSkill(opts: RunSkillOptions): Promise<QAResult> {
     result.required && result.status === 'failed'
   ));
 
-  if (requiredPreflightFailed && !opts.force) {
-    const verdict = calculateFinalVerdict({
-      stepStatus: 'SKIP',
-      preflightResults,
-      expectationResults: [],
-      force: false,
-    });
+  const notRun = (reason: string, detail: string): QAResult => ({
+    schema: 'experience-qa/v1',
+    runId,
+    product: adapter.config.id,
+    surface: surface.id,
+    persona: persona.id,
+    flow: skill.flow,
+    environment: env,
+    headSha: getHeadSha(),
+    timestamp,
+    mode,
+    status: 'SKIP',
+    verdictReason: reason,
+    preflightResults,
+    steps: [{
+      step: 'browser automation',
+      status: 'skip',
+      detail,
+      timestamp: new Date().toISOString(),
+      durationMs: 0,
+    }],
+    expectationResults: [],
+    observations: [`Browser steps did not run. ${reason}`],
+    selectorResults: [],
+    screenshots: [],
+    consoleErrors: [],
+    networkErrors: [],
+    networkObservations: [],
+    uxFriction: [],
+    durationMs: Date.now() - startTime,
+  });
 
-    return {
-      schema: 'experience-qa/v1',
-      runId,
-      product: adapter.config.id,
-      surface: surface.id,
-      persona: persona.id,
-      flow: skill.flow,
-      environment: env,
-      headSha: getHeadSha(),
-      timestamp,
-      mode,
-      status: verdict.status,
-      verdictReason: verdict.reason,
-      preflightResults,
-      steps: [{
-        step: 'browser automation',
-        status: 'skip',
-        detail: 'Skipped after required preflight failure. Use --force to continue into browser steps.',
-        timestamp: new Date().toISOString(),
-        durationMs: 0,
-      }],
-      expectationResults: [],
-      observations: ['Browser steps skipped because a required preflight failed.'],
-      selectorResults: [],
-      screenshots: [],
-      consoleErrors: [],
-      networkErrors: [],
-      networkObservations: [],
-      uxFriction: [],
-      durationMs: Date.now() - startTime,
-    };
+  if (requiredPreflightFailed && !opts.force) {
+    const failed = preflightResults.filter((result) => result.required && result.status === 'failed');
+    return notRun(
+      `Required preflight failed. ${failed.map((result) => `${result.id}: ${result.message}`).join(' ')}`,
+      'Skipped after required preflight failure. Use --force to continue into browser steps.',
+    );
   }
 
-  const storageStatePath = skill.requiresAuth
-    ? await assertStorageState(adapter.config.id, persona.id)
-    : persona.credentials?.storageStatePath;
+  let storageStatePath = persona.credentials?.storageStatePath;
+  if (skill.requiresAuth) {
+    try {
+      storageStatePath = await assertStorageState(adapter.config.id, persona.id);
+    } catch (error) {
+      if (!(error instanceof MissingStorageStateError)) throw error;
+      return notRun(error.message, 'Skipped because the persona has no saved sign-in.');
+    }
+  }
 
   const browser = await chromium.launch({
     headless: !isObserve,
