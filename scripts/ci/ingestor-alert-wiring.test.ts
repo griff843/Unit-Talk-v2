@@ -103,6 +103,8 @@ test('WORK-2026121520: line-movement posts are live only when the variable is ex
         env: {
           PATH: `${dir}${path.delimiter}${process.env['PATH']}`,
           ...(value === undefined ? {} : { LINE_ALERTS_LIVE: value }),
+          DISCORD_BOT_TOKEN: 'made-up',
+          UNIT_TALK_DISCORD_TARGET_MAP: '{}',
         },
         encoding: 'utf8',
       });
@@ -112,6 +114,12 @@ test('WORK-2026121520: line-movement posts are live only when the variable is ex
         `${JSON.stringify(value)} must give ALERT_DRY_RUN=${dry}: ${result.stdout}`,
       );
     }
+    const missing = spawnSync('bash', ['-e', '-c', run], {
+      env: { PATH: `${dir}${path.delimiter}${process.env['PATH']}`, LINE_ALERTS_LIVE: 'true' },
+      encoding: 'utf8',
+    });
+    assert.strictEqual(missing.status, 1, 'switched on without a token must stop, not post nothing');
+    assert.ok(!missing.stdout.includes('ran '), missing.stdout);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

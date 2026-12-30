@@ -417,18 +417,7 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
         ".github/workflows/live-schema-parity.yml",
         ".github/workflows/db-health-tripwire.yml"
       ],
-      "purpose": "Session pooler address of the production database, for the live schema comparison and database health checks. The direct address is IPv6-only and GitHub's runners can't reach it."
-    },
-    {
-      "name": "MONITORING_DISCORD_BOT_TOKEN",
-      "required": true,
-      "source": "manual",
-      "scope": "environment",
-      "environment": "production-monitoring",
-      "used_by": [
-        ".github/workflows/ingestor-staleness-alert.yml"
-      ],
-      "purpose": "Lets the scheduled alert job post to the operations channels."
+      "purpose": "Session pooler connection for monitoring_reader, the read-only login of the live schema comparison and the database health checks. It can read table definitions and no rows."
     },
     {
       "name": "SYNDICATE_MACHINE_ENABLED",
