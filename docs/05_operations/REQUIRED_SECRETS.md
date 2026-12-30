@@ -380,6 +380,16 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "purpose": "Uptime Kuma admin password written into the monitoring deployment stack."
     },
     {
+      "name": "SUPABASE_DB_URL",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/schema-baseline-dump.yml"
+      ],
+      "purpose": "Direct Supabase database URL, the CI baseline schema dump's fallback when the pooler URL is not configured."
+    },
+    {
       "name": "SUPABASE_DB_POOLER_URL",
       "required": false,
       "source": "manual",
