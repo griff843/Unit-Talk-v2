@@ -534,3 +534,56 @@ test('the record type is the one the collector writes', () => {
   );
   assert.ok(writer.includes(`RESULT_SCORE_CHANGED_RUN_TYPE = '${SCORE_CHANGED_RUN_TYPE}'`));
 });
+
+test('asking about every pick at once reads each game once, eight games at a time', async () => {
+  const eventOf = (index: number) => `event-${index % 20}`;
+  const running = { now: 0, most: 0 };
+  const reads: string[] = [];
+  const review = openScoreReview({
+    runs: {
+      listByType: async () =>
+        Array.from({ length: 20 }, (_, index) => ({
+          id: `change-${index}`, started_at: CHANGED,
+          details: {
+            eventId: eventOf(index), eventName: null, heldBecause: null,
+            // Only the even games changed for the player these picks were graded on.
+            changes: [{
+              marketKey: POINTS_KEY, participantId: index % 2 ? 'someone-else' : 'ann',
+              stored: 30, reported: 20,
+            }],
+          },
+        })),
+    },
+    gradeResults: {
+      listByEvent: async (eventId: string) => {
+        reads.push(eventId);
+        running.most = Math.max(running.most, ++running.now);
+        await new Promise((resolve) => setImmediate(resolve));
+        running.now -= 1;
+        if (eventId === 'event-19') throw new Error('fixture: database unavailable');
+        return [{ id: `result-${eventId}`, participant_id: 'ann' }];
+      },
+    },
+  } as unknown as Parameters<typeof openScoreReview>[0]);
+  const ask = (index: number) =>
+    review.forPick(`pick-${index}`, [{
+      status: 'settled', source: 'grading', result: 'win', created_at: GRADED,
+      payload: {
+        gradingContext: {
+          eventId: eventOf(index), marketKey: POINTS_KEY, gameResultId: `result-${eventOf(index)}`,
+        },
+      },
+    } as unknown as SettlementRecord]);
+  const answers = await Promise.allSettled(Array.from({ length: 301 }, (_, index) => ask(index)));
+
+  assert.equal(reads.length, 20);
+  assert.equal(running.most, 8);
+  for (const [index, answer] of answers.entries()) {
+    if (index % 20 === 19) {
+      assert.equal(answer.status, 'rejected', 'a failed read is never "no dispute"');
+      continue;
+    }
+    assert.ok(answer.status === 'fulfilled');
+    assert.equal(answer.value()?.reason ?? null, index % 2 ? null : 'score-disputed');
+  }
+});
