@@ -35,9 +35,9 @@
     "docs/06_status/proof/WORK-2026122521/evidence.json",
     "docs/06_status/proof/WORK-2026122521/verification.md"
   ],
-  "status": "parked",
+  "status": "in_review",
   "started_at": "2026-12-28T14:41:00.471Z",
-  "heartbeat_at": "2026-12-29T16:42:19.761Z",
+  "heartbeat_at": "2026-12-30T12:59:48.775Z",
   "closed_at": null,
   "blocked_by": [],
   "preflight_token": ".out/ops/preflight/claude/work-2026122521-move-old-prices.json",
