@@ -41,6 +41,8 @@ Totals are summed over every test group in the `pr-static` job.
 
 [Codex review of `1cb8448da385d79a941209536b9451b066fe4bdb`](https://github.com/griff843/Unit-Talk-v2/pull/2096#issuecomment-8225518066): no findings. The final commit gets its own review before the merge.
 
+`pr-static` runs `pnpm verify:static`, the static part of `pnpm verify`. The database parts are the `ephemeral-db-proof` jobs above. The full `pnpm verify` was not run as one command.
+
 `pnpm test:db` was not run separately. No deployment was run.
 
 ## Merge SHA Binding
