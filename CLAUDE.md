@@ -79,7 +79,7 @@ Before writing SQL against Supabase, read `packages/db/src/database.types.ts` (o
 
 Wait on CI or merges with a background `Monitor` until-loop or `ScheduleWakeup`, not `sleep`-then-poll (the harness blocks that). Extend `.github/workflows/track-a-monitor.yml` rather than adding an ad hoc cron.
 
-Update a branch from `main` and merge pull requests with ordinary git and GitHub. GitHub refuses a merge that is behind `main` or not green. Never merge with `--admin`.
+Merge pull requests with ordinary git and GitHub, never with `--admin`. Bring a branch up to date with `main` only when GitHub asks for it or the two conflict: a new commit needs a new review. `main` is checked again after every merge (`Main check` and `Ephemeral DB proof`). If either is red, fixing `main` comes first.
 
 ---
 
@@ -128,7 +128,7 @@ Then:
 - **Reserved change** (a path in `.github/CODEOWNERS`): `independent-review` waits for Griff. Griff approves with one comment, `/approve <full commit id>`. Never post it without Griff's explicit yes to that exact commit. Once agents have their own GitHub account, Griff uses GitHub's Approve button instead.
 - **Wrong finding:** fix it or explain it to Griff. Resolving a comment does not clear it.
 
-Merging deploys nothing. Production deployment, production DDL, data deletion, member delivery, secrets, spending and prices stay reserved whatever the files are, including when a change is outside `.github/CODEOWNERS`.
+Merging deploys nothing. Production deployment, production DDL, data deletion, member delivery, secrets, spending and prices stay reserved whatever the files are, including when a change is outside `.github/CODEOWNERS`. So a request to deploy names every migration it needs and every change it carries to who gets picks, who may do what, and prices.
 
 Test live database behavior against staging or the pull request's own database, never only in memory. Say what you did not test.
 
@@ -155,6 +155,7 @@ Product intent documents are required reading, not gates: they add no check, app
 - Never self-certify Done. Point to the merged PR, its checks and, for live behavior, the observed result.
 - Prefer code over docs for truth. If uncertain, check the implementation.
 - Standing guardrails live in `docs/05_operations/STANDING_GUARDRAILS.md`; the `UserPromptSubmit` hook injects them and the system state. Edit that file rather than re-pasting guardrails.
+- Traps that have caused real incidents, by topic: `.claude/agent-brief.md`. Read the sections your change touches.
 - What does and does not end a session: `docs/mission/intent.md` § "Stop conditions".
 - Procedures live in `.claude/commands/` skills; add one there rather than expanding this file.
 - Models for helpers: `fable` for the hardest work, `opus` for substantial work, `sonnet` for routine work. Use these names, never a pinned version.

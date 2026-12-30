@@ -52,6 +52,7 @@ export * from './privileged-client-boundary.js';
 export * from './repositories.js';
 export * from './runtime-repositories.js';
 export * from './schema.js';
+export * from './stored-price-reader.js';
 export * from './target-identity.js';
 export * from './types.js';
 export * from './writer-authority.js';

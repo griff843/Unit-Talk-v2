@@ -252,6 +252,8 @@ This works for ALL market types: moneylines, spreads, totals, player props.
 }
 ```
 
+SGO keeps sending a book's last price after the book withdraws it, marked `available: false`. On each side, `bookOddsAvailable: false` means no book offers it. A live collection saves neither as a current price (WORK-2026122712); opening and closing prices, and finished games, are read as before.
+
 **Bookmaker ID slugs:** `pinnacle`, `draftkings`, `fanduel`, `betmgm`, `caesars`, `bet365`, `betparx`, and 75+ more on Pro plan.
 
 Note: `deeplink` field provides direct bet link to each book — useful for Discord embeds.
@@ -650,6 +652,16 @@ Chronological record of capabilities discovered. Each entry = something that cha
 
 ---
 
+### 2026-12-30: a player's prices that stop moving warn that the player may not play
+
+**Source:** stored NBA prices and results, December 26 to 29 (33 games), read on 2026-12-30.
+**Finding:** in these prices SGO's last price was stored again after the book stopped offering it, so a price never disappeared and its `snapshot_at` stayed recent. For a player who does not play, the prices stand still instead. The rule: in the last three hours before the start, no book has changed the player's points, rebounds, assists or threes for 90 minutes, at least four books are seen, at least three had moved earlier, and the game's own lines kept moving. It warned about 10 of the 18 players who had no stored result, on average about two hours before the start, and wrongly about 2 of the 443 who played. The rule was chosen on these same games, so measure it again on later ones. Late scratches are mostly missed.
+**What it unlocks:** `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` (`apps/api/src/pick-availability-updates.ts`), off by default. It tells members to check the player's status. It is not an injury report and must not be worded as one.
+**Withdrawn prices:** SGO marks a price a book no longer offers with `available: false`. Once the collector stops storing those, a withdrawn player simply has no new price. The rule counts that as standing still, as long as other prices show that player prices are still being collected. It has not been measured on such data: do that before turning it on.
+**No free injury source found:** the NBA's own report bars commercial and gambling use, Sleeper's API and TheRundown's free plan bar commercial use, and the free plan of Big Balls Data covers injuries for soccer only. ESPN's and nflverse's terms were not established.
+
+---
+
 ### 2026-05-11: SGO has no player injury/status endpoint — confirmed gap
 
 **Source:** MCP `get_players` schema inspection + docs search (2026-05-11). Verified during UTV2-890 / UTV2-897 pre-check.  
@@ -685,7 +697,7 @@ request, this section says UNVERIFIED rather than assuming.
 |---|---|---|
 | Which leagues can the ingestor request at all? | NBA, NFL, MLB, NHL by default; NCAAF, NCAAB and UFC only when `UNIT_TALK_INGESTOR_LEAGUES` names them. `validateLeagues` throws `Unsupported SGO league` on anything else. | `apps/ingestor/src/sgo-leagues.ts`; `apps/ingestor/src/ingestor-runner.ts` `parseConfiguredLeagues`, `validateLeagues` |
 | Are NCAAF / NCAAB ingestable? | **Only when named, and live collection stores only the moneyline, spread and total** (WORK-2026122802). `deploy.yml` still refuses both. SGO's team ids map to ours for 262 of 266 NCAAF teams and 365 NCAAB teams; an unlisted team is never linked by name. NCAAB needs its team catalog (WORK-2026122594) in the database first. The live event shape is UNVERIFIED: no college game has been read. | `apps/ingestor/src/sgo-team-ids.ts`, `sgo-request-contract.ts` |
-| Is UFC ingestable? | **Only when named** (WORK-2026122591): moneyline priced per fighter, no results. `deploy.yml` still refuses it. The live event shape is UNVERIFIED. | `apps/ingestor/src/sgo-leagues.ts`, `entity-resolver.ts` |
+| Is UFC ingestable? | **Only when named** (WORK-2026122591): moneyline priced per fighter, and the winner of a finished fight. `deploy.yml` still refuses it. SGO's stats page (read 2026-12-30) gives a fight's `points` as 1 for the winner and 0 for the loser and doesn't mention a draw or no contest, so anything else is settled by hand. The live event shape is UNVERIFIED: read real finished fights, including a draw or no contest, before it is switched on. | `apps/ingestor/src/sgo-leagues.ts`, `entity-resolver.ts` |
 | Which leagues get player props in a live cycle? | **MLB and NBA only.** `SGO_PLAYER_PROP_ODD_ID_PATTERNS` carries patterns for those two; NFL and NHL have none, so `leaguePlayerPropPatterns` returns `undefined` and those leagues fetch game lines only. | `apps/ingestor/src/sgo-request-contract.ts`, `ingestor-runner.ts` |
 | How far ahead does a fetch reach? | Game lines 7 days, player props 36 hours, live lookback 12 hours, results lookback 48 hours. | `apps/ingestor/src/sgo-request-contract.ts` |
 | Does any shipped script load a **live** slate? | No. `runWindowBackfill` and `runHistoricalBackfill` both hard-code `historical: true`, which drops the `oddsAvailable=true` filter and fetches finalized events. A live-odds load needs `historical` unset, which no current script does. | `scripts/backfill-sgo-history.ts`, `apps/ingestor/src/historical-backfill.ts` |

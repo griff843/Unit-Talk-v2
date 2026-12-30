@@ -46,6 +46,7 @@ test('production scheduler inventory explicitly classifies every current schedul
     'market-universe-materializer',
     'line-movement-detector',
     'pick-line-updates',
+    'pick-availability-updates',
     'board-scan',
     'candidate-scoring',
     'ranked-selection',

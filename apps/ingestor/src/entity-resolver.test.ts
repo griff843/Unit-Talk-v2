@@ -522,7 +522,7 @@ test('WORK-2026122591: UFC is read only when named, and unknown leagues are stil
   await assert.rejects(run('CRICKET'), /Unsupported SGO league: CRICKET/);
 });
 
-test('WORK-2026122591: a UFC cycle asks only for game lines, and never for results', async () => {
+test('a UFC cycle asks only for game lines, and for the results of finished fights', async () => {
   const urls: string[] = [];
   await ingestLeague('UFC', 'test-key', createInMemoryIngestorRepositoryBundle(), {
     snapshotAt: '2026-12-25T12:00:00.000Z',
@@ -532,11 +532,110 @@ test('WORK-2026122591: a UFC cycle asks only for game lines, and never for resul
       urls.push(String(url));
       return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
     }) as typeof fetch,
-  }).catch(() => undefined);
-  assert.ok(urls.length > 0);
-  assert.ok(urls.every((url) => url.includes('leagueID=UFC')));
-  assert.ok(urls.every((url) => new URL(url).searchParams.get('oddID')?.startsWith('points-home-game-ml-home,points-away-game-ml-away,')));
-  assert.ok(!urls.some((url) => url.includes('finalized=true')), urls.join('\n'));
+  });
+  const requests = urls.map((url) => new URL(url).searchParams);
+  assert.ok(requests.every((query) => query.get('leagueID') === 'UFC'));
+  const results = requests.filter((query) => query.get('finalized') === 'true');
+  assert.equal(results.length, 1);
+  const prices = requests.filter((query) => query.get('finalized') !== 'true');
+  assert.ok(prices.length > 0);
+  assert.ok(prices.every((query) => query.get('oddID')?.startsWith('points-home-game-ml-home,points-away-game-ml-away,')));
+});
+
+// The shape follows SGO's documentation (`points`: 1 for the winner, 0 for the loser). No live
+// fight has been read yet.
+const BOUT_START = '2026-12-27T03:00:00.000Z';
+type BoutScores = { home?: number; away?: number; total?: number; status?: Record<string, boolean>; away_id?: string; away_name?: string };
+function feedBout({ home, away, total, status = {}, away_id = 'MAX_HOLLOWAY_1_UFC', away_name = 'Max Holloway' }: BoutScores) {
+  const market = (oddID: string, statEntityID: string, score: number | undefined) => ({
+    oddID, statEntityID, scoringSupported: true, ...(score === undefined ? {} : { score }),
+  });
+  return {
+    eventID: 'bout', sportID: 'MMA', leagueID: 'UFC',
+    status: { startsAt: BOUT_START, started: true, ended: true, finalized: true, ...status },
+    teams: { home: { teamID: 'JOSE_ALDO_1_UFC', names: { long: 'Jose Aldo' } }, away: { teamID: away_id, names: { long: away_name } } },
+    players: {},
+    odds: {
+      'points-home-game-ml-home': market('points-home-game-ml-home', 'home', home),
+      'points-away-game-ml-away': market('points-away-game-ml-away', 'away', away),
+      'points-home-game-sp-home': market('points-home-game-sp-home', 'home', home),
+      'points-away-game-sp-away': market('points-away-game-sp-away', 'away', away),
+      'points-all-game-ou-over': market('points-all-game-ou-over', 'all', total),
+    },
+  };
+}
+
+function boutFeed() {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const warnings: string[] = [];
+  return {
+    repositories,
+    warnings,
+    async poll(bout: BoutScores) {
+      await ingestLeague('UFC', 'test-key', repositories, {
+        snapshotAt: '2026-12-27T08:00:00.000Z',
+        sleep: async () => undefined,
+        logger: { warn: (message: string) => void warnings.push(message), info() {} },
+        fetchImpl: (async (url: string | URL | Request) =>
+          new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? [feedBout(bout)] : [] }), { status: 200 })) as typeof fetch,
+      });
+      const event = await repositories.events.findByExternalId('bout');
+      assert.equal(event?.sport_id, 'MMA');
+      const people = new Map((await repositories.participants.listByType('player', 'MMA')).map((row) => [row.id, row.display_name]));
+      return (await repositories.gradeResults.listByEvent(event!.id))
+        .map((row) => [people.get(row.participant_id ?? ''), row.market_key, Number(row.actual_value)])
+        .sort();
+    },
+    changes: async () => (await repositories.runs.listByType('results.score_changed', 10)).map((run) => run.details as Record<string, unknown>),
+  };
+}
+
+test('a finished fight stores its winner and loser, and never a total or a spread', async () => {
+  for (const [home, away] of [[1, 0], [0, 1]] as const) {
+    assert.deepEqual(await boutFeed().poll({ home, away, total: 3 }), [
+      ['Jose Aldo', 'game_moneyline_win', home],
+      ['Max Holloway', 'game_moneyline_win', away],
+    ]);
+  }
+});
+
+test('a fight without exactly one winner stores nothing and says so', async () => {
+  const cases: BoutScores[] = [
+    { home: 0, away: 0 }, { home: 1, away: 1 }, { home: 0.5, away: 0.5 },
+    { home: 1 }, { away: 0 }, {}, { home: 29, away: 28 }, { home: 2, away: 0 }, { home: -1, away: 0 },
+  ];
+  for (const scores of cases) {
+    const feed = boutFeed();
+    assert.deepEqual(await feed.poll(scores), [], JSON.stringify(scores));
+    assert.ok(feed.warnings.some((message) => message.includes('no clear winner for fight bout')), JSON.stringify(scores));
+  }
+});
+
+test('a cancelled fight, or one that never started, stores nothing', async () => {
+  for (const status of [{ cancelled: true }, { delayed: true, started: false }]) {
+    assert.deepEqual(await boutFeed().poll({ home: 1, away: 0, status }), []);
+  }
+});
+
+test('a fight whose opponent was replaced stores nothing, because that side has two fighters', async () => {
+  const feed = boutFeed();
+  assert.deepEqual(await feed.poll({}), []);
+  assert.deepEqual(await feed.poll({ home: 1, away: 0, away_id: 'LATE_REPLACEMENT_1_UFC', away_name: 'Late Replacement' }), []);
+  assert.ok(feed.warnings.some((message) => message.includes('teams not confirmed (wrong_link)')));
+});
+
+test('a win taken back later keeps the stored result and is recorded once', async () => {
+  const feed = boutFeed();
+  const stored = await feed.poll({ home: 1, away: 0 });
+  assert.equal(stored.length, 2);
+  assert.deepEqual(await feed.poll({ home: 1, away: 0 }), stored);
+  assert.deepEqual(await feed.changes(), []);
+
+  assert.deepEqual(await feed.poll({ home: 0, away: 0 }), stored);
+  assert.deepEqual(await feed.poll({ home: 0, away: 0 }), stored);
+  const changes = await feed.changes();
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0]!['heldBecause'], 'no_clear_winner');
 });
 
 test('WORK-2026122844: a late live reply never moves the start back, and a newer one still moves it', async () => {

@@ -31,6 +31,9 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       syndicate_machine_mode: ${{ steps.syndicate-mode.outputs.mode }}
       sgo_data_env: ${{ steps.syndicate-mode.outputs.sgo_data_env }}
@@ -40,6 +43,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Changes merge without first being brought up to date with main, so the exact commit
+      # must have passed the database checks itself. Lint, types, build and tests run below.
+      - name: Require the database checks on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ephemeral-db-proof.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)
+          if ! [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error title=Database checks have not passed::Ephemeral DB proof has no successful run for $GITHUB_SHA. On main it starts with the merge and takes about 7 minutes. On another branch, start it by hand." >&2
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

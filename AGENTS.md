@@ -93,7 +93,8 @@ Persistent-data invariants:
 - `packages/db/src/database.types.ts` is generated; regenerate with `pnpm supabase:types`.
 - Env load order is `local.env` -> `.env` -> `.env.example`; add new variables to `.env.example`.
 
-Use the relevant repository skill for detailed domain, lifecycle, promotion, delivery, Smart Form,
+Traps that have caused real incidents are listed by topic in `.claude/agent-brief.md`. Read the sections your
+change touches. Use the relevant repository skill for detailed domain, lifecycle, promotion, delivery, Smart Form,
 operator-surface, migration, or DB-proof invariants. Do not load unrelated skills.
 
 ## Scope and ownership

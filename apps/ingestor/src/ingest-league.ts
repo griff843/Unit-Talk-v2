@@ -51,7 +51,6 @@ import type {
   ProviderOfferReplayMarketCoverage,
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
-import { hasOnePersonSides } from './sgo-leagues.js';
 import { withCatalogTeamIds, type SgoTeamIds } from './sgo-team-ids.js';
 import {
   createEmptyLineDrops,
@@ -214,8 +213,7 @@ export async function ingestLeague(
   }
 
   const snapshotAt = options.snapshotAt ?? new Date().toISOString();
-  // Results are only credited to teams, so a fight's result is settled by hand for now.
-  const skipResults = options.skipResults || hasOnePersonSides(league);
+  const skipResults = options.skipResults;
   const providerDbWritePolicy = options.providerDbWritePolicy ?? {
     statementTimeoutMs: 15_000,
     lockTimeoutMs: 5_000,

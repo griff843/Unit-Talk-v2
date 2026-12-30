@@ -8,7 +8,7 @@ import { runPickLineUpdates } from './pick-line-updates.js';
 const NOW = new Date('2026-12-17T23:00:00.000Z');
 const STARTS = '2026-12-18T00:00:00.000Z';
 
-async function game(startsAt: string | null = STARTS) {
+export async function game(startsAt: string | null = STARTS) {
   const base = createInMemoryRepositoryBundle();
   // The in-memory repository has no alias table. This is the stored alias.
   base.providerOffers.resolveProviderMarketKey = async (key) => ({ game_total_ou: 'points-all-game-ou', player_points_ou: 'points-all-game-ou' })[key] ?? null;

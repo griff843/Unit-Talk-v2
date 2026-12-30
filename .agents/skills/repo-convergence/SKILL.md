@@ -25,7 +25,7 @@ git remote -v
    - what is remote-only
    - what has active worktree attachment
 3. merge or back up before deleting anything meaningful
-4. prune only merged, unneeded branches
+4. delete only branches whose pull request has merged. Never run `git worktree prune`
 
 ## Rules
 
@@ -35,4 +35,4 @@ git remote -v
 
 ## Reference
 
-- [`.agents/skills/branch-hygiene/SKILL.md`](C:/Dev/Unit-Talk-v2-main/.agents/skills/branch-hygiene/SKILL.md)
+- `.agents/skills/branch-hygiene/SKILL.md`

@@ -215,6 +215,7 @@ test('WORK-2026121579 live staging: a void and a correction in a recap and in /r
     },
     settlements: {
       listByPick: (id: string) => repositories.settlements.listByPick(id),
+      listByPickIds: (ids: readonly string[]) => repositories.settlements.listByPickIds(ids),
       listRecent: async (limit?: number, since?: string) =>
         (await repositories.settlements.listRecent(limit, since)).filter((row) => own.includes(row.pick_id)),
     },

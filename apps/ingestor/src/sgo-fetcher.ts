@@ -324,6 +324,8 @@ interface FlatSGOOddsRow {
   side: 'over' | 'under';
   /** True for a spread, total or prop price that came without its own line. */
   missingLine: boolean;
+  /** SGO says no book offers this side now. The price it still sends is an old one. */
+  withdrawn: boolean;
   byBookmaker?: Record<string, unknown>;
 }
 
@@ -356,7 +358,7 @@ export async function fetchAndPairSGOProps(
     await mapCooperatively(
       rawEvents,
       (event) => {
-        const paired = pairEventOdds(event, options.snapshotAt, lineDrops);
+        const paired = pairEventOdds(event, options.snapshotAt, lineDrops, options.historical ?? false);
         const resolved = extractResolvedEvent(event, paired);
         if (resolved) events.push(resolved);
         for (const prop of paired) pairedProps.push(prop);
@@ -393,7 +395,7 @@ export async function fetchAndPairSGOProps(
 
 function extractResolvedEvent(
   event: Record<string, unknown>,
-  pairedProps: SGOPairedProp[] = pairEventOdds(event, new Date().toISOString()),
+  pairedProps: SGOPairedProp[] = pairEventOdds(event, new Date().toISOString(), undefined, true),
 ): SGOResolvedEvent | null {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -1072,6 +1074,7 @@ function pairEventOdds(
   event: Record<string, unknown>,
   snapshotAt: string,
   lineDrops?: SgoLineDrops,
+  historical = false,
 ) {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -1121,10 +1124,14 @@ function pairEventOdds(
       snapshotAt,
     };
 
-    if (row.odds !== null) {
+    // The consensus follows the same rule as a book's own price, further down.
+    const consensusWithdrawn = !historical && row.withdrawn;
+    if (row.odds !== null && !consensusWithdrawn) {
       countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'prices');
     }
-    if (row.missingLine) {
+    if (consensusWithdrawn) {
+      // Not saved: this poll's time would make an old price look current.
+    } else if (row.missingLine) {
       countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'missingLine');
     } else if (!isLineMarket || row.odds !== null) {
       if (row.side === 'over') {
@@ -1140,7 +1147,12 @@ function pairEventOdds(
       for (const bookId of PRIORITY_BOOKMAKERS) {
         const bookData = row.byBookmaker[bookId];
         if (!isRecord(bookData)) continue;
-        const bookOdds = firstNumber(bookData.odds as unknown);
+        // SGO keeps a price in the reply after the book withdraws it, marked
+        // `available: false`. Saving it would stamp it with this poll's time and make
+        // it look fresh. Its open and close prices stay valid. A historical fetch reads
+        // finished games, where every price is withdrawn. (WORK-2026122712)
+        const bookOdds =
+          !historical && bookData.available === false ? null : firstNumber(bookData.odds as unknown);
         // This book's own line. Never the consensus line: the price was not
         // offered at it. No line of its own means no row.
         const bookLine =
@@ -1418,6 +1430,7 @@ function collectOddsRows(
         ) ?? inferSgoParticipantId(marketKey),
       sportKey,
       ...resolveConsensusPrice(node, marketKey),
+      withdrawn: node.bookOddsAvailable === false,
       side,
       ...(isRecord(node.byBookmaker)
         ? { byBookmaker: node.byBookmaker as Record<string, unknown> }
