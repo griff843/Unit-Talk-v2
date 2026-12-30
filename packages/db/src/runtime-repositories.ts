@@ -57,6 +57,7 @@ import type {
   DeliveryKillSwitchSetInput,
   EventParticipantRepository,
   EventParticipantUpsertInput,
+  EventNameBounds,
   EventRepository,
   EventSearchResult,
   EventUpsertInput,
@@ -2036,6 +2037,23 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       );
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    return Array.from(this.currentOffers.values()).filter(
+      (offer) =>
+        offer.provider_key === criteria.providerKey &&
+        offer.provider_event_id === criteria.providerEventId &&
+        offer.provider_market_key === criteria.providerMarketKey &&
+        (offer.provider_participant_id ?? null) === criteria.providerParticipantId &&
+        criteria.bookmakerKeys.includes(offer.bookmaker_key ?? ''),
+    );
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -2532,10 +2550,14 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((left, right) => left.event_date.localeCompare(right.event_date));
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
     const normalized = eventName.trim().toLowerCase();
     return Array.from(this.events.values()).filter(
-      (row) => row.event_name.trim().toLowerCase() === normalized,
+      (row) =>
+        row.event_name.trim().toLowerCase() === normalized &&
+        (!within.sportId || row.sport_id === within.sportId) &&
+        (!within.from || row.event_date >= within.from) &&
+        (!within.to || row.event_date <= within.to),
     );
   }
 
@@ -6250,6 +6272,25 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     return data ?? [];
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    const { bookmakerKeys, ...market } = criteria;
+    const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+      .select('*')
+      .in('identity_key', bookmakerKeys.map((bookmakerKey) =>
+        buildProviderOfferCurrentIdentityKey({ ...market, bookmakerKey }))) as unknown as Promise<{
+      data: ProviderOfferRecord[] | null;
+      error: { message: string } | null;
+    }>);
+    if (error) throw new Error(`Failed to list current market offers: ${error.message}`);
+    return data ?? [];
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -7534,11 +7575,15 @@ export class DatabaseEventRepository implements EventRepository {
     return data ?? [];
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
-    const { data, error } = await this.client
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
+    let query = this.client
       .from('events')
       .select('*')
       .ilike('event_name', eventName.trim());
+    if (within.sportId) query = query.eq('sport_id', within.sportId);
+    if (within.from) query = query.gte('event_date', within.from);
+    if (within.to) query = query.lte('event_date', within.to);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Failed to list events by name: ${error.message}`);

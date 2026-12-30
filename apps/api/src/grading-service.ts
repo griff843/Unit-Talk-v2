@@ -1747,6 +1747,25 @@ export function comparePickDate(
   return easternDate(startMs) === eventDate ? 'same' : 'different';
 }
 
+/**
+ * The event dates `comparePickDate` can accept for this pick, for bounding a search. A start
+ * time is widened by two days, because a game with that exact start counts whatever its date.
+ * Null when the pick has no date.
+ */
+export function pickDateBounds(
+  pick: Pick<PickRecord, 'metadata'>,
+): { from: string; to: string } | null {
+  const metadata = asRecord(pick.metadata);
+  const statedDate = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(statedDate)) {
+    return { from: statedDate, to: statedDate };
+  }
+  const startMs = Date.parse(readFirstString(metadata, ['eventStartTime', 'eventTime']));
+  if (!Number.isFinite(startMs)) return null;
+  const twoDays = 2 * 24 * 60 * 60 * 1000;
+  return { from: easternDate(startMs - twoDays), to: easternDate(startMs + twoDays) };
+}
+
 function easternDate(epochMs: number): string {
   return new Date(epochMs).toLocaleDateString('en-CA', {
     timeZone: 'America/New_York',
