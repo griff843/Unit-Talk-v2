@@ -14,6 +14,10 @@ on:
         type: boolean
         default: false
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   # ---------------------------------------------------------------------------
   # Snapshot job — runs on each scheduled tick (or manual dispatch without report)
@@ -32,8 +36,22 @@ jobs:
       STALE_THRESHOLD_MINUTES: '30'
 
     steps:
-      - name: Checkout
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -103,8 +121,22 @@ jobs:
       BURN_IN_DEPLOYMENT_SHA: ${{ vars.BURN_IN_DEPLOYMENT_SHA || 'bd952fd7211d92eab782da273f11fa386dc22ca0' }}
 
     steps:
-      - name: Checkout
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

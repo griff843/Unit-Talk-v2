@@ -300,12 +300,11 @@ category: ${cat}
   });
 }
 
-// ── Integration: all four existing agents pass ────────────────────────────────
+// ── Integration: all existing agents pass ────────────────────────────────
 
 const EXISTING_AGENTS = [
   'codex-return-reviewer',
   'db-proof-reviewer',
-  'lane-reconciler',
   'pr-risk-reviewer',
 ];
 
@@ -328,7 +327,6 @@ const EXISTING_SKILLS = [
   'betting-domain',
   'branch-hygiene',
   'db-verify',
-  'dispatch',
   'doc-truth-audit',
   'frontend-design',
   'linear-execution',

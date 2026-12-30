@@ -73,17 +73,6 @@
       "target_issue": "UTV2-1046"
     },
     {
-      "name": "lane-reconciler",
-      "kind": "prompt-agent",
-      "category": "scheduled-monitor",
-      "owner": "claude-governance",
-      "trigger": ".github/workflows/ops-reconcile.yml schedule and workflow_dispatch",
-      "automation": ".github/workflows/ops-reconcile.yml"
-      ,
-      "required_check_status": "not-required",
-      "artifact": "ops reconcile workflow output"
-    },
-    {
       "name": "codex-return-reviewer",
       "kind": "prompt-agent",
       "category": "manual-transitional",
@@ -115,17 +104,6 @@
       "artifact": "operator transcript",
       "manual_allowance": "diagnostic",
       "target_issue": "UTV2-1050"
-    },
-    {
-      "name": "lane-governor",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation before dispatch",
-      "required_check_status": "not-required",
-      "artifact": "operator transcript or dispatch packet",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1048"
     },
     {
       "name": "db-proof-reviewer",

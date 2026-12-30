@@ -44,6 +44,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
+  actions: read
   contents: write
   issues: write
 
@@ -53,7 +54,8 @@ concurrency:
 
 env:
   LEDGER_PATH: docs/06_status/readiness/readiness-score.json
-  # `branch` (default) → publish to ops/readiness-ledger; `main` → rollback.
+  # `branch` (default) → publish to ops/readiness-ledger. `main` no longer works: main
+  # takes pull requests only, and this job runs from the deployed commit, not a branch.
   READINESS_LEDGER_TARGET: ${{ vars.READINESS_LEDGER_TARGET || 'branch' }}
   ALERT_TITLE: 'Readiness ledger: observer failure or stale artifact'
 
@@ -63,9 +65,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
         uses: actions/checkout@v4
         with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
           fetch-depth: 0
           # SYNC_BOT_TOKEN can push through branch protection; the default token
           # cannot. Without a usable token the push step fails, which is the
@@ -175,6 +190,8 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          # Works even when the job stopped before any checkout.
+          GH_REPO: ${{ github.repository }}
           CODE: ${{ steps.classify.outputs.code }}
           OBSERVER_FAILURE: ${{ steps.classify.outputs.observer_failure }}
           SUMMARY: ${{ steps.classify.outputs.summary }}

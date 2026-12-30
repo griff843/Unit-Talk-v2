@@ -1,0 +1,125 @@
+name: Warehouse Price Removal
+
+# WORK-2026122521 — moves old prices out of Postgres once their archive is proved.
+#
+# Each run plans days, loads every day's archived copy back into a scratch table, compares every
+# column of every row, and only then removes the day. The three steps use three database logins,
+# and the database itself refuses a removal without the proof.
+#
+#   schedule   removes the oldest days past the hot window, and only while the repository variable
+#              UNIT_TALK_PRICE_REMOVAL is exactly `daily`. It never picks a day before 2026-08-01.
+#   dispatch   handles one named range, for the one-time clearing of April to June 2026.
+#              `check` stops after the comparison and removes nothing. `remove` goes on.
+#
+# The archive job (warehouse-archive-conveyor.yml) is separate and has no removal in it. A day it
+# has not archived fails here, so it stays in Postgres.
+
+on:
+  schedule:
+    # The archive run is set for 04:17 UTC but GitHub has started it near 11:40. NBA games start
+    # from about 17:00 at the earliest on most days.
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'check = load the archived copies back and compare, remove nothing. remove = check, then remove.'
+        type: choice
+        options: [check, remove]
+        default: check
+      source:
+        description: 'The prices to work on. The quarantine is emptied as a whole, so its range must cover all its days.'
+        type: choice
+        options: [provider_offer_history, provider_offers_legacy_quarantine]
+        default: provider_offer_history
+      from:
+        description: 'First UTC day, inclusive (YYYY-MM-DD).'
+        required: true
+        type: string
+      to:
+        description: 'Last UTC day, inclusive (YYYY-MM-DD).'
+        required: true
+        type: string
+
+      max_database_bytes:
+        description: 'Only when the collector has already stopped: a higher size limit for this run, up to 23500000000. Blank = the collector stop.'
+        required: false
+        type: string
+
+# Shares the archive's group: a day is never archived and removed at the same moment.
+concurrency:
+  group: warehouse-archive-conveyor
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  remove:
+    name: Prove and remove archived price days
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.UNIT_TALK_PRICE_REMOVAL == 'daily' }}
+    runs-on: ubuntu-latest
+    # The environment decides who has to approve. The check has no removal login at all.
+    #   warehouse-retention-check   planner and recovery logins
+    #   warehouse-retention-remove  all three; the owner is a required reviewer
+    #   warehouse-retention-daily   all three; used only by the schedule
+    # Each one allows only the main branch. That setting is the control: a branch could change this file.
+    environment: ${{ github.event_name == 'schedule' && 'warehouse-retention-daily' || inputs.action == 'remove' && 'warehouse-retention-remove' || 'warehouse-retention-check' }}
+    timeout-minutes: 120
+    env:
+      UNIT_TALK_WAREHOUSE_S3_ENDPOINT: ${{ secrets.UNIT_TALK_WAREHOUSE_S3_ENDPOINT }}
+      UNIT_TALK_WAREHOUSE_S3_REGION: ${{ secrets.UNIT_TALK_WAREHOUSE_S3_REGION }}
+      UNIT_TALK_WAREHOUSE_S3_BUCKET: ${{ secrets.UNIT_TALK_WAREHOUSE_S3_BUCKET }}
+      # The archive's reader key: this job can't write to the archive.
+      UNIT_TALK_WAREHOUSE_S3_READ_ACCESS_KEY_ID: ${{ secrets.UNIT_TALK_WAREHOUSE_S3_READ_ACCESS_KEY_ID }}
+      UNIT_TALK_WAREHOUSE_S3_READ_SECRET_ACCESS_KEY: ${{ secrets.UNIT_TALK_WAREHOUSE_S3_READ_SECRET_ACCESS_KEY }}
+
+    steps:
+      - name: Refuse unless running from main
+        env:
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$RUN_REF" != "refs/heads/main" ]; then
+            echo "::error::price removal runs only from refs/heads/main; this run is on $RUN_REF"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.29.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Plan the days
+        env:
+          UNIT_TALK_WAREHOUSE_RETENTION_PLAN_DSN: ${{ secrets.UNIT_TALK_WAREHOUSE_RETENTION_PLAN_DSN }}
+          MAX_DATABASE_BYTES: ${{ inputs.max_database_bytes || vars.UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES }}
+          REMOVAL_SOURCE: ${{ inputs.source }}
+          REMOVAL_FROM: ${{ inputs.from }}
+          REMOVAL_TO: ${{ inputs.to }}
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          pnpm -s warehouse:retention plan-days
+          --plans-file "$RUNNER_TEMP/plans.json" --run-key "$RUN_KEY" --max-database-bytes "$MAX_DATABASE_BYTES"
+          ${REMOVAL_SOURCE:+--source "$REMOVAL_SOURCE"} ${REMOVAL_FROM:+--from "$REMOVAL_FROM"} ${REMOVAL_TO:+--to "$REMOVAL_TO"}
+
+      - name: Load each archived day back and compare it
+        env:
+          UNIT_TALK_WAREHOUSE_RETENTION_RECOVERY_DSN: ${{ secrets.UNIT_TALK_WAREHOUSE_RETENTION_RECOVERY_DSN }}
+        run: pnpm -s warehouse:retention prove-days --plans-file "$RUNNER_TEMP/plans.json"
+
+      - name: Remove the proved days
+        if: ${{ github.event_name == 'schedule' || inputs.action == 'remove' }}
+        env:
+          UNIT_TALK_WAREHOUSE_RETENTION_EXECUTE_DSN: ${{ secrets.UNIT_TALK_WAREHOUSE_RETENTION_EXECUTE_DSN }}
+        run: pnpm -s warehouse:retention execute-days --plans-file "$RUNNER_TEMP/plans.json"
