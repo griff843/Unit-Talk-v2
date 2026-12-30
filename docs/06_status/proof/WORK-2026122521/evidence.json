@@ -1,0 +1,150 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122521",
+  "tier": "T1",
+  "lane_type": "migration",
+  "proof_profile": "migration",
+  "status": "pre_merge",
+  "pr_number": 2073,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2073",
+  "sha_binding": {
+    "merge_sha": null,
+    "verified_source_sha": "8946340380d16f587a62cf641b29f0d99a52d3db",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "head_sha": "8946340380d16f587a62cf641b29f0d99a52d3db",
+      "ci_run": 52746946513
+    }
+  },
+  "static_proof": {
+    "result": "PASS",
+    "command": "CI pr-static: the pnpm verify static chain",
+    "run": 52746946513,
+    "job": 163253951962,
+    "verify_job": 163258235284,
+    "tests": {
+      "tests": 10919,
+      "pass": 10899,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "runtime_proof": {
+    "head": "8946340380d16f587a62cf641b29f0d99a52d3db",
+    "precondition_drill": {
+      "result": "PASS",
+      "run": 52746946369,
+      "job": 163253950486,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52746946369/job/163253950486",
+      "cases": [
+        "refuses when any of its 19 objects already exists, before any DDL",
+        "applies on an empty scratch schema",
+        "a guard that does not refuse is rejected"
+      ]
+    },
+    "schema_roundtrip_drill": {
+      "result": "PASS",
+      "run": 52746946369,
+      "job": 163253950589,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52746946369/job/163253950589",
+      "migrations": [
+        "20261228150000"
+      ]
+    },
+    "whole_day_lifecycle": {
+      "result": "PASS",
+      "run": 52746946369,
+      "job": 163253950589,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52746946369/job/163253950589",
+      "step": "Prove a whole price day can be archived, removed and restored (WORK-2026122521)",
+      "measured": {
+        "source": "attach",
+        "rows": 12000,
+        "archive_bytes": 247882,
+        "bytes_freed": 3768320,
+        "ms": {
+          "seed": 229,
+          "archive": 811,
+          "plan": 130,
+          "prove": 812,
+          "remove": 134,
+          "restore": 776
+        }
+      }
+    },
+    "disposable_database": {
+      "result": "PASS",
+      "run": 52746946513,
+      "jobs": [
+        {
+          "name": "ephemeral-db-proof / Fresh install + live suites",
+          "job": 163253953027
+        },
+        {
+          "name": "ephemeral-db-proof / Upgrade from production schema + live suites",
+          "job": 163253952916
+        },
+        {
+          "name": "ephemeral-db-proof / Upgrade leg catches a breaking migration (mutation)",
+          "job": 163253952587
+        },
+        {
+          "name": "ephemeral-db-proof / Cancellation-recovery drill",
+          "job": 163253952821
+        }
+      ]
+    },
+    "writable_db_proof_staging": {
+      "result": "PASS",
+      "run": 52748501637,
+      "job": 163259241025,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52748501637/job/163259241025"
+    },
+    "live_schema_parity": {
+      "result": "PENDING_POST_DEPLOY",
+      "observed_result": "FAIL",
+      "production_ddl_applied": false,
+      "required_phase": "post-deploy-before-lane-close",
+      "reason": "Migration 20261228150000 is not in production. It is applied only after the merge, with separate approval from Griff. The comparison ran and only the drift gate failed. production_ddl_applied is about 20261228150000. One statement of it, dropping the unused index provider_offers_current_identity_snapshot_idx, was already done there by hand on 2026-12-29 (ET); the migration uses \"if exists\".",
+      "run": 52746946361,
+      "job": 163254025216,
+      "url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52746946361/job/163254025216",
+      "head_sha": "8946340380d16f587a62cf641b29f0d99a52d3db",
+      "unauthorized_drift": [
+        "relations missing_in_actual public.warehouse_retention_day_plans",
+        "relations missing_in_actual public.warehouse_retention_restore_proofs",
+        "columns missing_in_actual public.warehouse_retention_day_plans.content_digest",
+        "columns missing_in_actual public.warehouse_retention_day_plans.copy_bytes",
+        "columns missing_in_actual public.warehouse_retention_day_plans.index_bytes",
+        "columns missing_in_actual public.warehouse_retention_day_plans.plan_id",
+        "columns missing_in_actual public.warehouse_retention_recoveries.source_runs_cleared",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.content_digest",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.db_session_user",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.plan_id",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.proved_at",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.requested_by",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.rows_compared",
+        "columns missing_in_actual public.warehouse_retention_restore_proofs.table_bytes",
+        "constraints missing_in_actual public.warehouse_retention_day_plans.warehouse_retention_day_plans_pkey",
+        "constraints missing_in_actual public.warehouse_retention_day_plans.warehouse_retention_day_plans_plan_id_fkey",
+        "constraints missing_in_actual public.warehouse_retention_restore_proofs.warehouse_retention_restore_proofs_pkey",
+        "constraints missing_in_actual public.warehouse_retention_restore_proofs.warehouse_retention_restore_proofs_plan_id_fkey",
+        "constraints missing_in_actual public.warehouse_retention_restore_proofs.warehouse_retention_restore_proofs_rows_compared_check",
+        "constraints changed public.warehouse_retention_plans.warehouse_retention_plans_source_name_check",
+        "indexes missing_in_actual public.warehouse_retention_day_plans.warehouse_retention_day_plans_pkey",
+        "indexes missing_in_actual public.warehouse_retention_restore_proofs.warehouse_retention_restore_proofs_pkey",
+        "triggers missing_in_actual public.warehouse_retention_day_plans.warehouse_retention_day_plans_immutable",
+        "triggers missing_in_actual public.warehouse_retention_executions.warehouse_retention_executions_require_proof",
+        "triggers missing_in_actual public.warehouse_retention_plans.warehouse_retention_plans_research_hold",
+        "triggers missing_in_actual public.warehouse_retention_restore_proofs.warehouse_retention_restore_proofs_immutable"
+      ]
+    }
+  },
+  "not_proved": [
+    "the production archive has not been compared with production",
+    "a real price day has up to 3 million rows; CI used 12,000",
+    "no price row has been removed from production, and 20261228150000 has not been applied there; only its unused index was already dropped there by hand on 2026-12-29 (ET)"
+  ]
+}

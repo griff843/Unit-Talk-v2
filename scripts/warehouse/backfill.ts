@@ -38,7 +38,7 @@ import { type ObjectStore } from './object-store.js';
  *   bucket decides what is done; the progress ledger records, it never vouches.
  *
  * Plan: docs/05_operations/WAREHOUSE_HISTORICAL_BACKFILL_PLAN.md §4.
- * Nothing here deletes anything, and there is no prune path to add one to.
+ * Nothing here deletes anything.
  */
 
 export const BACKFILL_EVENT = 'warehouse.backfill';
@@ -78,8 +78,8 @@ export const BACKFILL_SOURCES = {
     // A different table shape from history, so a different namespace. Its
     // manifests land under `manifests/raw_provider_offers_legacy/`.
     target: { kind: 'raw', provider: 'provider_offers_legacy' },
-    // PM, 2026-09-24: archived, and not pruned -- not even once it verifies.
-    pruneHold: true,
+    // Held on 2026-09-24. WORK-2026122521 replaces that, with the owner's approval: its days are
+    // removed together, once each archived copy has been loaded back and compared in full.
   },
 } satisfies Record<string, RetentionPolicyEntry>;
 

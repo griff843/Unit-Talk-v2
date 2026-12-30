@@ -644,17 +644,141 @@ test('structured manual entry rejects the same canonical participant on both sid
   await expect(page.getByText('Derived matchup', { exact: true })).toHaveCount(0);
 });
 
-test('non-team sport without a slate remains reachable through explicit manual provenance', async ({ page }) => {
-  let submittedPayload: Record<string, unknown> | null = null;
-  const mmaCatalog = {
-    data: {
-      ...catalog.data,
-      sports: [
-        ...catalog.data.sports,
-        { id: 'MMA', name: 'MMA', marketTypes: ['moneyline'], statTypes: [], teams: [] },
-      ],
-    },
+const mmaCatalog = {
+  data: {
+    ...catalog.data,
+    sports: [
+      ...catalog.data.sports,
+      { id: 'MMA', name: 'MMA', marketTypes: ['moneyline'], statTypes: [], teams: [] },
+    ],
+  },
+};
+
+const fighters = [
+  { participantId: 'fighter-a', displayName: 'Fighter A', participantType: 'player', teamId: null },
+  { participantId: 'fighter-b', displayName: 'Fighter B', participantType: 'player', teamId: null },
+];
+
+async function openMma(page: Page, matchups: unknown[] = []) {
+  const json = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+  const submitted: Array<Record<string, unknown>> = [];
+  await page.route('**/api/reference-data/catalog', (route) => route.fulfill(json(mmaCatalog)));
+  await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill(json({ data: matchups })));
+  await page.route('**/api/reference-data/search/players?**', (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q')?.toLowerCase() ?? '';
+    return route.fulfill(json({ data: fighters.filter((fighter) => fighter.displayName.toLowerCase().includes(query)) }));
+  });
+  await page.route('**/api/submissions', (route) => {
+    submitted.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill(json({ data: { submissionId: 'sub-mma', pickId: 'pick-mma', lifecycleState: 'validated' } }));
+  });
+  await page.goto('/submit');
+  await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+  await page.getByRole('button', { name: 'MMA', exact: true }).click();
+  return submitted;
+}
+
+async function submitFight(page: Page) {
+  await page.getByRole('button', { name: '8', exact: true }).click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
+  await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
+}
+
+const fighterIdentity = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player', teamId: null });
+
+test('two known fighters are searched and sent as players, without a listed fight', async ({ page }) => {
+  const submitted = await openMma(page);
+  await expect(page.getByText('Build matchup from fighters', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Away Team')).toHaveCount(0);
+  await page.getByLabel('Away Fighter').fill('Fighter A');
+  await page.getByRole('button', { name: /Fighter A\s+player/i }).click();
+  await page.getByLabel('Home Fighter').fill('Fighter Z');
+  await expect(page.getByTestId('one-fighter-missing')).toBeVisible();
+  await page.getByLabel('Home Fighter').fill('Fighter B');
+  await page.getByRole('button', { name: /Fighter B\s+player/i }).click();
+  await expect(page.getByTestId('one-fighter-missing')).toHaveCount(0);
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
+  await page.getByRole('group', { name: 'Fighter to Win' }).getByRole('button', { name: 'Fighter B' }).click();
+  await page.locator('input[name="odds"]').fill('-115');
+  await submitFight(page);
+
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0]).toMatchObject({ market: 'moneyline', selection: 'Fighter B', eventName: 'Fighter A @ Fighter B' });
+  const metadata = submitted[0]!['metadata'] as Record<string, unknown>;
+  expect(metadata).toMatchObject({ player: 'Fighter B', playerId: 'fighter-b', teamId: null });
+  expect(metadata['team']).toBeUndefined();
+  expect(metadata['participantResolution']).toMatchObject({
+    resolution: 'canonical', sportId: 'MMA', eventId: null, team: null,
+    away: fighterIdentity('fighter-a', 'Fighter A'),
+    home: fighterIdentity('fighter-b', 'Fighter B'),
+    player: fighterIdentity('fighter-b', 'Fighter B'),
+  });
+});
+
+test('two unknown fighters can still be entered by hand', async ({ page }) => {
+  const submitted = await openMma(page);
+  await page.getByLabel('Away Fighter').fill('Unknown One');
+  await page.getByLabel('Home Fighter').fill('Unknown Two');
+  await page.getByTestId('coverage-gap-manual-entry').click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
+  await page.getByRole('group', { name: 'Fighter to Win' }).getByRole('button', { name: 'Unknown Two' }).click();
+  await page.locator('input[name="odds"]').fill('140');
+  await submitFight(page);
+
+  const metadata = submitted[0]!['metadata'] as Record<string, unknown>;
+  expect(metadata['participantResolution']).toMatchObject({
+    resolution: 'manual', sportId: 'MMA', enteredEventName: 'Unknown One @ Unknown Two',
+    enteredParticipants: [{ role: 'away', displayName: 'Unknown One' }, { role: 'home', displayName: 'Unknown Two' }],
+  });
+});
+
+test('a listed fight shows a price for each fighter and saves the picked one', async ({ page }) => {
+  const matchup = {
+    eventId: 'event-ufc', externalId: 'ufc-1', eventName: 'Fighter A vs. Fighter B',
+    eventDate: '2026-12-26', startTime: null, status: 'scheduled', sportId: 'MMA', leagueId: null,
+    teams: [
+      { participantId: 'fighter-a', teamId: null, displayName: 'Fighter A', role: 'away' },
+      { participantId: 'fighter-b', teamId: null, displayName: 'Fighter B', role: 'home' },
+    ],
   };
+  const offer = (participantId: string, participantName: string, overOdds: number) => ({
+    sportsbookId: 'fanatics', sportsbookName: 'Fanatics', marketTypeId: 'moneyline', marketDisplayName: 'Moneyline',
+    participantId, participantName, line: null, overOdds, underOdds: null, snapshotAt: new Date().toISOString(),
+    providerKey: 'sgo', providerMarketKey: 'points-all-game-ml', providerParticipantId: null,
+  });
+  await page.route('**/api/reference-data/events/event-ufc/browse**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ data: {
+      ...matchup,
+      participants: matchup.teams.map((side) => ({ ...side, canonicalId: side.participantId, participantType: 'player', teamName: null })),
+      offers: [offer('fighter-a', 'Fighter A', -150), offer('fighter-b', 'Fighter B', 130)],
+      offersState: { status: 'live', lastObservedAt: new Date().toISOString() },
+    } }),
+  }));
+  const submitted = await openMma(page, [matchup]);
+  await page.getByRole('button', { name: /Fighter A.*Fighter B/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Fighter B[\s\S]*\+130/ }).first().click();
+  await expect(page.locator('input[name="odds"]')).toHaveValue(/130/);
+  await submitFight(page);
+
+  expect(submitted[0]).toMatchObject({ market: 'moneyline', selection: 'Fighter B', odds: 130 });
+  expect((submitted[0]!['metadata'] as Record<string, unknown>)['participantResolution']).toMatchObject({
+    eventId: 'event-ufc', team: null,
+    away: fighterIdentity('fighter-a', 'Fighter A'),
+    home: fighterIdentity('fighter-b', 'Fighter B'),
+    player: fighterIdentity('fighter-b', 'Fighter B'),
+  });
+});
+
+test('non-team sport without a slate remains reachable through explicit manual provenance', async ({ page }) => {
+  await page.route('**/api/reference-data/availability?**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ data: { sportId: 'MMA', teamsAvailable: false, playersAvailable: false } }),
+  }));
+  let submittedPayload: Record<string, unknown> | null = null;
   await page.route('**/api/reference-data/catalog', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -684,7 +808,7 @@ test('non-team sport without a slate remains reachable through explicit manual p
   await expect(page.getByLabel('Home Team')).toHaveCount(0);
   await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await page.getByLabel('Matchup').fill('Fighter A vs Fighter B');
-  await page.getByLabel('Competitor').fill('Fighter A');
+  await page.getByLabel('Fighter to Win').fill('Fighter A');
   await page.locator('input[name="odds"]').fill('-115');
   await page.getByRole('button', { name: '8', exact: true }).click();
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
