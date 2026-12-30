@@ -467,6 +467,107 @@ test("each team's points are saved with the team, and a team total that disagree
   assert.equal(await wrong.value('game_total_ou', 'team-home'), undefined);
 });
 
+/** One part of a game as SGO sends it: each team's score under both team bets, and their sum. */
+const part = (period: string, home: number, away: number): Market[] =>
+  fullGame(home, away).map((market) => ({
+    ...market,
+    oddId: market.oddId.replace('-game-', `-${period}-`),
+    baseMarketKey: market.baseMarketKey.replace('-game-', `-${period}-`),
+  }));
+
+test('halves and quarters settle on their own scores', async () => {
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([
+      ...fullGame(107, 106),
+      ...part('1h', 50, 55), ...part('2h', 57, 51),
+      ...part('1q', 25, 25), ...part('4q', 30, 20),
+    ])],
+    repositories,
+  );
+  assert.equal(await value('1h_total_points', null), 105);
+  assert.equal(await value('1h_spread_margin', 'team-home'), -5);
+  assert.equal(await value('1h_spread_margin', 'team-away'), 5);
+  assert.equal(await value('1h_moneyline_win', 'team-home'), 0);
+  assert.equal(await value('1h_moneyline_win', 'team-away'), 1);
+  assert.equal(await value('2h_spread_margin', 'team-home'), 6);
+  assert.equal(await value('4q_total_points', null), 50);
+  assert.equal(await value('1q_moneyline_win', 'team-home'), 0.5);
+  assert.ok(Object.is(await value('1q_spread_margin', 'team-away'), 0));
+  assert.equal(await value('2q_total_points', null), undefined, 'a part SGO did not score');
+});
+
+test('after overtime the second half and fourth quarter are left for a person', async () => {
+  // 100-100 after four quarters, 110-104 after overtime.
+  const parts = [...part('1h', 50, 50), ...part('2h', 50, 50), ...part('4q', 25, 25)];
+  for (const regulationScore of [{ home: 100, away: 100 }, null]) {
+    const { repositories, value } = await storedGame();
+    await resolveAndInsertResults(
+      [{ ...finalResult([...fullGame(110, 104), ...parts]), regulationScore }],
+      repositories,
+    );
+    assert.equal(await value('1h_total_points', null), 100);
+    assert.equal(await value('2h_total_points', null), undefined);
+    assert.equal(await value('4q_total_points', null), undefined);
+  }
+  // Nothing shows whether there was overtime.
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(110, 104), ...part('4q', 25, 25)])],
+    repositories,
+  );
+  assert.equal(await value('4q_total_points', null), undefined);
+});
+
+test('a part whose scores are missing or disagree gets no result', async () => {
+  const cases: Record<string, Market[]> = {
+    'one side only': part('1h', 50, 55).filter((market) => market.providerSide !== 'away'),
+    'the total is not the sum': [...part('1h', 50, 55).slice(0, 4), part('1h', 50, 60)[4]!],
+    'more than the whole game': part('1h', 120, 55),
+  };
+  for (const [name, markets] of Object.entries(cases)) {
+    const { repositories, value } = await storedGame();
+    await resolveAndInsertResults([finalResult([...fullGame(107, 106), ...markets])], repositories);
+    assert.equal(await value('game_total_ou', null), 213, name);
+    assert.equal(await value('1h_total_points', null), undefined, name);
+    assert.equal(await value('1h_spread_margin', 'team-home'), undefined, name);
+  }
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamScore('ml', 'home', 99), ...part('1h', 50, 55)])],
+    repositories,
+  );
+  assert.equal(await value('1h_total_points', null), undefined, 'the whole game is in doubt');
+});
+
+test('baseball: the first half is the first five innings, whichever name SGO uses', async () => {
+  for (const name of ['1ix5', '1h']) {
+    const { repositories, value } = await storedGame('MLB');
+    await resolveAndInsertResults(
+      [finalResult([...fullGame(6, 4), ...part(name, 3, 1), ...part('1ix3', 0, 1), ...part('1ix7', 4, 4)])],
+      repositories,
+    );
+    assert.equal(await value('f5_total_points', null), 4, name);
+    assert.equal(await value('1h_spread_margin', 'team-home'), 2, name);
+    assert.equal(await value('f3_moneyline_win', 'team-away'), 1, name);
+    assert.equal(await value('f7_moneyline_win', 'team-away'), 0.5, name);
+  }
+  const { repositories, value } = await storedGame('MLB');
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(6, 4), ...part('1ix5', 3, 1), ...part('1h', 3, 2)])],
+    repositories,
+  );
+  assert.equal(await value('f5_total_points', null), undefined, 'the two names disagree');
+});
+
+test('hockey: the first period settles even when the final score is unproven', async () => {
+  const { repositories, value } = await storedGame('NHL');
+  await resolveAndInsertResults([finalResult([...fullGame(4, 3), ...part('1p', 1, 0)])], repositories);
+  assert.equal(await value('game_total_ou', null), undefined);
+  assert.equal(await value('1p_total_points', null), 1);
+  assert.equal(await value('1p_moneyline_win', 'team-home'), 1);
+});
+
 test("a pitcher's outs are also saved as innings", async () => {
   const { repositories, value } = await storedGame('MLB');
   const pitcher = await repositories.participants.upsertByExternalId({

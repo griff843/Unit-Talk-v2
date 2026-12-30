@@ -1,3 +1,4 @@
+import { GAME_PERIODS, periodResultKey, type GamePeriod } from '@unit-talk/domain';
 import type {
   GradeResultInsertInput,
   GradeResultRecord,
@@ -90,6 +91,18 @@ export type FullGameTeamScores =
 export function resolveFullGameTeamScores(
   scoredMarkets: SGOEventResult['scoredMarkets'],
 ): FullGameTeamScores {
+  return resolveTeamScores(scoredMarkets, ['game']);
+}
+
+/** The same reading for one part of a game. SGO may name that part more than one way. */
+function resolveTeamScores(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+  sgoPeriods: readonly string[],
+): FullGameTeamScores {
+  const keysFor = (bet: string) => new Set(sgoPeriods.map((period) => `points-all-${period}-${bet}`));
+  const spreads = keysFor('sp');
+  const moneylines = keysFor('ml');
+  const overUnders = keysFor('ou');
   const scores: Record<'home' | 'away', Set<number>> = {
     home: new Set(),
     away: new Set(),
@@ -103,15 +116,15 @@ export function resolveFullGameTeamScores(
       continue;
     }
     if (
-      (market.baseMarketKey === SGO_SPREAD_BASE_MARKET_KEY ||
-        market.baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY ||
+      (spreads.has(market.baseMarketKey) ||
+        moneylines.has(market.baseMarketKey) ||
         // A team total is that team's score, and settles bets too.
-        market.baseMarketKey === 'points-all-game-ou') &&
+        overUnders.has(market.baseMarketKey)) &&
       (market.providerSide === 'home' || market.providerSide === 'away')
     ) {
       scores[market.providerSide].add(market.score);
     } else if (
-      market.baseMarketKey === 'points-all-game-ou' &&
+      overUnders.has(market.baseMarketKey) &&
       market.providerSide === null
     ) {
       totals.add(market.score);
@@ -130,6 +143,55 @@ export function resolveFullGameTeamScores(
     return { status: 'conflict' };
   }
   return { status: 'ok', home, away };
+}
+
+/** SGO's names for each part. In baseball the first half is the first five innings. */
+function sgoPeriodsFor(period: GamePeriod, sportId: string | null): readonly string[] {
+  if (period === 'f5' || (period === '1h' && sportId === 'MLB')) return ['1ix5', '1h'];
+  return [{ f3: '1ix3', f7: '1ix7' }[period as string] ?? period];
+}
+
+/**
+ * Both teams' scores in each part of the game that can settle a bet.
+ *
+ * SGO's second half and fourth quarter leave overtime out. Sportsbooks differ: Pinnacle counts it,
+ * Caesars does not, DraftKings lists both. So once a game has gone to overtime those two are left
+ * for a person, and they need proof that it did not.
+ *
+ * A baseball game called early is not known to be short here, for these or for full-game bets.
+ */
+export function resolvePeriodTeamScores(
+  eventResult: Pick<SGOEventResult, 'scoredMarkets' | 'regulationScore'>,
+  sportId: string | null,
+  fullGame: FullGameTeamScores,
+): { period: GamePeriod; home: number; away: number }[] {
+  if (fullGame.status === 'conflict') return [];
+  const read = (period: GamePeriod) =>
+    resolveTeamScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
+  const sameAsFullGame = (scores: { home: number; away: number } | null) =>
+    scores === null || fullGame.status !== 'ok'
+      ? null
+      : scores.home === fullGame.home && scores.away === fullGame.away;
+  const firstHalf = read('1h');
+  const secondHalf = read('2h');
+  const checks = [
+    sameAsFullGame(eventResult.regulationScore ?? null),
+    sameAsFullGame(
+      firstHalf.status === 'ok' && secondHalf.status === 'ok'
+        ? { home: firstHalf.home + secondHalf.home, away: firstHalf.away + secondHalf.away }
+        : null,
+    ),
+  ];
+  const noOvertime = checks.includes(true) && !checks.includes(false);
+
+  return GAME_PERIODS.flatMap((period) => {
+    if ((period === '2h' || period === '4q') && !noOvertime) return [];
+    const scores = read(period);
+    if (scores.status !== 'ok') return [];
+    const fits =
+      fullGame.status !== 'ok' || (scores.home <= fullGame.home && scores.away <= fullGame.away);
+    return fits ? [{ period, home: scores.home, away: scores.away }] : [];
+  });
 }
 
 /** Results that settle full-game team bets: total, moneyline and spread. */
@@ -990,6 +1052,23 @@ export async function resolveAndInsertResults(
           continue;
         }
         addResult(participantId, SGO_SPREAD_RESULT_MARKET_KEY, actualValue);
+      }
+    }
+
+    for (const { period, home, away } of resolvePeriodTeamScores(
+      eventResult,
+      event.sport_id?.toUpperCase() ?? null,
+      teamScores,
+    )) {
+      addResult(null, periodResultKey(period, 'total'), home + away);
+      for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
+        const participantId = await resolveSideParticipantId(event.id, side);
+        if (!participantId) {
+          plan.unresolved = true;
+          continue;
+        }
+        addResult(participantId, periodResultKey(period, 'spread'), own - other);
+        addResult(participantId, periodResultKey(period, 'moneyline'), own === other ? 0.5 : own > other ? 1 : 0);
       }
     }
 

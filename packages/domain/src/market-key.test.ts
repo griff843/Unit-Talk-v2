@@ -1,3 +1,4 @@
+import { parsePeriodMarket, periodResultKey } from './period-markets.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MARKET_KEY_MAP, normalizeMarketKey } from './market-key.js';
@@ -85,4 +86,19 @@ test('normalizeMarketKey passes through already-canonical SGO-format keys unchan
   assert.equal(normalizeMarketKey('goals-all-game-ou'), 'goals-all-game-ou');
   assert.equal(normalizeMarketKey('saves-all-game-ou'), 'saves-all-game-ou');
   assert.equal(normalizeMarketKey('batting-strikeouts-all-game-ou'), 'batting-strikeouts-all-game-ou');
+});
+
+test('a market names its part of the game, and nothing else does', () => {
+  assert.deepEqual(parsePeriodMarket('1h_moneyline'), { period: '1h', bet: 'moneyline' });
+  assert.deepEqual(parsePeriodMarket('f5_spread'), { period: 'f5', bet: 'spread' });
+  assert.deepEqual(parsePeriodMarket('4q_total_ou'), { period: '4q', bet: 'total' });
+  for (const other of ['spread', 'moneyline', 'game_total_ou', 'team_total_ou', '1i_spread', '1h', '1h_toString', 'points-all-1h-sp', '']) {
+    assert.equal(parsePeriodMarket(other), null, other);
+  }
+});
+
+test('result keys never match a market or an SGO name', () => {
+  assert.equal(periodResultKey('1h', 'moneyline'), '1h_moneyline_win');
+  assert.equal(periodResultKey('f5', 'spread'), 'f5_spread_margin');
+  assert.equal(periodResultKey('4q', 'total'), '4q_total_points');
 });

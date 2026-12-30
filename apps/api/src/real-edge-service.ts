@@ -384,7 +384,8 @@ interface ScopedOfferLookupContext {
  */
 function requiresAttributedParticipant(canonicalMarketKey: string): boolean {
   const rule = classifyMarketFamilyForGrading(canonicalMarketKey);
-  if (rule.family === 'unsupported') return true;
+  // Part-of-game markets settle, but no edge is worked out for them yet.
+  if (rule.family === 'unsupported' || rule.family.startsWith('period_')) return true;
   return rule.participantRequirement === 'required';
 }
 

@@ -3962,6 +3962,18 @@ test('Codex review r5: the exact reproduction is refused on both paths', async (
   }
 });
 
+test('a total for part of a game is held to the same selection, now that it settles too', async () => {
+  for (const market of ['1h_total_ou', '4q_total_ou', 'f5_total_ou']) {
+    const submission = r5Reproducer('event');
+    submission.market = market;
+    await assert.rejects(
+      () => validateSmartFormRelationships(submission, referenceData()),
+      /a game-total selection must be/,
+      market,
+    );
+  }
+});
+
 test('Codex review r5: end to end, the reproduction writes no pick, no outbox row and no settlement', async () => {
   for (const path of ['event', 'fallback'] as const) {
     const repositories = createInMemoryRepositoryBundle();
@@ -4669,8 +4681,8 @@ const isMissingLine = (error: unknown) => {
 for (const path of ['listed game', 'built from teams', 'typed teams'] as const) {
   test(`WORK-2026121511 line check (${path}): spreads and totals need a line`, async () => {
     for (const [market, selection, line] of LINE_MARKETS) {
-      // The full-game totals are already refused by the selection check, with its own message.
-      const refusedEarlier = market === 'game_total' || market === 'team-total';
+      // Totals are already refused by the selection check, with its own message.
+      const refusedEarlier = /total/.test(market);
       await assert.rejects(
         () => validateSmartFormRelationships(linePick(path, market, selection), lineRepository(path)),
         refusedEarlier ? ApiError : isMissingLine,

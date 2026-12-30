@@ -20,6 +20,7 @@ import type {
 import type { EventBrowseResult, ReferenceDataRepository } from '@unit-talk/db';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import { ApiError } from './errors.js';
+import { parsePeriodMarket } from '@unit-talk/domain';
 import { isPlayerPropMarket } from './grading-service.js';
 
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'SOCCER']);
@@ -1430,7 +1431,9 @@ function assertTeamMarketSelectionMatchesMarket(
   sides: readonly string[],
 ) {
   const market = normalizePickMarketKey(typeof payload.market === 'string' ? payload.market : '');
-  const family = market === 'game_total_ou' ? 'game-total' : market === 'team_total_ou' ? 'team-total' : null;
+  // A half's or quarter's total settles on the selection's side too.
+  const isTotal = market === 'game_total_ou' || parsePeriodMarket(market)?.bet === 'total';
+  const family = isTotal ? 'game-total' : market === 'team_total_ou' ? 'team-total' : null;
   if (!family) return;
 
   const selection = (typeof payload.selection === 'string' ? payload.selection : '').trim().replace(/\s+/gu, ' ');

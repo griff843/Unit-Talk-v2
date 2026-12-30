@@ -62,10 +62,11 @@ export function readOutcomeAtValue(
   actualValue: number,
 ): GradedOutcome | null {
   if (!Number.isFinite(actualValue)) return null;
-  if (marketKey === MONEYLINE_RESULT_MARKET_KEY) return readMoneylineOutcome(actualValue);
+  // The same endings name the result of part of a game: `1h_moneyline_win`.
+  if (marketKey.endsWith('_moneyline_win')) return readMoneylineOutcome(actualValue);
   if (YES_NO_RESULT_MARKET_KEYS.has(marketKey)) return readYesNoOutcome(actualValue, pick.line, pick.selection);
   if (pick.line === null || !Number.isFinite(pick.line)) return null;
-  if (marketKey === SPREAD_RESULT_MARKET_KEY) return readSpreadOutcome(actualValue, pick.line);
+  if (marketKey.endsWith('_spread_margin')) return readSpreadOutcome(actualValue, pick.line);
   return readTotalOutcome(actualValue, pick.line, pick.selection);
 }
 
