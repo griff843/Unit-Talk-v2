@@ -5613,3 +5613,90 @@ for (const scenario of replayLeagues) {
     assert.equal((await close())?.over_odds, -110);
   });
 }
+
+/** A player over/under where each side of one book's price can be withdrawn. */
+function withdrawnPriceEvent(over: boolean | undefined, under: boolean | undefined, anyBook?: boolean) {
+  const side = (odds: string, available: boolean | undefined) => ({
+    playerID: 'PLAYER_1_NBA',
+    bookOdds: '-110',
+    ...(anyBook === undefined ? {} : { bookOddsAvailable: anyBook }),
+    bookOverUnder: '2.5',
+    byBookmaker: {
+      fanatics: {
+        odds,
+        overUnder: '2.5',
+        openOdds: '-120',
+        openOverUnder: '2.5',
+        ...(available === undefined ? {} : { available }),
+      },
+      draftkings: { odds: '-115', overUnder: '2.5', available: true },
+    },
+  });
+  return {
+    eventID: 'evt-withdrawn',
+    leagueID: 'NBA',
+    odds: {
+      'threePointersMade-PLAYER_1_NBA-game-ou-over': side('+105', over),
+      'threePointersMade-PLAYER_1_NBA-game-ou-under': side('-140', under),
+    },
+  };
+}
+
+async function fanaticsPrices(event: unknown, historical = false) {
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-12-27T15:00:00.000Z',
+    historical,
+    fetchImpl: async () => new Response(JSON.stringify({ data: [event] }), { status: 200 }),
+  });
+  const pick = (book: string, source: string) =>
+    result.pairedProps
+      .filter((prop) => prop.bookmakerKey === book && prop.priceSource === source)
+      .map((prop) => [prop.overOdds, prop.underOdds]);
+  return {
+    consensus: result.pairedProps.filter((prop) => !prop.bookmakerKey).map((prop) => [prop.overOdds, prop.underOdds]),
+    current: pick('fanatics', 'current'),
+    open: pick('fanatics', 'open'),
+    otherBook: pick('draftkings', 'current'),
+  };
+}
+
+test('WORK-2026122712: a price the book has withdrawn is not saved as a current price', async () => {
+  const prices = await fanaticsPrices(withdrawnPriceEvent(false, false));
+  assert.deepEqual(prices.current, []);
+  assert.deepEqual(prices.open, [[-120, -120]]);
+  assert.deepEqual(prices.otherBook, [[-115, -115]]);
+});
+
+test('WORK-2026122712: when one side is withdrawn, only the other side is saved', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(false, true))).current, [[null, -140]]);
+});
+
+test('WORK-2026122712: a price without the mark is saved as before', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(undefined, undefined))).current, [[105, -140]]);
+});
+
+test('WORK-2026122712: a historical fetch keeps the last price of a finished game', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(false, false), true)).current, [[105, -140]]);
+});
+
+test('WORK-2026122712: the consensus price is not saved when no book offers it, except for a finished game', async () => {
+  const consensus = async (anyBook: boolean | undefined, historical = false) =>
+    (await fanaticsPrices(withdrawnPriceEvent(true, true, anyBook), historical)).consensus;
+  assert.deepEqual(await consensus(false), []);
+  assert.deepEqual(await consensus(true), [[-110, -110]]);
+  assert.deepEqual(await consensus(undefined), [[-110, -110]]);
+  assert.deepEqual(await consensus(false, true), [[-110, -110]]);
+});
+
+test('WORK-2026122712: a moneyline no book offers saves no empty consensus price', async () => {
+  const side = { bookOdds: '-110', bookOddsAvailable: false, byBookmaker: { pinnacle: { odds: '-108', available: false } } };
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-12-27T15:00:00.000Z',
+    fetchImpl: async () => new Response(JSON.stringify({ data: [{
+      eventID: 'evt-ml', leagueID: 'NBA', odds: { 'points-home-game-ml-home': side, 'points-away-game-ml-away': side },
+    }] }), { status: 200 }),
+  });
+  assert.deepEqual(result.pairedProps, []);
+});
