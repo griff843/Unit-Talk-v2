@@ -3,11 +3,9 @@
 #
 # A file belongs here if merging it can take effect without the owner's click on a production
 # deployment, or if it holds one of the owner's own decisions. Code that only reaches production
-# or members through a deployment doesn't.
+# or members through a deployment doesn't. Neither does a migration: merging it runs nothing, and
+# running it in production always waits for the owner.
 # The last matching line wins, and a line with no name removes the owner.
-
-# Database changes. The approval covers the change, not running it in production.
-/supabase/migrations/                                      @griff843
 
 # Automation, which can hold keys and starts working when it is merged.
 /.github/                                                  @griff843
@@ -28,20 +26,16 @@
 /scripts/warehouse/                                        @griff843
 /scripts/warehouse/**/*.test.ts
 
-# Who may be sent picks, the off switch, and who may open the production database.
+# The off switch for sending picks to members, and who may send them.
 /apps/api/src/routes/kill-switch.ts                        @griff843
 /apps/api/src/capper-delivery-authorization.ts             @griff843
-/apps/api/src/human-capper-recap-gate.ts                   @griff843
 /packages/contracts/src/delivery-audience.ts               @griff843
-/packages/db/src/privileged-client-boundary.ts             @griff843
 
 # Prices, terms, and what each membership includes.
 /apps/web/src/app/pricing/                                 @griff843
 /apps/web/src/app/terms/                                   @griff843
 /apps/web/src/lib/site-config.ts                           @griff843
 /packages/domain/src/member-lifecycle.ts                   @griff843
-/apps/api/src/routes/member-tiers.ts                       @griff843
-/apps/api/src/trial-expiry-service.ts                      @griff843
 /docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md            @griff843
 /docs/03_product/MEMBER_ROLE_ACCESS_AUTHORITY.md           @griff843
 

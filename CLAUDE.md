@@ -128,7 +128,7 @@ Then:
 - **Reserved change** (a path in `.github/CODEOWNERS`): `independent-review` waits for Griff. Griff approves with one comment, `/approve <full commit id>`. Never post it without Griff's explicit yes to that exact commit. Once agents have their own GitHub account, Griff uses GitHub's Approve button instead.
 - **Wrong finding:** fix it or explain it to Griff. Resolving a comment does not clear it.
 
-Merging deploys nothing. Production deployment, production DDL, data deletion, member delivery, secrets, spending and prices stay reserved whatever the files are, including when a change is outside `.github/CODEOWNERS`.
+Merging deploys nothing. Production deployment, production DDL, data deletion, member delivery, secrets, spending and prices stay reserved whatever the files are, including when a change is outside `.github/CODEOWNERS`. So a request to deploy names every migration it needs and every change it carries to who gets picks, who may do what, and prices.
 
 Test live database behavior against staging or the pull request's own database, never only in memory. Say what you did not test.
 

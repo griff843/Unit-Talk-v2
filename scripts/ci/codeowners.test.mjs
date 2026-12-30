@@ -50,7 +50,6 @@ test('each of those would be noticed', () => {
 
 test('what takes effect without a deployment, and what the owner decides, needs the owner', () => {
   for (const path of [
-    'supabase/migrations/20270101000000_new.sql',
     '.github/CODEOWNERS',
     '.github/scripts/independent-review.mjs',
     '.github/workflows/a-new-one.yml',
@@ -61,7 +60,6 @@ test('what takes effect without a deployment, and what the owner decides, needs 
     'deploy/rollback-drill.sh',
     'scripts/warehouse/retention.ts',
     'apps/api/src/routes/kill-switch.ts',
-    'packages/db/src/privileged-client-boundary.ts',
     'apps/web/src/app/pricing/page.tsx',
     'apps/web/.env.production',
     'local.env',
@@ -80,8 +78,11 @@ test('a script that a job runs on the server or on production data without a dep
     assert.ok(needsOwner(path), path);
 });
 
-test('what only a deployment can deliver does not', () => {
+test('what waits for the owner at deployment, or before it runs in production, does not', () => {
   for (const path of [
+    'supabase/migrations/20270101000000_new.sql',
+    'apps/api/src/human-capper-recap-gate.ts',
+    'apps/api/src/routes/member-tiers.ts',
     'deploy/production/docker-compose.yml',
     'db/migrations-rollback/20270101000000_new.down.sql',
     'scripts/pipeline-health.ts',
