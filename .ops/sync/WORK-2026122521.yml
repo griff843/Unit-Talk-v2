@@ -1,0 +1,170 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122521
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122521
+  objective: WORK-2026122521 - Move archived prices out of the database, on a
+    schedule, with a restore proved first
+  acceptance_criteria:
+    - A price day can be planned, proved, removed and restored, and every column
+      of every row comes back.
+    - No day is removed until its archive has been restored and compared in full.
+    - A day is refused when it is hot, unarchived, changed since the plan, has
+      unfinished closing prices, or may still be needed by a pick that isn't
+      settled.
+    - The April to June price days and the quarantine table can be cleared the
+      same way. The quarantine is emptied only when every row belongs to a
+      proved day, and its table and views stay.
+    - Raw payloads and odds snapshots before 2026-08-01 can't be planned for
+      removal by any path.
+    - A scheduled job does the same for days past the hot window. It is off
+      unless `UNIT_TALK_PRICE_REMOVAL` is `daily`, and never takes a day before
+      2026-08-01.
+    - A run refuses if its scratch copy could take the database to the
+      collector's stop.
+    - The daily archive retries days it missed, and never writes an empty file
+      over an archived day.
+    - Hot prices are 14 days, set in one constant and one SQL value held
+      together by a test.
+    - The contract says which data is SportsGameOdds' and how it would be
+      deleted.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - |-
+      WORK-2026122521 - Move archived prices out of the database, on a schedule, with a restore proved first
+      Tier: T1 (migration)
+      Lane type: runtime / migration
+      Executor: claude
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a production migration, a login, or a removal.
+
+      ## Problem
+      Checked against production (read-only) and `main` 266ef9b on 2026-12-25.
+      1. Prices can't be removed. The UTV2-1370 path stops at 10,000 rows a window, and a price day has up to 3 million. It has never been used in production.
+      2. Its restore passes rows as one command-line argument, which Linux refuses above 128 KB.
+      3. The daily archive never goes back for a day it missed. One hung run in October blocked the queue, and `system_runs` for about 2026-07-08 to 2026-08-05 was never archived.
+      4. 45 days of prices don't fit under the ingestor's 45 GB stop, even for NBA alone.
+      5. On 2026-12-27, 15.3 GB of the 21.3 GB database was archived prices from April 23 to June 30.
+
+      ## Owner decisions
+      - Hot retention of 14 days replaces the 45 days decided on 2026-09-24.
+      - Clearing the quarantine replaces the hold decided the same day.
+      - Applying the migration to production.
+      - A login for each of the three retention roles.
+      - Three GitHub environments, each limited to `main`: `warehouse-retention-check` (planner and recovery logins), `warehouse-retention-remove` (all three, with the owner as required reviewer) and `warehouse-retention-daily` (all three, left empty until the daily job is approved). Each also needs the archive's reader key.
+      - The one-time removal of the April to June prices. After it, the archive in the Hetzner bucket is the only copy.
+      - Done on 2026-12-28: eight unused, non-unique quarantine indexes were dropped in production. `20261228052553` is the record of it, so later migrations can be applied, and it doesn't run there again.
+      - Setting `UNIT_TALK_PRICE_REMOVAL` to `daily`, which removes each later day without asking again.
+
+      The models thread released its hold on both price sets on 2026-12-27, a day at a time, once that day's archived copy matches in full. It is not an approval to delete.
+
+      The owner chose "Clean out the old data, once" on 2026-12-27 at 23:34Z: the indexes, adding this tool to production, and the one-time removal after each archived copy matches. The daily job was not approved, so `UNIT_TALK_PRICE_REMOVAL` stays unset.
+
+      ## Not in scope
+      Any removal in production. Saving fewer prices. Archiving the `system_runs` days already missed, which is a bounded backfill. Whole-window removal of `raw_payloads`, `odds_snapshots` and `system_runs`, which are small and foreign-key protected.
+
+      ## File scope
+      - .ops/work/WORK-2026122521.md
+      - .github/workflows/migration-reversibility-gate.yml
+      - .github/workflows/warehouse-price-removal.yml
+      - db/migrations-rollback/20261228052553_drop_eight_unused_legacy_quarantine_indexes.down.sql
+      - db/migrations-rollback/20261228150000_work_2026122521_whole_day_price_removal.down.sql
+      - docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md
+      - docs/05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md
+      - docs/05_operations/WAREHOUSE_HISTORICAL_BACKFILL_PLAN.md
+      - scripts/warehouse/README.md
+      - scripts/warehouse/backfill.ts
+      - scripts/warehouse/cli.ts
+      - scripts/warehouse/conveyor-workflow.test.ts
+      - scripts/warehouse/conveyor.test.ts
+      - scripts/warehouse/conveyor.ts
+      - scripts/warehouse/retention-day.live.test.ts
+      - scripts/warehouse/retention.test.ts
+      - scripts/warehouse/retention.ts
+      - supabase/migrations/20261228052553_drop_eight_unused_legacy_quarantine_indexes.sql
+      - supabase/migrations/20261228150000_work_2026122521_whole_day_price_removal.sql
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122521.md
+    title: WORK-2026122521 - Move archived prices out of the database, on a
+      schedule, with a restore proved first
+    description: |-
+      # WORK-2026122521 - Move archived prices out of the database, on a schedule, with a restore proved first
+
+      Tier: T1 (migration)
+      Lane type: runtime / migration
+      Executor: claude
+
+      Status: DRAFT, not admitted. Nothing here grants a lane, a production migration, a login, or a removal.
+
+      ## Problem
+      Checked against production (read-only) and `main` 266ef9b on 2026-12-25.
+      1. Prices can't be removed. The UTV2-1370 path stops at 10,000 rows a window, and a price day has up to 3 million. It has never been used in production.
+      2. Its restore passes rows as one command-line argument, which Linux refuses above 128 KB.
+      3. The daily archive never goes back for a day it missed. One hung run in October blocked the queue, and `system_runs` for about 2026-07-08 to 2026-08-05 was never archived.
+      4. 45 days of prices don't fit under the ingestor's 45 GB stop, even for NBA alone.
+      5. On 2026-12-27, 15.3 GB of the 21.3 GB database was archived prices from April 23 to June 30.
+
+      ## Acceptance Criteria
+      - A price day can be planned, proved, removed and restored, and every column of every row comes back.
+      - No day is removed until its archive has been restored and compared in full.
+      - A day is refused when it is hot, unarchived, changed since the plan, has unfinished closing prices, or may still be needed by a pick that isn't settled.
+      - The April to June price days and the quarantine table can be cleared the same way. The quarantine is emptied only when every row belongs to a proved day, and its table and views stay.
+      - Raw payloads and odds snapshots before 2026-08-01 can't be planned for removal by any path.
+      - A scheduled job does the same for days past the hot window. It is off unless `UNIT_TALK_PRICE_REMOVAL` is `daily`, and never takes a day before 2026-08-01.
+      - A run refuses if its scratch copy could take the database to the collector's stop.
+      - The daily archive retries days it missed, and never writes an empty file over an archived day.
+      - Hot prices are 14 days, set in one constant and one SQL value held together by a test.
+      - The contract says which data is SportsGameOdds' and how it would be deleted.
+
+      ## Owner decisions
+      - Hot retention of 14 days replaces the 45 days decided on 2026-09-24.
+      - Clearing the quarantine replaces the hold decided the same day.
+      - Applying the migration to production.
+      - A login for each of the three retention roles.
+      - Three GitHub environments, each limited to `main`: `warehouse-retention-check` (planner and recovery logins), `warehouse-retention-remove` (all three, with the owner as required reviewer) and `warehouse-retention-daily` (all three, left empty until the daily job is approved). Each also needs the archive's reader key.
+      - The one-time removal of the April to June prices. After it, the archive in the Hetzner bucket is the only copy.
+      - Done on 2026-12-28: eight unused, non-unique quarantine indexes were dropped in production. `20261228052553` is the record of it, so later migrations can be applied, and it doesn't run there again.
+      - Setting `UNIT_TALK_PRICE_REMOVAL` to `daily`, which removes each later day without asking again.
+
+      The models thread released its hold on both price sets on 2026-12-27, a day at a time, once that day's archived copy matches in full. It is not an approval to delete.
+
+      The owner chose "Clean out the old data, once" on 2026-12-27 at 23:34Z: the indexes, adding this tool to production, and the one-time removal after each archived copy matches. The daily job was not approved, so `UNIT_TALK_PRICE_REMOVAL` stays unset.
+
+      ## Not in scope
+      Any removal in production. Saving fewer prices. Archiving the `system_runs` days already missed, which is a bounded backfill. Whole-window removal of `raw_payloads`, `odds_snapshots` and `system_runs`, which are small and foreign-key protected.
+
+      ## File scope
+      - .ops/work/WORK-2026122521.md
+      - .github/workflows/migration-reversibility-gate.yml
+      - .github/workflows/warehouse-price-removal.yml
+      - db/migrations-rollback/20261228052553_drop_eight_unused_legacy_quarantine_indexes.down.sql
+      - db/migrations-rollback/20261228150000_work_2026122521_whole_day_price_removal.down.sql
+      - docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md
+      - docs/05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md
+      - docs/05_operations/WAREHOUSE_HISTORICAL_BACKFILL_PLAN.md
+      - scripts/warehouse/README.md
+      - scripts/warehouse/backfill.ts
+      - scripts/warehouse/cli.ts
+      - scripts/warehouse/conveyor-workflow.test.ts
+      - scripts/warehouse/conveyor.test.ts
+      - scripts/warehouse/conveyor.ts
+      - scripts/warehouse/retention-day.live.test.ts
+      - scripts/warehouse/retention.test.ts
+      - scripts/warehouse/retention.ts
+      - supabase/migrations/20261228052553_drop_eight_unused_legacy_quarantine_indexes.sql
+      - supabase/migrations/20261228150000_work_2026122521_whole_day_price_removal.sql
+    captured_at: 2026-12-28T14:41:00.488Z
+    description_sha256: 532a50521463b5567d00333cdebf7687b7a656b917217c85cdfd2b3a409b9a30
+  contract_hash: 5ad935b5cf541fa169b4ecaca4bf767152af1eb24e9e3201964fe4a9ff3053e0

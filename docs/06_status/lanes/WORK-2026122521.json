@@ -1,0 +1,114 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122521",
+  "lane_type": "migration",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122521-move-old-prices",
+  "branch": "claude/work-2026122521-move-old-prices",
+  "base_branch": "main",
+  "commit_sha": null,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2073",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/workflows/migration-reversibility-gate.yml",
+    ".github/workflows/warehouse-price-removal.yml",
+    ".ops/work/WORK-2026122521.md",
+    "db/migrations-rollback/20261228150000_work_2026122521_whole_day_price_removal.down.sql",
+    "docs/02_architecture/HISTORICAL_MARKET_DATA_WAREHOUSE.md",
+    "docs/05_operations/WAREHOUSE_ARCHIVE_CONTRACT.md",
+    "docs/05_operations/WAREHOUSE_HISTORICAL_BACKFILL_PLAN.md",
+    "docs/06_status/proof/WORK-2026122521/**",
+    "scripts/warehouse/backfill.ts",
+    "scripts/warehouse/cli.ts",
+    "scripts/warehouse/conveyor-workflow.test.ts",
+    "scripts/warehouse/conveyor.test.ts",
+    "scripts/warehouse/conveyor.ts",
+    "scripts/warehouse/README.md",
+    "scripts/warehouse/retention-day.live.test.ts",
+    "scripts/warehouse/retention.test.ts",
+    "scripts/warehouse/retention.ts",
+    "supabase/migrations/20261228150000_work_2026122521_whole_day_price_removal.sql"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122521/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122521/evidence.json",
+    "docs/06_status/proof/WORK-2026122521/verification.md"
+  ],
+  "status": "in_review",
+  "started_at": "2026-12-28T14:41:00.471Z",
+  "heartbeat_at": "2026-12-30T12:59:48.775Z",
+  "closed_at": null,
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122521-move-old-prices.json",
+  "created_by": "claude",
+  "truth_check_history": [],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122521-move-old-prices",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=migration; preserved_head=5d69863bafb01c29a8507e120cf2fcdc0d84e615; open_pr=2073",
+  "scope_release_history": [
+    {
+      "released_at": "2026-12-30T01:41:27.696Z",
+      "actor": "griff843",
+      "reason": "moved unchanged to PR #2083 with owner approval",
+      "pr_number": 2073,
+      "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2073",
+      "head_sha": "ac078a1a025d915d3ecf45d5a9308eec8c18b5a4",
+      "previous_lock_hash": "e5676a9c525bac35078d74f505a3784098bb0b0763cfaa428dab1be1a21e38d6",
+      "resulting_lock_hash": "54cc8ae65ae809cd4801cec0847e9be4f410681555c81f7c32815789500f214b",
+      "released_paths": [
+        "supabase/migrations/20261228052553_drop_eight_unused_legacy_quarantine_indexes.sql",
+        "db/migrations-rollback/20261228052553_drop_eight_unused_legacy_quarantine_indexes.down.sql"
+      ],
+      "verifications": [
+        {
+          "check": "lane_worktree",
+          "status": "pass",
+          "detail": "ran in /home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122521-move-old-prices on branch claude/work-2026122521-move-old-prices"
+        },
+        {
+          "check": "manifest_identity",
+          "status": "pass",
+          "detail": "issue WORK-2026122521, pr_url https://github.com/griff843/Unit-Talk-v2/pull/2073"
+        },
+        {
+          "check": "pr_head",
+          "status": "pass",
+          "detail": "PR #2073 OPEN at ac078a1a025d915d3ecf45d5a9308eec8c18b5a4"
+        },
+        {
+          "check": "previous_lock_hash",
+          "status": "pass",
+          "detail": "e5676a9c525bac35078d74f505a3784098bb0b0763cfaa428dab1be1a21e38d6"
+        },
+        {
+          "check": "paths_absent_from_pr_diff",
+          "status": "pass",
+          "detail": "22 changed file(s) scanned"
+        },
+        {
+          "check": "paths_absent_from_local_work",
+          "status": "pass",
+          "detail": "staged=0 unstaged=0 untracked=0 unpushed=0"
+        },
+        {
+          "check": "no_concurrent_lane_dependency",
+          "status": "pass",
+          "detail": "1151 other manifest(s) scanned"
+        },
+        {
+          "check": "resulting_lock_valid",
+          "status": "pass",
+          "detail": "18 entries remain"
+        }
+      ]
+    }
+  ]
+}
