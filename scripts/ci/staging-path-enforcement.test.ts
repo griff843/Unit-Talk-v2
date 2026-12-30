@@ -139,6 +139,8 @@ const PRODUCTION_DB_SECRETS = [
   'secrets.SUPABASE_SERVICE_ROLE_KEY',
   'secrets.SUPABASE_DB_URL',
   'secrets.SUPABASE_DB_POOLER_URL',
+  'secrets.MONITORING_SUPABASE_SECRET_KEY',
+  'secrets.MONITORING_DB_POOLER_URL',
 ];
 
 test('ci.yml carries no production database credential', () => {
