@@ -54,6 +54,7 @@ export {
   type HedgeNotificationPassOptions,
 } from './hedge-notification-service.js';
 
+export * from './pick-availability.js';
 export * from './injury-types.js';
 export * from './injury-detector.js';
 export * from './injury-staleness-guard.js';
