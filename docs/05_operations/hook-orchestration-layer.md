@@ -9,6 +9,7 @@ This document is the single orchestration contract for existing `.claude/hooks/*
 | `artifact-drift-check.sh` | `PostToolUse(Write\|Edit)` | Warn when generated artifacts are written under `src/`, and remind the operator to check `PROGRAM_STATUS.md` against lane manifests and merged work when it is edited | Advisory. Exits `2` for surfaced warning, `0` otherwise | Partial. POSIX shell works; depends on `bash`, `cat`, `grep`, and `python3`. On Windows this is Git Bash compatible, not native PowerShell portable |
 | `agent-os-git-guard.mjs` | `PreToolUse(Bash\|PowerShell)` | Stop pushes to a protected branch, force pushes and bulk pushes | Blocking. Exits `2` to refuse the call, or asks the owner when the project policy sets `ask` | Yes. Pure Node, with no shell dependency in the script |
 | `bash-safety-guard.sh` | `PreToolUse(Bash)` | Stop destructive shell patterns such as `git reset --hard`, `git clean -f`, `rm -rf`, and unqualified `DELETE FROM` | Blocking. Exits `2` to refuse the call, including when it cannot read the payload | Partial. POSIX shell works; depends on `bash`, `grep`, and `node`. Windows requires Git Bash |
+| `mcp-db-write-guard.mjs` | `PreToolUse(mcp__.*)` | Ask before an MCP tool that can change a database or its deployment, whatever name its connector has | Asks for confirmation; it never refuses or allows a call by itself. Also asks when it cannot read the payload. If the script is missing or crashes the call is not stopped here, and the permission rules in `.claude/settings.json` still apply | Yes. Pure Node, with no shell dependency in the script |
 | `post-compact-reinjector.sh` | `PostCompact` | Reinject compact session state after context compaction so lane and working-tree state are not lost | Advisory. Always exits `0` | Partial. Uses `bash`, `git`, `pwd`, `wc`, `tr`, and `node`. Windows support depends on Git Bash plus Node availability |
 | `pre-proof-validator.sh` | `PreToolUse(Bash)` | Validate staged proof bundles before `git commit` | Blocking. Exits `2` to refuse the commit, including when it cannot read the payload | Partial. Uses `bash`, `git`, `node`, and Python. Windows requires Git Bash |
 | `session-start.sh` | `UserPromptSubmit` | Generate and inject a compact local system-state summary when the cached state is stale | Advisory. Always exits `0` | Partial. Uses `bash` with `set -euo pipefail`, plus `git`, `date`, `grep`, `sed`, `wc`, `tr`, `node`, `mkdir`, and `cat`. Not native PowerShell portable |
@@ -47,6 +48,7 @@ The orchestration layer must remain singular. This document is the canonical con
 | --- | --- |
 | `session-start.sh` | pre-implementation |
 | `bash-safety-guard.sh` | pre-implementation |
+| `mcp-db-write-guard.mjs` | pre-implementation |
 | `agent-os-git-guard.mjs` | pre-implementation |
 | `tier-c-path-guard.sh` | pre-implementation |
 | `suggest-test-group.sh` | post-implementation validation |
@@ -72,7 +74,8 @@ Portable orchestration must normalize hook outcomes into two modes only:
 
 Current state:
 
-- The four `PreToolUse` guards are blocking: `agent-os-git-guard.mjs`, `bash-safety-guard.sh`, `pre-proof-validator.sh` and `tier-c-path-guard.sh`. Their commands in `.claude/settings.json` also refuse the call when a guard is missing, crashes or times out.
+- Four `PreToolUse` guards are blocking: `agent-os-git-guard.mjs`, `bash-safety-guard.sh`, `pre-proof-validator.sh` and `tier-c-path-guard.sh`. Their commands in `.claude/settings.json` also refuse the call when a guard is missing, crashes or times out.
+- The fifth, `mcp-db-write-guard.mjs`, asks for confirmation instead of refusing. That prompt is not the owner's authorization for a production change.
 - Every other registered hook is advisory. An exit `2` from a `PostToolUse` hook surfaces a warning after the edit; it does not undo or stop it.
 - `hook-input.mjs` and `resolve-python.sh` are helpers used by the guards, not registered hooks.
 - If any other hook is promoted to blocking later, the remediation text must be explicit and actionable, not just a generic failure banner.
@@ -84,6 +87,7 @@ Current state:
 | `artifact-drift-check.sh` | Bash script with `python3` JSON parsing. Path normalization handles backslashes, but native PowerShell cannot execute it directly without a wrapper |
 | `agent-os-git-guard.mjs` | Pure Node. The script is portable; its registered command still runs in a POSIX shell |
 | `bash-safety-guard.sh` | Shell pattern matching is portable in POSIX environments; Windows portability depends on Git Bash and `node` |
+| `mcp-db-write-guard.mjs` | Pure Node. The script is portable; its registered command expands `$CLAUDE_PROJECT_DIR`, so it needs a POSIX shell |
 | `post-compact-reinjector.sh` | Uses `pwd`, `wc`, `tr`, and `node`; best treated as Git Bash compatible rather than PowerShell native |
 | `pre-proof-validator.sh` | Reads its payload with `node` and resolves a working Python itself, so the Windows Store stub does not disable it. Still requires bash |
 | `session-start.sh` | Highest shell-surface area in the inventory. `date`, `sed`, here-doc output, and `set -euo pipefail` make it POSIX-centric |
