@@ -15,7 +15,7 @@
 // WORK-2026092708: the authority-boundary check judged 100 arbitrary receipts
 // against a hardcoded two-target list that never named `official-picks`.
 
-import { governedDeliveryTargets } from '@unit-talk/contracts';
+import { governedDeliveryTargets, type TargetRegistryEntry } from '@unit-talk/contracts';
 import { classifyDeadLetter } from './outbox-triage.js';
 
 export type WorkerTargetSource = 'heartbeat' | 'env' | 'unknown';
@@ -151,6 +151,38 @@ export function partitionHeldPendingRows<Row extends OutboxRowLike>(
     (isHeld ? held : rest).push(row);
   }
   return { held, rest };
+}
+
+export interface MissingWorkerTarget {
+  target: string;
+  requiredWorkerTarget: string;
+  reason: 'missing-worker';
+}
+
+/**
+ * Enabled targets the deployed worker does not poll, where new work would strand.
+ *
+ * The registry alone can't say this: without the deployment's own settings it falls back to
+ * defaults that enable targets production has stopped. So a target the kill switch stops is left
+ * out, by the worker's own rule (no row means stopped). Once released it counts again, and a row
+ * already pending outside the worker is reported either way. `killSwitchRows = null` means the
+ * table could not be read: nothing is left out.
+ */
+export function findMissingWorkerTargets(
+  registry: readonly TargetRegistryEntry[],
+  workerTargets: readonly string[],
+  killSwitchRows: readonly KillSwitchRow[] | null,
+  appEnv?: string,
+): MissingWorkerTarget[] {
+  const released = killSwitchRows && new Set(killSwitchRows.filter((row) => row.killed === false).map((row) => row.target));
+  return registry
+    .filter((entry) => entry.enabled && (released === null || released.has(entry.target)))
+    .map((entry) => ({
+      target: entry.target,
+      requiredWorkerTarget: appEnv === 'local' ? 'discord:canary' : `discord:${entry.target}`,
+      reason: 'missing-worker' as const,
+    }))
+    .filter((entry) => !workerTargets.includes(entry.requiredWorkerTarget));
 }
 
 /**
@@ -294,7 +326,7 @@ export async function readAllPages<Row extends { id: string }>(
 /** Receipts recorded inside this many days are judged; older ones are history. */
 export const RECEIPT_AUTHORITY_WINDOW_DAYS = 30;
 
-export type ReceiptDestinationClass = 'governed' | 'control' | 'simulated' | 'unrecognized';
+export type ReceiptDestinationClass = 'governed' | 'control' | 'recap' | 'simulated' | 'unrecognized';
 
 export interface ReceiptRowLike {
   id: string;
@@ -321,6 +353,8 @@ export function receiptLogicalTarget(row: ReceiptRowLike): string | null {
 /**
  * `governed` — a destination the registry, worker coverage and kill switch
  * govern (`governedDeliveryTargets`). `control` — the canary lane.
+ * `recap` — the recap channel, which has its own kill switch (`human-capper-recaps`)
+ * and is not a pick delivery, so it says nothing about how fresh pick delivery is.
  * `simulated` — a dry-run receipt, which delivered nothing. Anything else,
  * including a bare channel id with no logical target, is `unrecognized`: the
  * monitor cannot show it was authorized, so it does not call it clean.
@@ -334,12 +368,14 @@ export function classifyReceiptDestination(row: ReceiptRowLike): ReceiptDestinat
   if (name.startsWith('#')) name = name.slice(1);
   if ((governedDeliveryTargets as readonly string[]).includes(name)) return 'governed';
   if (name === 'canary') return 'control';
+  if (name === 'recaps') return 'recap';
   return 'unrecognized';
 }
 
 export interface ReceiptAuthorityPartition<Row> {
   governed: Row[];
   control: Row[];
+  recap: Row[];
   simulated: Row[];
   unrecognized: Row[];
 }
@@ -347,7 +383,7 @@ export interface ReceiptAuthorityPartition<Row> {
 export function partitionReceiptAuthority<Row extends ReceiptRowLike>(
   rows: readonly Row[],
 ): ReceiptAuthorityPartition<Row> {
-  const out: ReceiptAuthorityPartition<Row> = { governed: [], control: [], simulated: [], unrecognized: [] };
+  const out: ReceiptAuthorityPartition<Row> = { governed: [], control: [], recap: [], simulated: [], unrecognized: [] };
   for (const row of rows) out[classifyReceiptDestination(row)].push(row);
   return out;
 }

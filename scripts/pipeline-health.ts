@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import {
   countByReasonClass,
   countByTarget,
+  findMissingWorkerTargets,
   formatTargetCounts,
   partitionDeadLetters,
   partitionHeldPendingRows,
@@ -55,14 +56,6 @@ const resolvedWorker = resolveDeployedWorkerTargets({
   maxHeartbeatAgeMinutes: HEARTBEAT_WINDOW_MINUTES,
 })
 const workerTargets = resolvedWorker.targets
-const targetMismatches = resolveTargetRegistry(env)
-  .filter((entry) => entry.enabled)
-  .map((entry) => ({
-    target: entry.target,
-    requiredWorkerTarget: env.UNIT_TALK_APP_ENV === 'local' ? 'discord:canary' : `discord:${entry.target}`,
-    reason: 'missing-worker' as const,
-  }))
-  .filter((entry) => !workerTargets.includes(entry.requiredWorkerTarget))
 
 // The live kill switch the worker consults before delivering. null = unreadable,
 // in which case no row is treated as held (fail closed).
@@ -70,6 +63,7 @@ const { data: killSwitchData, error: killSwitchErr } = await db
   .from('delivery_kill_switch')
   .select('target, killed')
 const killSwitchRows: KillSwitchRow[] | null = killSwitchErr ? null : (killSwitchData ?? [])
+const targetMismatches = findMissingWorkerTargets(resolveTargetRegistry(env), workerTargets, killSwitchRows, env.UNIT_TALK_APP_ENV)
 
 function ageMin(ts: string) { return Math.round((now.getTime() - new Date(ts).getTime()) / 60000) }
 function ageFmt(ts: string) { const m = ageMin(ts); return m < 60 ? `${m}m` : `${Math.round(m/60*10)/10}h` }
@@ -339,7 +333,7 @@ if (sent.length === 0) {
 
 console.log('\n╔══ AUTHORITY BOUNDARY ═══════════════════════════════════════')
 console.log(`  window: receipts since ${receiptWindowStart} (${RECEIPT_AUTHORITY_WINDOW_DAYS}d) — read ${windowReceipts.length} of ${windowReceiptCount ?? 'unknown'}`)
-console.log(`  governed=${receiptAuthority.governed.length} control=${receiptAuthority.control.length} simulated=${receiptAuthority.simulated.length} unrecognized=${receiptAuthority.unrecognized.length}`)
+console.log(`  governed=${receiptAuthority.governed.length} control=${receiptAuthority.control.length} recap=${receiptAuthority.recap.length} simulated=${receiptAuthority.simulated.length} unrecognized=${receiptAuthority.unrecognized.length}`)
 if (!receiptReadComplete) {
   console.log(`  ⛔ receipt read incomplete — ${receiptReadError ?? receiptCountErr?.message ?? 'row count does not match the exact count'}`)
 } else if (receiptAuthority.unrecognized.length > 0) {
@@ -348,7 +342,7 @@ if (!receiptReadComplete) {
     console.log(`    receipt ${r.id.slice(0,8)} at ${r.recorded_at} target=${receiptLogicalTarget(r) ?? 'NONE'} channel=${r.channel ?? 'NULL'}`)
   }
 } else {
-  console.log('  Every receipt in the window is on a governed or control destination: CLEAN')
+  console.log('  Every receipt in the window is on a known destination: CLEAN')
 }
 
 // ── SLO status ────────────────────────────────────────────────────────────
@@ -432,6 +426,7 @@ if (outputJsonPath) {
     receipt_authority_counts: {
       governed: receiptAuthority.governed.length,
       control: receiptAuthority.control.length,
+      recap: receiptAuthority.recap.length,
       simulated: receiptAuthority.simulated.length,
       unrecognized: receiptAuthority.unrecognized.length,
     },

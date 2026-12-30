@@ -4,6 +4,7 @@ import { evaluateQueueHealth } from '@unit-talk/observability';
 import { governedDeliveryTargets } from '@unit-talk/contracts';
 import {
   classifyReceiptDestination,
+  findMissingWorkerTargets,
   deadLetterBucket,
   killSwitchKeyForTarget,
   newestDeliveredReceiptAt,
@@ -15,6 +16,7 @@ import {
   readAllPages,
   receiptLogicalTarget,
   resolveDeployedWorkerTargets,
+  type KillSwitchRow,
   type RangeQuery,
 } from './pipeline-health-classification.js';
 import { bucketDeadLetterRows } from './readiness-refresh.js';
@@ -379,10 +381,34 @@ test('a dry-run receipt is simulated, not a delivery', () => {
 });
 
 test('a destination the registry does not govern is unrecognized — including a bare channel id and a missing channel', () => {
-  assert.equal(classifyReceiptDestination(receipt('r7', 'discord:recaps')), 'unrecognized');
+  assert.equal(classifyReceiptDestination(receipt('r7', 'discord:game-threads')), 'unrecognized');
   assert.equal(classifyReceiptDestination(receipt('r8', 'discord:1519728782355857529')), 'unrecognized');
   assert.equal(classifyReceiptDestination(receipt('r9', null)), 'unrecognized');
   assert.equal(classifyReceiptDestination({ id: 'r10', channel: '  ', payload: { target: '' } }), 'unrecognized');
+});
+
+test('a recap is a known destination, and never counts as a fresh pick delivery', () => {
+  const recap = receiptAt('recap', '1300411261854547968', 'discord:recaps', minutesAgo(1));
+  assert.equal(classifyReceiptDestination(recap), 'recap');
+  assert.equal(classifyReceiptDestination(receipt('bare', '1300411261854547968')), 'unrecognized');
+  assert.equal(newestDeliveredReceiptAt([recap]), null);
+});
+
+test('an enabled target the worker does not poll is missing only once its kill switch is released', () => {
+  const registry = [
+    { target: 'best-bets' as const, enabled: true, rolloutPct: 100 },
+    { target: 'trader-insights' as const, enabled: true, rolloutPct: 100 },
+    { target: 'exclusive-insights' as const, enabled: false, rolloutPct: 100 },
+  ];
+  const missing = (rows: KillSwitchRow[] | null, worker = ['discord:official-picks']) =>
+    findMissingWorkerTargets(registry, worker, rows).map((entry) => entry.target);
+  // Stopped, with a row or without one.
+  assert.deepEqual(missing([{ target: 'best-bets', killed: true }]), []);
+  assert.deepEqual(missing([{ target: 'best-bets', killed: false }]), ['best-bets']);
+  assert.deepEqual(missing([{ target: 'best-bets', killed: false }], ['discord:best-bets']), []);
+  assert.deepEqual(missing([{ target: 'exclusive-insights', killed: false }]), []);
+  // The switch could not be read, so nothing is explained away.
+  assert.deepEqual(missing(null), ['best-bets', 'trader-insights']);
 });
 
 test('a governed-looking channel cannot launder an ungoverned payload.target', () => {
