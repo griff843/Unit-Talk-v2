@@ -115,3 +115,46 @@ test('WORK0309 live staging: capper isolation, retry dedupe and immutable Track 
       'pick_lifecycle?id=eq.<primary-id>', 'distribution_outbox?pick_id=eq.<primary-id>', 'cappers?id=eq.<primary-id>'],
     row_counts: { cappers: 2, picks: 6, outbox: 0 }, pick_ids: [...ownedIds] }));
 });
+
+test('WORK-2026122403 live: another game day, player, team or sport is a new pick; a repeat is not', { skip }, async (t) => {
+  assert.equal(process.env['CI'], 'true', 'writable proof runs through CI only');
+  assert.ok(isApprovedLiveProofTarget(url, process.env), 'refusing any target other than approved staging or an opted-in disposable database');
+  const run = `work2403-${randomUUID()}`;
+  const repositories = createDatabaseRepositoryBundle(createServiceRoleDatabaseConnectionConfig(environment));
+  const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  const seeded = await fetch(`${url}/rest/v1/cappers`, { method: 'POST', headers,
+    body: JSON.stringify({ id: run, display_name: run, active: true, metadata: { proof_run: run } }) });
+  assert.equal(seeded.ok, true, `seed capper failed (${seeded.status})`);
+  const ids = new Set<string>();
+  t.after(async () => {
+    for (const id of ids) {
+      await transitionPickLifecycle(repositories.picks, id, 'voided', `WORK2403 cleanup ${run}`, 'operator_override');
+    }
+  });
+
+  // A pick's participant must exist, so two rows already there are used. Nothing is written to them.
+  const known = await fetch(`${url}/rest/v1/participants?select=id&limit=2`, { headers });
+  const [player, otherPlayer] = ((await known.json()) as { id: string }[]).map((row) => row.id);
+  assert.ok(player && otherPlayer, 'two participants are needed');
+  const slip = { date: '2026-12-24', participantId: player, teamId: `${run}-team`, sport: 'NCAAF' };
+  const submit = async (changed: Partial<typeof slip>) => {
+    const saved = await processSubmission({
+      source: 'api', market: 'moneyline', selection: run, eventName: `${run} fixture`, odds: -110, stakeUnits: 1,
+      submittedBy: run, metadata: { distributionMode: 'track-only', proof_run: run, ...slip, ...changed },
+    }, repositories);
+    ids.add(saved.pick.id);
+    return saved;
+  };
+  await submit({});
+  assert.equal((await submit({})).duplicate, true);
+  assert.equal(ids.size, 1, 'the same slip twice is one pick');
+  for (const changed of [
+    { date: '2027-01-02' }, { participantId: otherPlayer }, { teamId: `${run}-other-team` }, { sport: 'NCAAB' },
+  ]) {
+    const saved: number = ids.size;
+    await submit(changed);
+    assert.equal(ids.size, saved + 1, `${Object.keys(changed)[0]} makes a new pick`);
+  }
+  const stored = await fetch(`${url}/rest/v1/picks?capper_id=eq.${run}&select=id`, { headers });
+  assert.deepEqual(((await stored.json()) as { id: string }[]).map((row) => row.id).sort(), [...ids].sort());
+});

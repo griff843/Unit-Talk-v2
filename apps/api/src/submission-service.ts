@@ -79,7 +79,7 @@ function nextSubmissionId() {
   return randomUUID();
 }
 
-const SUBMISSION_OCCASION_KEYS = ['date', 'eventId', 'participantId', 'teamId'] as const;
+const SUBMISSION_OCCASION_KEYS = ['date', 'eventId', 'participantId', 'sport', 'teamId'] as const;
 
 function readSubmissionOccasion(metadata: Record<string, unknown>): Record<string, string> | null {
   const occasion: Record<string, string> = {};
@@ -123,7 +123,8 @@ export function computeSubmissionIdempotencyKey(payload: SubmissionPayload): str
   // suffix entirely for legacy producers, retaining their exact original bytes.
   if (submitter !== null || distributionMode !== null) {
     // WORK-2026122403: the same wager text is a different pick on another game day or for
-    // another player or team (a repeat matchup, a transfer). Without these a later pick was
+    // another player or team (a repeat matchup, a transfer), or in another sport (one school's
+    // football and basketball teams share a name). Without these a later pick was
     // answered with the earlier one and never saved. Added only when the payload carries
     // them, so a retry of the same slip still finds its pick and older keys keep their bytes.
     const occasion = readSubmissionOccasion(metadata);

@@ -4050,6 +4050,14 @@ test('WORK-2026122403: the same slip for another game day, player or team is a n
   assert.notEqual(afterTransfer.pick.id, first.pick.id, 'another team is a new pick');
   const otherPlayer = await processSubmission(slip({ participantId: 'player-2' }), repositories);
   assert.notEqual(otherPlayer.pick.id, first.pick.id, 'another player with the same name is a new pick');
+  // A hand-entered school has no team or event id, so the sport is all that tells its teams apart.
+  const school = (sport: string) =>
+    slip({ sport, participantId: null, teamId: null });
+  const football = await processSubmission(school('NCAAF'), repositories);
+  const basketball = await processSubmission(school('NCAAB'), repositories);
+  assert.notEqual(basketball.pick.id, football.pick.id, 'the same school in another sport is a new pick');
+  const footballRetry = await processSubmission(school('NCAAF'), repositories);
+  assert.equal(footballRetry.pick.id, football.pick.id, 'a repeat in the same sport is one pick');
   // Without any occasion field the key keeps its earlier bytes.
   const bare = { ...slip({}), metadata: { distributionMode: 'track-only' } };
   assert.equal(
