@@ -126,6 +126,14 @@ export interface IngestorCycleSummary {
 const CYCLE_GAP_WARN_MS = 10 * 60 * 1000;
 const DEFAULT_RESULTS_LOOKBACK_HOURS = 48;
 const FINALIZED_REPOLL_BATCH_SIZE = 25;
+/**
+ * How far back a game without a final is still asked for. After an outage, however long up to
+ * this, its picks are then graded by themselves. Once its final is saved, a game is never asked
+ * for again, so a normal day adds only the few games that never finish. (WORK-2026122722)
+ */
+const LATE_RESULTS_DAYS = 30;
+/** Games past the normal results window are asked for this often, not on every poll. */
+const LATE_RESULTS_INTERVAL_MS = 60 * 60 * 1000;
 /** Default hard per-league ingest bound — under the 300s default poll. (UTV2-1280) */
 const DEFAULT_LEAGUE_TIMEOUT_MS = 240_000;
 
@@ -252,6 +260,7 @@ export async function runIngestorCycles(
   // truly settles) so the next cycle skips the league instead of overlapping it.
   // Finalized repolls hold it too: they write the same games. (WORK-2026121527)
   const leagueInFlight: LeagueInFlight = new Map();
+  const lateResultsAskedAt = new Map<string, number>();
   const historySchedules = new Map(
     options.leagues.map((league) => [
       league,
@@ -460,6 +469,7 @@ export async function runIngestorCycles(
         leagueTimeoutMs,
         leagueInFlight,
         leagueStuckAlertMs,
+        lateResultsAskedAt,
         now,
       },
     );
@@ -617,6 +627,8 @@ async function runFinalizedRepollsForCycle(
     leagueTimeoutMs: number;
     leagueInFlight: LeagueInFlight;
     leagueStuckAlertMs: number;
+    /** When each league's older games were last asked for. */
+    lateResultsAskedAt: Map<string, number>;
     now: () => number;
   },
 ): Promise<IngestLeagueSummary[]> {
@@ -626,13 +638,18 @@ async function runFinalizedRepollsForCycle(
 
   const lookbackHours =
     options.resultsLookbackHours ?? DEFAULT_RESULTS_LOOKBACK_HOURS;
-  const resultsStartsAfter = new Date(
-    Date.parse(snapshotAt) - lookbackHours * 60 * 60 * 1000,
-  ).toISOString();
+  const hoursBefore = (hours: number) =>
+    new Date(Date.parse(snapshotAt) - hours * 60 * 60 * 1000).toISOString();
+  const recentStartsAfter = hoursBefore(lookbackHours);
+  const lateHours = Math.max(lookbackHours, LATE_RESULTS_DAYS * 24);
+  const resultsStartsAfter = hoursBefore(lateHours);
   const startedEvents = await options.repositories.events.listStartedBySnapshot(
     snapshotAt,
+    // An event's date can be a day before its UTC start.
+    hoursBefore(lateHours + 24).slice(0, 10),
   );
   const candidateIdsByLeague = new Map<string, string[]>();
+  const lateIdsByLeague = new Map<string, string[]>();
 
   for (const event of startedEvents) {
     if (
@@ -651,14 +668,25 @@ async function runFinalizedRepollsForCycle(
       continue;
     }
 
-    const ids = candidateIdsByLeague.get(event.sport_id) ?? [];
+    const idsByLeague = startsAt < recentStartsAfter ? lateIdsByLeague : candidateIdsByLeague;
+    const ids = idsByLeague.get(event.sport_id) ?? [];
     ids.push(event.external_id);
-    candidateIdsByLeague.set(event.sport_id, ids);
+    idsByLeague.set(event.sport_id, ids);
   }
 
   const repolls: IngestLeagueSummary[] = [];
   for (const league of options.leagues) {
     const providerEventIds = candidateIdsByLeague.get(league) ?? [];
+    const lateIds = lateIdsByLeague.get(league) ?? [];
+    const lateAskedAt = runtime.lateResultsAskedAt.get(league);
+    if (
+      lateIds.length > 0 &&
+      (lateAskedAt === undefined || runtime.now() - lateAskedAt >= LATE_RESULTS_INTERVAL_MS)
+    ) {
+      runtime.lateResultsAskedAt.set(league, runtime.now());
+      // After the recent games, so an old backlog never delays tonight's finals.
+      providerEventIds.push(...lateIds);
+    }
     for (const batch of chunk(providerEventIds, FINALIZED_REPOLL_BATCH_SIZE)) {
       if (batch.length === 0) {
         continue;
@@ -692,7 +720,7 @@ async function runFinalizedRepollsForCycle(
             providerEventIds: batch,
             resultsStartsAfter,
             resultsStartsBefore: snapshotAt,
-            resultsLookbackHours: lookbackHours,
+            resultsLookbackHours: lateHours,
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
             ...(options.sleep ? { sleep: options.sleep } : {}),
             ...(options.logger ? { logger: options.logger } : {}),

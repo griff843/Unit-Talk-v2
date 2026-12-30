@@ -415,6 +415,7 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     ['evt-in-progress', 'in_progress', started],
     ['evt-postponed', 'postponed', started],
     ['evt-postponed-old', 'postponed', beforeLookback],
+    ['evt-postponed-ancient', 'postponed', new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()],
     ['evt-cancelled', 'cancelled', started],
     ['evt-completed', 'completed', started],
   ] as const) {
@@ -435,7 +436,8 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
       return new Response(JSON.stringify({ data: [] }));
     }) as unknown as typeof fetch,
   });
-  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-scheduled']);
+  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-postponed-old', 'evt-scheduled']);
+  assert.equal(retried.at(-1), 'evt-postponed-old', 'games past the 48 hours come after the recent ones (WORK-2026122722)');
 });
 
 // The missing-odds monitor (WORK-2026121524) reads these fields from the `ingestor.cycle` rows.

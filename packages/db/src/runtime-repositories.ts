@@ -2510,10 +2510,12 @@ export class InMemoryEventRepository implements EventRepository {
     );
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
     return Array.from(this.events.values()).filter(
-      (row) => row.event_date <= snapshotDate,
+      (row) =>
+        row.event_date <= snapshotDate &&
+        (sinceDate === undefined || row.event_date >= sinceDate),
     );
   }
 }
@@ -7484,18 +7486,27 @@ export class DatabaseEventRepository implements EventRepository {
     return data ?? [];
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
-    const { data, error } = await this.client
-      .from('events')
-      .select('*')
-      .lte('event_date', snapshotDate);
-
-    if (error) {
-      throw new Error(`Failed to list started events: ${error.message}`);
+    try {
+      // One reply holds at most 1,000 rows and says nothing when it leaves some out.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .lte('event_date', snapshotDate);
+        if (sinceDate !== undefined) query = query.gte('event_date', sinceDate);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list started events: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 }
 
