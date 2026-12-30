@@ -30,7 +30,11 @@ Canonical contracts win over intent documents. Report disagreement; do not silen
 
 - The legacy `unit-talk-production` repository is read-only reference; never copy behavior without
   V2 re-ratification.
-- Work in your own git worktree and branch. Look at open pull requests for the same files first.
+- Work in your own branch. Look at open pull requests for the same files first.
+- For a separate folder, use the Claude or Codex app's own worktree option. If you create one with
+  `git worktree add`, run `git worktree remove <path>` once its pull request has merged or closed. Git deletes
+  ignored files such as `local.env` with it, so save any you need first. Never add `--force`, and never run
+  `git worktree prune`.
 - Merge rules are in the "Merging" section of `CLAUDE.md`. Lanes, tiers and proof bundles are retired.
 - Prefer OpenAI developer-docs MCP for OpenAI APIs/Codex and Linear MCP for Linear workflows; use repo
   CLI fallbacks only when MCP is unavailable.
