@@ -409,6 +409,9 @@ test('an enabled target the worker does not poll is missing only once its kill s
   assert.deepEqual(missing([{ target: 'exclusive-insights', killed: false }]), []);
   // The switch could not be read, so nothing is explained away.
   assert.deepEqual(missing(null), ['best-bets', 'trader-insights']);
+  // Locally everything goes to canary, which has no kill switch.
+  assert.equal(findMissingWorkerTargets(registry, [], [{ target: 'best-bets', killed: true }], 'local').length, 2);
+  assert.equal(findMissingWorkerTargets(registry, ['discord:canary'], [], 'local').length, 0);
 });
 
 test('a governed-looking channel cannot launder an ungoverned payload.target', () => {

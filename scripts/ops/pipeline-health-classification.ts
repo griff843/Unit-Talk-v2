@@ -175,14 +175,19 @@ export function findMissingWorkerTargets(
   appEnv?: string,
 ): MissingWorkerTarget[] {
   const released = killSwitchRows && new Set(killSwitchRows.filter((row) => row.killed === false).map((row) => row.target));
+  // Judged by where the work goes: canary, which every target uses locally, has no kill switch.
+  const stopped = (destination: string) => {
+    const key = killSwitchKeyForTarget(destination);
+    return released !== null && key !== null && !released.has(key);
+  };
   return registry
-    .filter((entry) => entry.enabled && (released === null || released.has(entry.target)))
+    .filter((entry) => entry.enabled)
     .map((entry) => ({
       target: entry.target,
       requiredWorkerTarget: appEnv === 'local' ? 'discord:canary' : `discord:${entry.target}`,
       reason: 'missing-worker' as const,
     }))
-    .filter((entry) => !workerTargets.includes(entry.requiredWorkerTarget));
+    .filter(({ requiredWorkerTarget }) => !stopped(requiredWorkerTarget) && !workerTargets.includes(requiredWorkerTarget));
 }
 
 /**
