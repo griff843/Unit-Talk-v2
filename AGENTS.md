@@ -14,7 +14,8 @@ Read mission documents progressively:
   governance, or operating-model decisions.
 - Read relevant sections of `docs/mission/plan.md` only when the work packet or brief identifies a
   current-plan dependency. Claude owns this file; Codex does not edit it unless explicitly assigned.
-- Never modify `docs/mission/intent.md` or redefine the mission.
+- Never modify `docs/mission/intent.md` or redefine the mission. The current goal is in `CLAUDE.md`, under
+  "Mission — mandatory context".
 
 For product-behavior changes, including backend behavior that changes what a product can do or
 record, read the product intent and the contracts it indexes:

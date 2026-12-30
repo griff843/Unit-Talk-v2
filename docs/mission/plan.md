@@ -1,6 +1,6 @@
 # Mission Plan — live
 
-**Owner:** Claude. Rebuilt 2026-12-16 from the founder decisions on issue #1747 and from current evidence. This is the only roadmap. It is not a log or a ticket list.
+**Owner:** Claude. Rebuilt 2026-12-16 from the founder decisions on issue #1747 and from current evidence. Direction updated 2026-12-30; the rest is as read on 2026-12-16. This is the only roadmap. It is not a log or a ticket list.
 **Read against:** `origin/main` `75c14313e` (2026-12-16), GitHub pull requests and workflow runs, and existing records. Production was not read for this edition.
 **Archives, read on demand, never at session start:**
 [`plan-readings.md`](plan-readings.md) (dated readings to 2026-11-04) ·
@@ -13,20 +13,24 @@ verify **UNKNOWN**. Live evidence overrides this page.
 
 ---
 
-## 0. Direction (Griff, 2026-12-16)
+## 0. Direction (Griff, 2026-12-30)
 
-The full text is in [`intent.md`](intent.md), "Founder direction".
+The full text is in [`intent.md`](intent.md), "Founder direction — 2026-12-30". It governs where this page differs.
 
-1. **Goal:** a first commercial launch of a human-led picks service that keeps watching a pick after it is
-   published. No fixed date.
-2. **The launch needs:** live data, automated grading, reliable delivery, updates on published picks, transparent
-   performance, graphics and recaps, the full membership lifecycle, and
-   essential support. The PM added basic game-day threads on 2026-12-16.
-3. **Not needed first:** VIP+, Black Label, owner research tools, full model certification.
-4. **Still true from 2026-10-13:** real Track Only picks are judged by quantity and truthful
-   reconciliation, not by a calendar. A labelled manual fallback is valid and claims no provider
+1. **Goal:** launch and grow a commercially successful sports intelligence platform, starting with a human-led picks
+   service enhanced by automated intelligence. No fixed date.
+2. **Published picks are watched through their whole life:** live odds, line movement, injuries, availability, results,
+   automated grading, corrections and closing-line value.
+3. **What members get:** transparent performance records, professional graphics, recaps, personalized tracking, premium
+   alerts, membership management, onboarding and essential support. The PM added basic game-day threads on 2026-12-16.
+4. **At the same time, not afterwards:** research, predictive models, analytics and sports intelligence. The human-led
+   service is how we launch, not the limit of the product. Full model certification still isn't needed for the
+   human-led launch (section 7, row 1).
+5. **Track Only is for validation.** Real picks are judged by enough representative volume, accurate settlement and
+   truthful reconciliation, not by a calendar. A labelled manual fallback is valid and claims no provider
    verification and no CLV. Provider evidence is never made up.
-5. **Unchanged:** every number in the readiness contract, every requirement for system picks and edge claims, and
+6. **Ready to launch** means shown to work for customers, reliable to operate and authorized for production.
+7. **Unchanged:** every number in the readiness contract, every requirement for system picks and edge claims, and
    every reserved decision. Human picks have their own launch gate.
 
 ---
@@ -70,7 +74,7 @@ assignments and can change; the area stays.
 | Game day | Game-day threads; pick, result and recap graphics; website records and capper profiles | `ut-presentation` |
 | Commerce and cappers | Whop setup: products, $1 trial, roles, refund settings and referrals; access checks with real accounts; support; capper program; Smart Form rules | `ut-capper-acceptance` |
 | Data capacity | Storage, archive, capacity for six leagues | `ut-db-remediation` |
-| Research | Player history, the owner's research page, the prop model | `ut-presentation`, after game-day threads |
+| Research | Player history, the owner's research page, the prop model | `ut-presentation`, alongside game-day threads (Griff, 2026-12-30) |
 | Release | Deploy path, WORK-2026121520, WORK-2026121526, WORK-2026121527 with 1528, merge queue | `ut-harness-trim` |
 | Priorities, verdicts, questions for Griff | This plan | PM |
 | Anything reserved | [`intent.md`](intent.md) "Reserved decisions" | **Griff** |
@@ -144,10 +148,18 @@ Then, with Griff's approval at each step: start NBA, measure the first day, deci
 Every promised feature is proved with real member accounts, on the release that will serve them. Griff then
 decides on member delivery. Check too that no unlabelled live pick can go out.
 
+### Alongside the steps above
+
+Griff, 2026-12-30: research, models and analytics continue at the same time as the launch work, and don't hold it up.
+
+- Player stats and the NBA research page (WORK-2026121543, 1544, 1545), the prop model, and the rest of the owner
+  research list in the [Command Center contract](../03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md).
+- Personalized tracking and premium alerts for members. Both are now named parts of the member experience. Which of
+  them the first launch needs isn't decided here; the launch gate and the tiers in the membership contract stand.
+
 ### Later
 
-Player stats and the NBA research page (WORK-2026121543, 1544, 1545), the prop model, VIP+ alerts, and the rest of the owner research list in the
-[Command Center contract](../03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md). Black Label has no schedule.
+Black Label has no schedule.
 
 Original programming (a podcast or show, live sessions and highlights), owner Game day. First step: choose one
 format, one host and one schedule we can keep.
@@ -235,8 +247,8 @@ Settled by the PM on 2026-12-16, with no change to a reserved decision:
 - **Grading is deliberately not contained** (`UNIT_TALK_GRADING_CRON_AUTORUN=true`).
 - **Four separate steps:** a merge is not a migration apply; an apply is not a deploy; a deploy is not a
   delivery release.
-- **All planned work lands by pull request on green CI.** Required checks on `main`: `verify`,
-  `Executor Result Validation`, `Merge Gate`, `P0 Protocol`.
+- **All planned work lands by pull request on green CI.** Required checks on `main` since
+  2026-12-30: `verify` and `independent-review`. The rules are in `CLAUDE.md`, "Merging".
 
 ---
 
@@ -251,7 +263,7 @@ Settled by the PM on 2026-12-16, with no change to a reserved decision:
 | Membership, tiers, entitlements | `docs/03_product/MEMBERSHIP_PRODUCT_CONTRACT.md` |
 | Smart Form product intent | `docs/03_product/smart-form/intent.md` |
 | Command Center | `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` |
-| Execution truth, lanes, done-gate, merge authority | `EXECUTION_TRUTH_MODEL.md`, `LANE_MANIFEST_SPEC.md`, `TRUTH_CHECK_SPEC.md`, `.github/workflows/merge-gate.yml` |
+| Execution truth, merge authority | `EXECUTION_TRUTH_MODEL.md`; `CLAUDE.md`, "Merging" |
 | Migration workflow | `docs/05_operations/DB_MIGRATION_WORKFLOW.md` |
 
 ---

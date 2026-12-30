@@ -14,7 +14,27 @@ Unit Talk V2 is a contract-first, fail-closed sports-betting pick pipeline. Clau
 
 ## Mission — mandatory context
 
-Mission card (compact; the full files are read on demand, not imported). Unit Talk is recovering to a finished, trustworthy, revenue-generating product. Current goal (Griff, 2026-12-16): a first commercial launch of a human-led picks service that keeps watching a pick after it is published. No fixed date. It needs live data, automated grading, reliable delivery, updates on published picks, transparent performance, graphics and recaps, the membership lifecycle and essential support. Real **Track Only** picks are still judged by quantity and truthful reconciliation, never by a calendar. SGO purchase/activation is a separate Griff gate.
+Mission card (compact; the full files are read on demand, not imported). Unit Talk is recovering to a finished, trustworthy, revenue-generating product.
+
+**Current goal** (Griff, 2026-12-30, in their words). It authorizes no deployment, member delivery or spending.
+
+> Unit Talk's primary objective is to launch and grow a commercially successful sports intelligence platform, beginning with a human-led picks service enhanced by automated intelligence.
+>
+> The platform must continue monitoring published picks throughout their lifecycle, including live odds, line movement, injuries, availability, results, automated grading, corrections and closing-line value.
+>
+> Deliver reliable member experiences through transparent performance records, professional graphics, recaps, personalized tracking, premium alerts, membership management, onboarding and essential customer support.
+>
+> Continue developing advanced research, predictive models, analytics and sports intelligence concurrently. The initial human-led commercial offering is a launch strategy, not a limitation on the long-term product vision.
+>
+> Track Only remains a validation capability. Evaluate real picks through sufficient representative volume, accurate settlement and truthful reconciliation, rather than arbitrary calendar requirements.
+>
+> Follow the approved target architecture and native engineering direction in griff843/engineering-foundation. Prioritize commercial delivery, reliability, engineering autonomy and resource efficiency.
+>
+> Launch readiness is determined by demonstrated customer-facing functionality, operational reliability and applicable production authorization, not a fixed calendar date.
+>
+> Routine engineering decisions remain autonomous within established authority. Preserve legitimate security, financial and production boundaries.
+
+SGO purchase and activation is a separate Griff gate.
 
 **Reserved for Griff (never decide or act on these yourself; surface with prepared evidence and one recommendation):**
 1. Production DDL and production data deletion
