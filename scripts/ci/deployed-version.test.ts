@@ -73,9 +73,13 @@ test('every scheduled job with a production database key runs the deployed versi
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const at = (day: number) => `2026-01-0${day}T00:00:00Z`;
-const promotedOn = (...days: number[]) => ({
-  jobs: days.map((day) => ({ name: 'Promote production', conclusion: 'success', completed_at: at(day) })),
+const ACTIVATION = 'Promote all production containers';
+const promotion = (day: number, activation: string | null = 'success', job = activation) => ({
+  name: 'Promote production',
+  conclusion: job,
+  steps: [{ name: ACTIVATION, conclusion: activation, completed_at: at(day) }],
 });
+const promotedOn = (...days: number[]) => ({ jobs: days.map((day) => promotion(day)) });
 const approved = [{ state: 'approved', environments: [{ name: 'production' }] }];
 const run = (id: number, sha: string, updated: number) => ({ id, head_sha: sha, updated_at: at(updated) });
 
@@ -160,10 +164,47 @@ test('a promotion counts even when the smoke test after it failed', posix, () =>
   assert.equal(result.output, `sha=${B}\n`);
 });
 
+test('a promotion counts even when a later step of the same job failed', posix, () => {
+  const result = find({
+    'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
+    'runs/2/jobs': { jobs: [promotion(2, 'success', 'failure')] },
+    'runs/2/approvals': approved,
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output, `sha=${B}\n`);
+});
+
+test('a deployment given an older version reports that version', posix, () => {
+  const result = find({
+    'workflows/deploy.yml/runs': { workflow_runs: [{ ...run(2, B, 2), display_title: `Deploy ${A}` }] },
+    'runs/2/jobs': promotedOn(2),
+    'runs/2/approvals': approved,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output, `sha=${A}\n`);
+});
+
+test('the lookup relies on the deploy workflow as it is', () => {
+  const deploy = YAML.parse(readFileSync(path.join(WORKFLOWS, 'deploy.yml'), 'utf8')) as {
+    jobs: Record<string, { name?: string; environment?: unknown; steps: Array<Step & { name?: string }> }>;
+  };
+  assert.match(readFileSync(path.join(WORKFLOWS, 'deploy.yml'), 'utf8'), /^run-name: Deploy \$\{\{ inputs\.image_tag \|\| github\.sha \}\}$/mu);
+  const promote = Object.values(deploy.jobs).find((job) => job.name === 'Promote production');
+  assert.equal(promote?.environment, 'production');
+  const index = promote.steps.findIndex((step) => step.name === ACTIVATION);
+  assert.ok(index >= 0, `deploy.yml must keep the step "${ACTIVATION}"`);
+  assert.match(readFileSync(FIND, 'utf8'), new RegExp(`activation='${ACTIVATION}'`));
+  for (const step of promote.steps.slice(index + 1)) {
+    assert.doesNotMatch(step.run ?? '', /bash deploy\/rollback\.sh/, `${step.name} may change what is running after the promotion`);
+  }
+});
+
 test('a run that never promoted, or was not approved for production, is passed over', posix, () => {
   const result = find({
     'workflows/deploy.yml/runs': { workflow_runs: [run(3, 'c'.repeat(40), 3), run(2, B, 2), run(1, A, 1)] },
-    'runs/3/jobs': { jobs: [{ name: 'Promote production', conclusion: 'skipped', completed_at: at(3) }] },
+    'runs/3/jobs': { jobs: [{ name: 'Promote production', conclusion: 'skipped', steps: [] }] },
     'runs/2/jobs': promotedOn(2),
     'runs/2/approvals': [{ state: 'approved', environments: [{ name: 'canary' }] }],
     'runs/1/jobs': promotedOn(1),
@@ -179,6 +220,18 @@ for (const [name, replies] of Object.entries({
   'the newest deployment cannot be checked': {
     'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
     'runs/2/jobs': promotedOn(2),
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+  },
+  'the last promotion failed while replacing the containers': {
+    'workflows/deploy.yml/runs': { workflow_runs: [run(2, B, 2), run(1, A, 1)] },
+    'runs/2/jobs': { jobs: [promotion(2, 'failure')] },
+    'runs/2/approvals': approved,
+    'runs/1/jobs': promotedOn(1),
+    'runs/1/approvals': approved,
+  },
+  'the deployment was given a tag that is not a commit': {
+    'workflows/deploy.yml/runs': { workflow_runs: [{ ...run(1, A, 1), display_title: 'Deploy latest' }] },
     'runs/1/jobs': promotedOn(1),
     'runs/1/approvals': approved,
   },
