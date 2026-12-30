@@ -271,21 +271,27 @@ export function readPlayerParticipation(
   sportId: string | null,
   teams: Record<'home' | 'away', string>,
   scores: FullGameTeamScores,
-): { played: ReadonlySet<string>; satOut: ReadonlySet<string> } {
+): { played: ReadonlySet<string>; appeared: ReadonlySet<string>; satOut: ReadonlySet<string> } {
   const clockKey = sportId === 'NBA' ? 'secondsPlayed' : null;
+  // Any number at all beside a player's name is enough to doubt that they sat out.
+  const appeared = new Set(
+    eventResult.playerStats
+      .filter(({ stats }) => Object.values(stats).some((value) => value !== 0))
+      .map((row) => row.providerParticipantId),
+  );
   const played = new Set(
     eventResult.playerStats
-      .filter(({ stats }) =>
+      .filter(({ providerParticipantId, stats }) =>
         clockKey === null
-          ? Object.values(stats).some((value) => value !== 0)
-          : (stats[clockKey] ?? 0) > 0,
+          ? appeared.has(providerParticipantId)
+          : (stats[clockKey] ?? 0) > 0 || (stats['played'] ?? 0) > 0,
       )
       .map((row) => row.providerParticipantId),
   );
   const satOut = new Set<string>();
   const roster = eventResult.resolvedEvent?.players ?? [];
   if (clockKey === null || scores.status !== 'ok' || !teams.home || !teams.away) {
-    return { played, satOut };
+    return { played, appeared, satOut };
   }
 
   const teamOf = new Map(roster.map((player) => [player.playerId, player.teamId]));
@@ -301,15 +307,10 @@ export function readPlayerParticipation(
   });
   if (complete) {
     for (const { playerId, teamId } of roster) {
-      const hasStats = eventResult.playerStats.some(
-        (row) =>
-          row.providerParticipantId === playerId &&
-          Object.values(row.stats).some((value) => value !== 0),
-      );
-      if (!hasStats && (teamId === teams.home || teamId === teams.away)) satOut.add(playerId);
+      if (!appeared.has(playerId) && (teamId === teams.home || teamId === teams.away)) satOut.add(playerId);
     }
   }
-  return { played, satOut };
+  return { played, appeared, satOut };
 }
 
 interface ResultScoreChange {
@@ -1185,10 +1186,15 @@ export async function resolveAndInsertResults(
       }
     }
     // A player marked as sitting out whom the feed now shows playing. The feed may have dropped
-    // their props since, so the box score is read against every stored mark.
+    // their props since, so the box score is read against every stored mark. A score that is
+    // not 0 says the same when the box score has no row for them.
     const marked = [...latest.keys()].some((key) => key.endsWith(`|${PLAYER_DID_NOT_PLAY_RESULT_KEY}`));
-    if (marked) await loadParticipants(participation.played);
-    for (const providerParticipantId of marked ? participation.played : []) {
+    const contradicting = new Set<string>(marked ? participation.appeared : []);
+    for (const { providerParticipantId, score } of marked ? eventResult.scoredMarkets : []) {
+      if (providerParticipantId && score !== 0) contradicting.add(providerParticipantId);
+    }
+    await loadParticipants(contradicting);
+    for (const providerParticipantId of contradicting) {
       const participantId = participantByProviderId.get(providerParticipantId)?.id;
       if (!participantId) continue;
       noteChange(
