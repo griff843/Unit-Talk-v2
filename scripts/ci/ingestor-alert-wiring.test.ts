@@ -59,7 +59,7 @@ test('scheduled alert workflow gives each runtime step its required configuratio
   const requiredBindings = {
     SUPABASE_URL: '${{ secrets.SUPABASE_URL }}',
     SUPABASE_ANON_KEY: '${{ secrets.SUPABASE_ANON_KEY }}',
-    SUPABASE_SERVICE_ROLE_KEY: '${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}',
+    SUPABASE_SERVICE_ROLE_KEY: '${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}',
     UNIT_TALK_OPS_ALERT_WEBHOOK_URL: '${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}',
   };
 

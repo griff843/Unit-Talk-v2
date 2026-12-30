@@ -9,7 +9,9 @@ import YAML from 'yaml';
 const WORKFLOWS = path.join(process.cwd(), '.github', 'workflows');
 const FIND = path.join(process.cwd(), '.github', 'actions', 'deployed-version', 'find.sh');
 const LOOKUP = './.deployed-version/.github/actions/deployed-version';
-const PRODUCTION_KEY = /secrets\.(SUPABASE_SERVICE_ROLE_KEY|SUPABASE_DB_URL|SUPABASE_DB_POOLER_URL)\b/;
+const OLD_KEY = /secrets\.(SUPABASE_SERVICE_ROLE_KEY|SUPABASE_DB_URL|SUPABASE_DB_POOLER_URL|DISCORD_BOT_TOKEN)\b/;
+const MONITORING_KEY = /secrets\.MONITORING_\w+/;
+const MONITORING = 'production-monitoring';
 
 /** Compares the repository's own migrations with the database, so it needs the newest files. */
 const RUNS_FROM_MAIN = new Set(['live-schema-parity.yml']);
@@ -38,14 +40,33 @@ function scheduledProductionJobs(): Array<{ label: string; workflow: Workflow; j
     if (RUNS_FROM_MAIN.has(file)) continue;
     const workflow = YAML.parse(readFileSync(path.join(WORKFLOWS, file), 'utf8')) as Workflow;
     if (!workflow.on || typeof workflow.on !== 'object' || !('schedule' in workflow.on)) continue;
-    const sharedKey = PRODUCTION_KEY.test(JSON.stringify(workflow.env ?? null));
     for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
-      if (job.environment) continue;
-      if (sharedKey || PRODUCTION_KEY.test(JSON.stringify(job))) found.push({ label: `${file}/${name}`, workflow, job });
+      if (MONITORING_KEY.test(JSON.stringify(job))) found.push({ label: `${file}/${name}`, workflow, job });
     }
   }
   return found;
 }
+
+test('scheduled jobs take their production keys from the monitoring environment', () => {
+  let bound = 0;
+  for (const file of readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name))) {
+    const workflow = YAML.parse(readFileSync(path.join(WORKFLOWS, file), 'utf8')) as Workflow;
+    // An environment key is empty here, because workflow-level `env` belongs to no environment.
+    assert.doesNotMatch(JSON.stringify(workflow.env ?? null), MONITORING_KEY, `${file} shares a monitoring key with every job`);
+    const events = Object.keys(workflow.on ?? {});
+    const scheduled = events.includes('schedule');
+    if (scheduled) assert.doesNotMatch(JSON.stringify(workflow.env ?? null), OLD_KEY, `${file} shares a production key with every job`);
+    for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
+      const text = JSON.stringify(job);
+      if (scheduled && (!job.environment || job.environment === MONITORING)) assert.doesNotMatch(text, OLD_KEY, `${file}/${name} must use the ${MONITORING} environment`);
+      if (MONITORING_KEY.test(text)) assert.equal(job.environment, MONITORING, `${file}/${name} reads a monitoring key`);
+      if (job.environment !== MONITORING) continue;
+      bound += 1;
+      assert.ok(!events.some((event) => event.startsWith('pull_request')), `${file}/${name} must not run on pull requests`);
+    }
+  }
+  assert.ok(bound >= 12, `expected the known monitoring jobs, found ${bound}`);
+});
 
 test('every scheduled job with a production database key runs the deployed version', () => {
   const jobs = scheduledProductionJobs();

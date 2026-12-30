@@ -69,6 +69,8 @@ env:
 jobs:
   db-health-check:
     name: DB Health Tripwire (read-only)
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -106,8 +108,7 @@ jobs:
       - name: Select live DB connection URL (prefer pooler)
         uses: ./.github/actions/supabase-pooler-url
         with:
-          pooler-url: ${{ secrets.SUPABASE_DB_POOLER_URL }}
-          direct-url: ${{ secrets.SUPABASE_DB_URL }}
+          pooler-url: ${{ secrets.MONITORING_DB_POOLER_URL }}
           out-env: SUPABASE_DB_URL
 
       # Red here means the harness could not run: bad configuration, an
@@ -116,7 +117,7 @@ jobs:
       - name: Run DB health checks
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           # GitHub issue number that receives alerts. Unset means no alert
           # target; the run annotates that instead of posting nowhere.

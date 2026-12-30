@@ -1,15 +1,8 @@
 name: Live Schema Parity
 
 on:
-  pull_request:
-    paths:
-      - 'supabase/migrations/**'
-      - 'scripts/ops/compare-databases.ts'
-      - 'scripts/ci/schema-drift-gate.ts'
-      - 'scripts/db-inspect/**'
-      - '.github/workflows/live-schema-parity.yml'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
+  # Not on pull requests: this reads production with an administrator login. `verify` already
+  # builds the database from a pull request's migrations, from empty and as an upgrade.
   push:
     branches:
       - main
@@ -34,6 +27,8 @@ jobs:
   # two-job pattern is the supported workaround.
   check-config:
     name: Check DB configuration
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     outputs:
       db-configured: ${{ steps.check.outputs.configured }}
@@ -41,9 +36,8 @@ jobs:
     steps:
       - id: check
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           # Preferred IPv4-reachable session-mode pooler URL (see supabase-pooler-url action).
-          SUPABASE_DB_POOLER_URL: ${{ secrets.SUPABASE_DB_POOLER_URL }}
+          SUPABASE_DB_POOLER_URL: ${{ secrets.MONITORING_DB_POOLER_URL }}
           # Opt-in enforcement flag (mirrors CI_REQUIRE_DB_SMOKE / required-db-smoke).
           CI_REQUIRE_SCHEMA_PARITY: ${{ vars.CI_REQUIRE_SCHEMA_PARITY }}
         run: |
@@ -51,10 +45,7 @@ jobs:
           #   - explicit opt-in flag CI_REQUIRE_SCHEMA_PARITY truthy, OR
           #   - the ref is protected, OR
           #   - the ref is main.
-          # On feature-branch PRs (none of the above) missing DB secrets are a LOUD skip,
-          # not a failure. Once the flag is set (after provisioning the preferred
-          # SUPABASE_DB_POOLER_URL secret or fallback SUPABASE_DB_URL secret) a
-          # missing/unreachable DB is treated as a FAILURE, never a silent skip.
+          # On main a missing or unreachable database is a FAILURE, never a silent skip.
           required=false
           case "$CI_REQUIRE_SCHEMA_PARITY" in
             1|true|TRUE|yes|YES) required=true ;;
@@ -64,16 +55,14 @@ jobs:
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
 
-          # Configured when EITHER the pooler URL (preferred) or the direct URL is present.
           # Diagnostics report presence only, never the secret values.
           echo "pooler URL configured: $([ -n "$SUPABASE_DB_POOLER_URL" ] && echo yes || echo no)"
-          echo "direct URL configured: $([ -n "$SUPABASE_DB_URL" ] && echo yes || echo no)"
-          if [ -n "$SUPABASE_DB_POOLER_URL" ] || [ -n "$SUPABASE_DB_URL" ]; then
+          if [ -n "$SUPABASE_DB_POOLER_URL" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             if [ "$required" = "true" ]; then
-              echo "::error title=Live schema parity unverified::Neither SUPABASE_DB_POOLER_URL nor SUPABASE_DB_URL is configured but parity is REQUIRED on this ref. A skip is treated as FAIL (D-CONST-4 / D-CONST-7, fail-closed). Provision the SUPABASE_DB_POOLER_URL secret."
+              echo "::error title=Live schema parity unverified::MONITORING_DB_POOLER_URL is not set in the production-monitoring environment but parity is REQUIRED on this ref. A skip is treated as FAIL (D-CONST-4 / D-CONST-7, fail-closed). Set that secret."
             else
               echo "::warning title=Live schema parity skipped::No live DB URL configured — parity not verified on this feature ref. This is a LOUD skip, not a pass."
             fi
@@ -90,11 +79,13 @@ jobs:
     steps:
       - name: Fail closed — parity required but DB unconfigured
         run: |
-          echo "::error title=Live schema parity unverified::Parity is REQUIRED on this ref but neither SUPABASE_DB_POOLER_URL nor SUPABASE_DB_URL is configured. Per fail-closed doctrine (D-CONST-4/D-CONST-7) a silent skip is treated as FAILURE. Provision the SUPABASE_DB_POOLER_URL secret to verify live schema parity."
+          echo "::error title=Live schema parity unverified::Parity is REQUIRED on this ref but MONITORING_DB_POOLER_URL is not set in the production-monitoring environment. Per fail-closed doctrine (D-CONST-4/D-CONST-7) a silent skip is treated as FAILURE. Set that secret to verify live schema parity."
           exit 1
 
   schema-parity:
     name: Live Schema Parity
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     needs: check-config
     if: needs.check-config.outputs.db-configured == 'true'
     runs-on: ubuntu-latest
@@ -116,23 +107,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # UTV2-1630: this job puts a PRODUCTION superuser Postgres URL in the
-      # environment and then runs comparison scripts from the PR's own checkout.
-      # Both of those scripts are inside this workflow's own trigger path filter,
-      # so a pull request that edits them executes its own version with full
-      # DDL/DML rights on production. "Catalog reads only" is a property of code
-      # the pull request replaces, not a control.
-      - name: Refuse to run PR-modified code against production
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          npx --yes tsx scripts/ci/assert-unmodified-vs-base.ts \
-            --base "${{ github.event.pull_request.base.sha }}" \
-            --head "${{ github.event.pull_request.head.sha }}" \
-            scripts/ops/compare-databases.ts \
-            scripts/ci/schema-drift-gate.ts \
-            scripts/ci/assert-unmodified-vs-base.ts
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -181,8 +155,7 @@ jobs:
         id: actual-db-url
         uses: ./.github/actions/supabase-pooler-url
         with:
-          pooler-url: ${{ secrets.SUPABASE_DB_POOLER_URL }}
-          direct-url: ${{ secrets.SUPABASE_DB_URL }}
+          pooler-url: ${{ secrets.MONITORING_DB_POOLER_URL }}
           out-env: ''
 
       - name: Start Supabase local stack

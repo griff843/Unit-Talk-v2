@@ -16,6 +16,8 @@ concurrency:
 jobs:
   alerting-pass:
     name: Run alert detection and notification
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -69,12 +71,12 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           ALERT_AGENT_ENABLED: 'true'
           LINE_ALERTS_LIVE: ${{ vars.UNIT_TALK_LINE_ALERTS_LIVE }}
           SYSTEM_PICKS_ENABLED: 'false'
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_BOT_TOKEN: ${{ secrets.MONITORING_DISCORD_BOT_TOKEN }}
           UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}
           # Member-facing alert delivery is NOT authorized. The alert-worthy tier
           # would otherwise fan out to discord:trader-insights via resolveChannels().
@@ -84,6 +86,8 @@ jobs:
 
   monitor:
     name: Check ingestion and alert-system freshness
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     needs: alerting-pass
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -122,7 +126,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES: ${{ vars.UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES || '30' }}
           INGESTOR_ALERT_CYCLE_THRESHOLD_MINUTES: ${{ vars.INGESTOR_ALERT_CYCLE_THRESHOLD_MINUTES || '30' }}
           INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES: ${{ vars.INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES || '60' }}
@@ -140,5 +144,5 @@ jobs:
           UNIT_TALK_SGO_INGESTION_ENABLED: ${{ vars.UNIT_TALK_SGO_INGESTION_ENABLED }}
           UNIT_TALK_SGO_RESULTS_ENABLED: ${{ vars.UNIT_TALK_SGO_RESULTS_ENABLED }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_BOT_TOKEN: ${{ secrets.MONITORING_DISCORD_BOT_TOKEN }}
           UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}

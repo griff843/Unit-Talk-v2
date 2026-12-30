@@ -62,6 +62,8 @@ env:
 jobs:
   refresh:
     name: Measure and publish readiness
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -128,7 +130,7 @@ jobs:
           # Production READ credentials. This job is schedule/dispatch only and is
           # never reachable from a pull request.
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: pnpm ops:readiness-refresh
 
