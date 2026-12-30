@@ -14,14 +14,8 @@ export interface RecapStatus {
   evidenceId?: string;
 }
 /** A result saved by the settlement itself, which the worker sends (WORK-2026122995). */
-export interface SavedNotice {
-  factKind: string;
-  notices: Array<{ id: number; status: string; channel_id: string; message_id: string | null; error: string | null; changed_at: string }>;
-}
-export function summarizeSavedNotice({ factKind, notices }: SavedNotice): RecapStatus {
-  if (factKind === 'repeat') return {
-    state: 'not-applicable', title: 'Nothing new to post', description: 'This settlement repeats the result members already had, so no message is owed.',
-  };
+export interface SavedNotice { id: number; status: string; channel_id: string; message_id: string | null; error: string | null; changed_at: string }
+export function summarizeSavedNotice(notices: SavedNotice[]): RecapStatus {
   const notice = notices[0];
   if (!notice || notices.length > 1) return {
     state: 'unavailable', title: 'Recap outcome unresolved', description: 'The saved result message could not be matched to one destination.',

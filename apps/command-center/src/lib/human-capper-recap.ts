@@ -68,7 +68,7 @@ export function describeRecapOutcome(
   };
   if (reason === 'sent_as_pick_notice') return {
     kind: 'unresolved', headline: 'Result message handled by the sender — not confirmed as posted yet',
-    detail: `The settlement saved what ${audience} should be told. It is sent when its delivery switches are open. The pick's Settlement recap shows the outcome; do not post it by hand.`, reason,
+    detail: `What ${audience} should be told is saved with this settlement, or with the earlier one it repeats. It is sent when its delivery switches are open. The pick's Settlement recap shows the outcome; do not post it by hand.`, reason,
   };
   if (reason === 'pick_notice_owner_unreadable') return {
     kind: 'unresolved', headline: 'Recap outcome unresolved',

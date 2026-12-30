@@ -22,8 +22,8 @@ test('a later refused retry cannot erase a previously confirmed publication', ()
   assert.equal(summarizeRecapEvidence([retry, row()], false).state, 'posted');
 });
 test('a saved result message reports what the sender recorded', () => {
-  const read = (status: string, message_id: string | null = null, error: string | null = null) => summarizeSavedNotice({
-    factKind: 'result', notices: [{ id: 7, status, channel_id: '123', message_id, error, changed_at: '2026-12-30T20:00:00Z' }] });
+  const read = (status: string, message_id: string | null = null, error: string | null = null) => summarizeSavedNotice(
+    [{ id: 7, status, channel_id: '123', message_id, error, changed_at: '2026-12-30T20:00:00Z' }]);
   const sent = read('sent', '456');
   assert.deepEqual([sent.state, sent.channel, sent.postedAt], ['posted', '123', '2026-12-30T20:00:00Z']);
   assert.match(sent.description, /456/);
@@ -33,6 +33,5 @@ test('a saved result message reports what the sender recorded', () => {
   assert.match(read('refused', null, 'discord_403').description, /discord_403/);
   assert.equal(read('expired').state, 'not-posted');
   assert.equal(read('unresolved').state, 'unavailable');
-  assert.equal(summarizeSavedNotice({ factKind: 'repeat', notices: [] }).state, 'not-applicable');
-  assert.equal(summarizeSavedNotice({ factKind: 'result', notices: [] }).state, 'unavailable');
+  assert.equal(summarizeSavedNotice([]).state, 'unavailable');
 });
