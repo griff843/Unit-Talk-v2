@@ -25,14 +25,19 @@ begin
   if to_regprocedure('public.warehouse_retention_execute_scheduled_day(uuid,text,timestamp with time zone,text,text)') is not null then
     raise duplicate_function using message = 'warehouse_retention_execute_scheduled_day already exists; refusing before DDL';
   end if;
-  -- Roles belong to the whole cluster, so an unused one from another database is taken over. One that can do more is not.
+  -- Roles belong to the whole cluster, so an unused one from another database is taken over. One that owns or
+  -- may use anything here, or that somebody already has, is not.
   if exists (
     select 1 from pg_catalog.pg_roles r
      where r.rolname = 'warehouse_retention_scheduled_executor'
        and (r.rolcanlogin or r.rolinherit or r.rolsuper or r.rolcreatedb or r.rolcreaterole or r.rolreplication or r.rolbypassrls
-            or exists (select 1 from pg_catalog.pg_auth_members m where m.member = r.oid))
+            or exists (select 1 from pg_catalog.pg_auth_members m
+                        where m.member = r.oid or (m.roleid = r.oid and m.member <> current_user::regrole))
+            or exists (select 1 from pg_catalog.pg_shdepend d
+                        where d.refclassid = 'pg_catalog.pg_authid'::regclass and d.refobjid = r.oid
+                          and d.dbid in (0, (select b.oid from pg_catalog.pg_database b where b.datname = current_database()))))
   ) then
-    raise invalid_authorization_specification using message = 'role warehouse_retention_scheduled_executor exists and can do more than it should';
+    raise invalid_authorization_specification using message = 'role warehouse_retention_scheduled_executor exists and is not an empty role';
   end if;
   if not exists (select 1 from pg_catalog.pg_roles where rolname = 'warehouse_retention_scheduled_executor') then
     create role warehouse_retention_scheduled_executor nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
