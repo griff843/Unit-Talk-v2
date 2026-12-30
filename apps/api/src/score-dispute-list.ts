@@ -44,7 +44,13 @@ export async function listScoreDisputes(
       if (rows) rows.push(row);
       else rowsByPick.set(row.pick_id, [row]);
     }
-    for (const [pickId, recent] of rowsByPick) {
+    for (const [pickId, read] of rowsByPick) {
+      // A correction can be recent while the settlement it corrects is older than this read,
+      // and the automatic settlement is what names the game.
+      const ids = new Set(read.map((row) => row.id));
+      const recent = read.some((row) => row.corrects_id !== null && !ids.has(row.corrects_id))
+        ? await repositories.settlements.listByPick(pickId)
+        : read;
       const dispute = (await review.forPick(pickId, recent))();
       if (!dispute) continue;
       const pick = await repositories.picks.findPickById(pickId);

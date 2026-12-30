@@ -456,6 +456,17 @@ test('past the read limit, picks the unread records could concern are held and t
   assert.equal((await w.recap(MONDAY_DAILY)).record, '2-0-0');
 });
 
+test('a pick settled again by hand is listed when its first settlement is older than the read', async (t) => {
+  const w = await gradedOver(t);
+  await w.byHand(w.id, 'win');
+  const readRecent = w.repos.settlements.listRecent.bind(w.repos.settlements);
+  w.repos.settlements.listRecent = async (limit) =>
+    (await readRecent(limit)).filter((row) => row.source === 'operator');
+  assert.deepEqual((await listScoreDisputes(w.repos)).disputes, []);
+  await w.change('2026-12-22T02:00:00.000Z', 212, 208);
+  assert.deepEqual((await listScoreDisputes(w.repos)).disputes.map((d) => d.pickId), [w.id]);
+});
+
 test('a Track Only pick is listed for review, answered by hand, and never delivered', async (t) => {
   const w = await gradedOver(t, { trackOnly: true });
   await w.change(CHANGED, 212, 208);
