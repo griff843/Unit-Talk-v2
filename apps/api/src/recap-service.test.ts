@@ -35,7 +35,7 @@ test('recap pages retain every loss and retry only unsent pages after a delivery
     fetchImpl: async (_input: string | URL | Request, init?: RequestInit) => {
       attempts++;
       if (attempts === 2)
-        return new Response('fixture failure', { status: 503 });
+        return new Response('rate limited', { status: 429 });
       successfulBodies.push(String(init?.body));
       return new Response(JSON.stringify({ id: `message-${attempts}` }), {
         status: 200,
@@ -98,6 +98,7 @@ import {
   postRecapSummary,
   buildRecapIdempotencyKey,
   easternWallTimeToUtc,
+  RECAP_SENDER_ID,
   type RecapPeriod,
 } from './recap-service.js';
 import { readReplacedResult } from './settlement-correction.js';
@@ -707,6 +708,396 @@ test('postRecapSummary does not enqueue a recap whose topPlay comes from an evid
       process.env.RECAP_DRY_RUN = previousDryRun;
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// Send once: one window is posted to Discord at most once (RECAP_SEND_ONCE_GUARD)
+// ---------------------------------------------------------------------------
+
+/** A seeded window, recap env, and a recorded stand-in for Discord. Nothing leaves the process. */
+async function sendOnceFixture(t: { after: (fn: () => void) => void }) {
+  const previous = {
+    DISCORD_BOT_TOKEN: process.env.DISCORD_BOT_TOKEN,
+    RECAP_DRY_RUN: process.env.RECAP_DRY_RUN,
+    UNIT_TALK_DISCORD_TARGET_MAP: process.env.UNIT_TALK_DISCORD_TARGET_MAP,
+  };
+  Object.assign(process.env, {
+    DISCORD_BOT_TOKEN: 'fixture-token',
+    RECAP_DRY_RUN: 'false',
+    UNIT_TALK_DISCORD_TARGET_MAP: JSON.stringify({ 'discord:recaps': '1300411261854547968' }),
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetRecapSchedulerStateForTests();
+  });
+  const repositories = createInMemoryRepositoryBundle();
+  const pickId = await createSettledPick(repositories, {
+    selection: 'Over 24.5',
+    market: 'points-all-game-ou',
+    odds: 150,
+    stakeUnits: 1,
+    submittedBy: 'griff843',
+    result: 'win',
+    settledAt: '2026-03-27T19:00:00.000Z',
+  });
+  const posts: string[] = [];
+  /** Runs while Discord is "handling" the post, before it answers. */
+  const hooks: { duringPost?: () => Promise<void> } = {};
+  const fetchImpl = async (_input: string | URL | Request, init?: RequestInit) => {
+    posts.push(String(init?.body ?? ''));
+    const duringPost = hooks.duringPost;
+    delete hooks.duringPost;
+    await duringPost?.();
+    return new Response(JSON.stringify({ id: `90000000000000000${posts.length}` }), {
+      status: 200,
+    });
+  };
+  return {
+    repositories,
+    pickId,
+    posts,
+    hooks,
+    fetchImpl,
+    options: { now: new Date('2026-03-28T15:00:00.000Z'), fetchImpl },
+  };
+}
+
+test('send once: a second sender that arrives while the first post is in flight does not post', async (t) => {
+  const f = await sendOnceFixture(t);
+  let second: Awaited<ReturnType<typeof postRecapSummary>> | undefined;
+  f.hooks.duringPost = async () => {
+    const [row] = await recapRows(f.repositories, f.pickId);
+    assert.equal(row?.status, 'processing');
+    assert.equal(row?.claimed_by, RECAP_SENDER_ID);
+    second = await postRecapSummary('daily', f.repositories, f.options);
+  };
+
+  const first = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(first.ok && first.postsCount, 1);
+  assert.equal(second?.ok, false);
+  assert.equal(second?.ok === false && second.reason, 'recap send in doubt');
+  assert.equal(f.posts.length, 1);
+  const rows = await recapRows(f.repositories, f.pickId);
+  assert.deepEqual(rows.map((row) => row.status), ['sent']);
+});
+
+test('send once: Discord accepts the post and the transport throws before the response; no retry posts it again', async (t) => {
+  const f = await sendOnceFixture(t);
+  const accepted: string[] = [];
+  const lost = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async (_input, init) => {
+      accepted.push(String(init?.body ?? '')); // Discord has the message
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    },
+  });
+
+  assert.equal(lost.ok === false && lost.reason, 'recap send in doubt');
+  assert.equal(lost.ok === false && lost.cause, 'fetch failed (ECONNRESET)');
+  const [row] = await recapRows(f.repositories, f.pickId);
+  assert.equal(row?.status, 'processing', 'the row keeps its claim; it is not released for retry');
+  assert.equal(row?.attempt_count, 0);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const retry = await postRecapSummary('daily', f.repositories, f.options);
+    assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+  }
+  assert.equal(accepted.length + f.posts.length, 1, 'the accepted post is the only one');
+
+  // The uncertainty is on record against the row, without the pick's selection.
+  const doubt =
+    (await f.repositories.audit.listByEntity?.('distribution_outbox', row!.id, 'distribution.send_in_doubt')) ?? [];
+  assert.equal(doubt.length, 1);
+  assert.ok(!JSON.stringify(doubt[0]?.payload).includes('Over 24.5'));
+});
+
+test('send once: a stale-claim sweep that puts the row back to pending does not get it posted again', async (t) => {
+  const f = await sendOnceFixture(t);
+  // The sender stopped after Discord accepted: the receipt write failed.
+  const record = f.repositories.receipts.record.bind(f.repositories.receipts);
+  f.repositories.receipts.record = async () => {
+    throw new Error('receipt insert failed');
+  };
+  await assert.rejects(postRecapSummary('daily', f.repositories, f.options), /receipt insert failed/);
+  f.repositories.receipts.record = record;
+  assert.equal(f.posts.length, 1);
+
+  // A worker whose targets include the recap channel sweeps the stale claim.
+  const reaped = await f.repositories.outbox.reapStaleClaims(
+    'discord:recaps',
+    new Date(Date.now() + 60_000).toISOString(),
+    'stale claim reaped by worker-1',
+  );
+  assert.equal(reaped.length, 1);
+  const [row] = await recapRows(f.repositories, f.pickId);
+  assert.equal(row?.status, 'pending');
+  assert.equal(row?.attempt_count, 1);
+
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: a delayed reader cannot post after another sender lost its response and the claim was swept', async (t) => {
+  const f = await sendOnceFixture(t);
+  const outbox = f.repositories.outbox;
+  assert.ok(outbox.claimForSend);
+  const claim = outbox.claimForSend.bind(outbox);
+  let delayFirst = true;
+  outbox.claimForSend = async (...args) => {
+    if (delayFirst) {
+      delayFirst = false;
+      // A has read pending attempt 0. B wins, Discord accepts, and the response is lost.
+      f.hooks.duringPost = async () => {
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      };
+      const b = await postRecapSummary('daily', f.repositories, f.options);
+      assert.equal(b.ok === false && b.reason, 'recap send in doubt');
+      assert.equal(f.posts.length, 1);
+      const swept = await outbox.reapStaleClaims(
+        'discord:recaps',
+        new Date(Date.now() + 60_000).toISOString(),
+        'stale claim reaped by worker-1',
+      );
+      assert.equal(swept.length, 1);
+      assert.equal(swept[0]?.attempt_count, 1);
+    }
+    return claim(...args);
+  };
+
+  const a = await postRecapSummary('daily', f.repositories, f.options);
+  assert.equal(f.posts.length, 1, 'the delayed claim must not trigger a second post');
+  assert.equal(a.ok === false && a.reason, 'recap send in doubt');
+  const [row] = await recapRows(f.repositories, f.pickId);
+  assert.equal(row?.status, 'pending');
+  assert.equal(row?.attempt_count, 1);
+  assert.equal(row?.claimed_by, null);
+});
+
+test('send once: a connection that was never made is a plain failure, and the retry posts once', async (t) => {
+  const f = await sendOnceFixture(t);
+  const refused = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+    },
+  });
+  assert.equal(refused.ok === false && refused.reason, 'discord post failed');
+
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok && retry.postsCount, 1);
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: a permanent rejection (HTTP 403) dead-letters the row and leaves no claim behind', async (t) => {
+  const f = await sendOnceFixture(t);
+  const rejected = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => new Response('forbidden', { status: 403 }),
+  });
+
+  assert.equal(rejected.ok === false && rejected.reason, 'discord post failed');
+  assert.equal(rejected.ok === false && rejected.cause, 'HTTP 403');
+  const rows = await recapRows(f.repositories, f.pickId);
+  assert.deepEqual(rows.map((row) => row.status), ['dead_letter']);
+  assert.equal(f.posts.length, 0);
+});
+
+test('send once: the delivery stop still wins; a stopped window posts nothing and claims nothing', async (t) => {
+  const f = await sendOnceFixture(t);
+  await f.repositories.killSwitch!.setKilled({ target: 'best-bets', killed: true, actor: 'test' });
+
+  const result = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(result.ok === false && result.reason, 'no settled picks in window');
+  assert.equal(f.posts.length, 0);
+  assert.equal((await recapRows(f.repositories, f.pickId)).length, 0);
+});
+
+test('mutation control: removing RECAP_TRANSPORT_DOUBT_GUARD releases an accepted post for a second send', async (t) => {
+  const sourcePath = fileURLToPath(new URL('./recap-service.ts', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const guard = /\s*\/\/ RECAP_TRANSPORT_DOUBT_GUARD_START[\s\S]*?\/\/ RECAP_TRANSPORT_DOUBT_GUARD_END\r?\n/u;
+  assert.match(source, guard, 'RECAP_TRANSPORT_DOUBT_GUARD markers are missing');
+  const mutatedPath = sourcePath.replace(/recap-service\.ts$/u, `recap-service.transport-mutant-${process.pid}.ts`);
+  await writeFile(mutatedPath, source.replace(guard, '\n'));
+  t.after(() => unlink(mutatedPath).catch(() => undefined));
+  const mutant = (await import(pathToFileURL(mutatedPath).href)) as typeof import('./recap-service.js');
+
+  const f = await sendOnceFixture(t);
+  let accepted = 0;
+  await mutant.postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => {
+      accepted++;
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    },
+  });
+  await mutant.postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(accepted + f.posts.length, 2, 'without the guard the accepted post is sent again');
+});
+
+test('send once: Discord accepts, the receipt write fails, and no later attempt posts again', async (t) => {
+  const f = await sendOnceFixture(t);
+  const record = f.repositories.receipts.record.bind(f.repositories.receipts);
+  let failures = 1;
+  f.repositories.receipts.record = async (input) => {
+    if (failures-- > 0) throw new Error('receipt insert failed');
+    return record(input);
+  };
+
+  await assert.rejects(postRecapSummary('daily', f.repositories, f.options), /receipt insert failed/);
+  assert.equal(f.posts.length, 1);
+  const [stranded] = await recapRows(f.repositories, f.pickId);
+  assert.equal(stranded?.status, 'processing');
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const retry = await postRecapSummary('daily', f.repositories, f.options);
+    assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+  }
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: Discord accepts and the receipt is recorded, but marking the row sent fails; the next attempt finishes the row without posting', async (t) => {
+  const f = await sendOnceFixture(t);
+  const markSent = f.repositories.outbox.markSent.bind(f.repositories.outbox);
+  let failures = 1;
+  f.repositories.outbox.markSent = async (id) => {
+    if (failures-- > 0) throw new Error('mark sent failed');
+    return markSent(id);
+  };
+
+  await assert.rejects(postRecapSummary('daily', f.repositories, f.options), /mark sent failed/);
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok && retry.postsCount, 0);
+  assert.equal(f.posts.length, 1);
+  const rows = await recapRows(f.repositories, f.pickId);
+  assert.deepEqual(rows.map((row) => row.status), ['sent']);
+});
+
+for (const status of [408, 500, 502, 503, 504]) {
+  test(`send once: HTTP ${status} after acceptance keeps the claim and prevents a second post`, async (t) => {
+    const f = await sendOnceFixture(t);
+    let accepted = 0;
+    const first = await postRecapSummary('daily', f.repositories, {
+      ...f.options,
+      fetchImpl: async () => {
+        accepted++;
+        return new Response('gateway failure', { status });
+      },
+    });
+
+    assert.equal(first.ok === false && first.reason, 'recap send in doubt');
+    assert.equal(first.ok === false && first.cause, `HTTP ${status}`);
+    const [row] = await recapRows(f.repositories, f.pickId);
+    assert.equal(row?.status, 'processing');
+    assert.equal(row?.attempt_count, 0);
+
+    const retry = await postRecapSummary('daily', f.repositories, f.options);
+    assert.equal(retry.ok === false && retry.reason, 'recap send in doubt');
+    assert.equal(accepted + f.posts.length, 1);
+  });
+}
+
+test('send once: HTTP 429 is retried and the retry posts once', async (t) => {
+  const f = await sendOnceFixture(t);
+  const refused = await postRecapSummary('daily', f.repositories, {
+    ...f.options,
+    fetchImpl: async () => new Response('rate limited', { status: 429 }),
+  });
+  assert.equal(refused.ok === false && refused.reason, 'discord post failed');
+
+  const retry = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(retry.ok && retry.postsCount, 1);
+  assert.equal(f.posts.length, 1);
+});
+
+test('send once: a repository without the claim refuses to send', async (t) => {
+  const f = await sendOnceFixture(t);
+  // An older repository without the method: shadow the class method on this instance.
+  Object.defineProperty(f.repositories.outbox, 'claimForSend', { value: undefined });
+
+  const result = await postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(result.ok === false && result.reason, 'recap send claim unavailable');
+  assert.equal(f.posts.length, 0);
+});
+
+test('send once, scheduler: after a receipt failure the tick records no run, and a restart does not post the window again', async (t) => {
+  const f = await sendOnceFixture(t);
+  t.mock.method(globalThis, 'fetch', f.fetchImpl as typeof fetch);
+  const record = f.repositories.receipts.record.bind(f.repositories.receipts);
+  let failures = 1;
+  f.repositories.receipts.record = async (input) => {
+    if (failures-- > 0) throw new Error('receipt insert failed');
+    return record(input);
+  };
+  const lines: Array<Record<string, unknown>> = [];
+  const logger = {
+    error: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>),
+    info: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>),
+  };
+  const dailyPosts = () => f.posts.filter((body) => body.includes('Daily')).length;
+  const dailyRuns = async () =>
+    (await f.repositories.runs.listByType('recap.post', 50)).filter(
+      (run) => (run.details as { period?: string } | null)?.period === 'daily',
+    ).length;
+
+  resetRecapSchedulerStateForTests();
+  await checkAndPostRecapsForTests(f.repositories, logger, () => new Date('2026-03-28T15:00:10.000Z'));
+  assert.equal(dailyPosts(), 1);
+  assert.equal(await dailyRuns(), 0);
+
+  // Restart: the in-memory guard is gone and the catch-up looks at the same window.
+  resetRecapSchedulerStateForTests();
+  await checkForMissedRecapsForTests(f.repositories, logger, () => new Date('2026-03-28T15:30:00.000Z'));
+
+  assert.equal(dailyPosts(), 1);
+  assert.equal(await dailyRuns(), 0);
+  const inDoubt = lines.find((line) => line.event === 'catchup.post_failed' && line.period === 'daily');
+  assert.equal(inDoubt?.reason, 'recap send in doubt');
+});
+
+test('mutation control: removing RECAP_SEND_ONCE_GUARD lets a second sender post the same window', async (t) => {
+  const sourcePath = fileURLToPath(new URL('./recap-service.ts', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const guard = /\s*\/\/ RECAP_SEND_ONCE_GUARD_START[\s\S]*?\/\/ RECAP_SEND_ONCE_GUARD_END\r?\n/u;
+  assert.match(source, guard, 'RECAP_SEND_ONCE_GUARD markers are missing');
+  const mutated = source.replace(
+    guard,
+    `
+  const outbox =
+    existingOutbox && (existingOutbox.status === 'pending' || existingOutbox.status === 'processing')
+      ? existingOutbox
+      : await repositories.outbox.enqueue({
+          pickId: summary.topPlay.pickId,
+          target: channel,
+          idempotencyKey,
+          payload: buildRecapOutboxPayload(summary, channel, channelId, embed),
+        });
+`,
+  );
+  const mutatedPath = sourcePath.replace(/recap-service\.ts$/u, `recap-service.send-once-mutant-${process.pid}.ts`);
+  await writeFile(mutatedPath, mutated);
+  t.after(() => unlink(mutatedPath).catch(() => undefined));
+  const mutant = (await import(pathToFileURL(mutatedPath).href)) as typeof import('./recap-service.js');
+
+  const f = await sendOnceFixture(t);
+  f.hooks.duringPost = async () => {
+    await mutant.postRecapSummary('daily', f.repositories, f.options);
+  };
+  await mutant.postRecapSummary('daily', f.repositories, f.options);
+
+  assert.equal(f.posts.length, 2, 'without the guard the window is posted twice');
 });
 
 test('shouldPostRecap suppresses reposts after the current window is marked as posted', () => {
@@ -3180,12 +3571,12 @@ test('a weekly that fails to post is not recorded as finished, and the next star
 
   await withScheduledDiscord(repositories, async ({ posts, lines, start, ticks }) => {
     const recorded = globalThis.fetch;
-    globalThis.fetch = async () => new Response('', { status: 503 });
+    globalThis.fetch = async () => new Response('', { status: 429 });
     await ticks('2026-12-21T22:58:00.000Z', '2026-12-21T23:30:00.000Z');
     assert.equal(posts.length, 0);
     assert.equal((await recapRunDetails(repositories, 'weekly', elevenEt(21))).length, 0);
     const failed = lines.filter((line) => line['event'] === 'tick.post_failed');
-    assert.deepEqual(failed.map((line) => [line['period'], line['cause']]), [['weekly', 'HTTP 503']]);
+    assert.deepEqual(failed.map((line) => [line['period'], line['cause']]), [['weekly', 'HTTP 429']]);
 
     globalThis.fetch = recorded;
     await start('2026-12-22T00:10:00.000Z');
