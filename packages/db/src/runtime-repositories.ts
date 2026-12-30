@@ -2430,6 +2430,9 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
       (row) => row.external_id === input.externalId,
     );
     const now = new Date().toISOString();
+    if (!existing || !holdsParticipantValues(existing, participantUpsertRow(input, existing))) {
+      assertParticipantAsExpected(input, existing ?? null);
+    }
 
     // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
     // enrichment service. The ingestor passes null for these — do not overwrite
@@ -7317,6 +7320,32 @@ function holdsParticipantValues(
   );
 }
 
+/** Throws when a write planned from an earlier read would replace something newer. */
+function assertParticipantAsExpected(
+  input: ParticipantUpsertInput,
+  existing: ParticipantRow | null,
+): void {
+  const expected = input.expectedMetadata;
+  if (expected === undefined) return;
+  const stored = (existing?.metadata as Record<string, unknown> | null) ?? {};
+  const sentKeysOf = (values: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.keys(input.metadata).flatMap((key) => (key in values ? [[key, values[key]]] : [])),
+    );
+  const unchanged =
+    existing === null || expected === null
+      ? existing === null && expected === null
+      : existing.display_name === input.displayName &&
+        existing.participant_type === input.participantType &&
+        existing.sport === (input.sport ?? null) &&
+        isDeepStrictEqual(sentKeysOf(stored), sentKeysOf(expected));
+  if (!unchanged) {
+    throw new Error(
+      `Participant ${input.externalId} was not written: it changed after this write was planned`,
+    );
+  }
+}
+
 export class DatabaseParticipantRepository implements ParticipantRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -7353,6 +7382,20 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
       );
 
       const created = pending.filter((input) => !stored.has(input.externalId));
+      for (const input of created) assertParticipantAsExpected(input, null);
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          // Checked on the version the update below requires, so nothing can slip in between.
+          assertParticipantAsExpected(input, existing);
+          changed.push({ existing, row });
+        }
+      }
       if (created.length > 0) {
         // A row another writer creates first is skipped here and merged on the next attempt.
         const { data, error } = await this.client
@@ -7368,17 +7411,6 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
         for (const row of data ?? []) saved.set(row.external_id as string, row);
       }
 
-      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
-      for (const input of pending) {
-        const existing = stored.get(input.externalId);
-        if (!existing) continue;
-        const row = participantUpsertRow(input, existing);
-        if (holdsParticipantValues(existing, row)) {
-          saved.set(input.externalId, withoutVersion(existing));
-        } else {
-          changed.push({ existing, row });
-        }
-      }
       for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
         const results = await Promise.all(
           changed

@@ -117,6 +117,20 @@ test('a failed write, or a writer that drops stored details, is undone from a jo
   await assert.rejects(s.run({ participants: failing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('down'); } }), /could not be undone\. Run rollback with/);
 });
 
+test('a team the collector changes between the check and the write is kept, and the import is undone', async () => {
+  const s = setup();
+  const overtaken = {
+    listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
+    upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+      await s.participants.updateMetadata(s.mover.id, { team_external_id: 'MIAMI_HEAT_NBA' });
+      return s.participants.upsertManyByExternalId(inputs);
+    },
+  };
+  await assert.rejects(s.run({ participants: overtaken }), /import failed and was undone.*MOVER_1_NBA was not written: it changed/);
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, 'MIAMI_HEAT_NBA');
+  assert.equal(s.undone.length, 1);
+});
+
 test('a resumed import reports one journal that undoes both runs, or refuses', async () => {
   const s = setup();
   // The first run wrote one row and died before it could undo it.

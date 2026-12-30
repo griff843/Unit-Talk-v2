@@ -878,6 +878,12 @@ export interface ParticipantUpsertInput {
    * its source gave no name. A stored name is then kept; a new participant still gets it.
    */
   displayNameIsPlaceholder?: boolean | undefined;
+  /**
+   * For a write planned from an earlier read: what the sent `metadata` keys held then, or null
+   * when the participant did not exist. If the stored row has moved on, the write throws rather
+   * than replace the newer values. Left out, the values sent always win.
+   */
+  expectedMetadata?: Record<string, unknown> | null | undefined;
 }
 
 export interface ParticipantRepository {

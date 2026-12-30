@@ -48,8 +48,7 @@ export interface ImportOptions {
 
 /**
  * Apply one reviewed plan through the existing participant upsert. Every row is checked before
- * the first write, each batch is one database statement, and any failure puts back what was
- * written. Rows already in their planned state are skipped, so a repeat run writes nothing. A
+ * the first write and again as it is written, and any failure puts back what was written. Rows already in their planned state are skipped, so a repeat run writes nothing. A
  * resumed import carries the earlier run's undo rows over, so one journal undoes the whole plan.
  */
 export async function importPlan(options: ImportOptions): Promise<ImportResult> {
@@ -119,7 +118,13 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
 
   try {
     for (let i = 0; i < pending.length; i += BATCH_SIZE) {
-      await participants.upsertManyByExternalId(pending.slice(i, i + BATCH_SIZE).map((change) => change.input));
+      await participants.upsertManyByExternalId(
+        pending.slice(i, i + BATCH_SIZE).map(({ input }) => {
+          const row = stored.get(input.externalId);
+          // The collector may move a player between the check above and this write.
+          return { ...input, expectedMetadata: row ? owned(row.metadata as Metadata, input) : null };
+        }),
+      );
     }
     const after = await load(participants, pending.map((change) => change.input));
     const wrong = pending.flatMap((change) => {
