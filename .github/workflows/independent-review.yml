@@ -1,0 +1,50 @@
+# Posts the "independent-review" check on a commit once Codex, under its own GitHub
+# identity, has finished reviewing exactly that commit. Red if it found something.
+# A new push has no check until it is reviewed, and a missing check blocks the merge.
+#
+# Install at .github/workflows/independent-review.yml. It runs only from the default
+# branch and never checks out or runs pull request code. The check is posted by a
+# separate GitHub App. Its key is in the "review-gate" environment, which only the
+# default branch may use, so a workflow added on another branch cannot fake the check.
+#
+# If a finding is wrong, the owner can comment "/accept <full commit id>".
+# A change to a path in CODEOWNERS that was opened from the owner's own account needs
+# "/approve <full commit id>" as well. Editing or deleting either comment withdraws it.
+name: Independent review
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+permissions: {}
+jobs:
+  check:
+    if: >-
+      github.event.issue.pull_request && (
+        github.event.comment.user.login == 'chatgpt-codex-connector[bot]' ||
+        (github.event.comment.user.login == github.repository_owner &&
+          (startsWith(github.event.comment.body, '/accept ') ||
+            startsWith(github.event.comment.body, '/approve ') ||
+            startsWith(github.event.changes.body.from, '/accept ') ||
+            startsWith(github.event.changes.body.from, '/approve '))))
+    # On the job, not the workflow: a skipped comment must not cancel a waiting run.
+    concurrency: independent-review-${{ github.event.issue.number }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: review-gate
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/scripts
+            .github/CODEOWNERS
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: node .github/scripts/independent-review.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+          GATE_APP_ID: ${{ vars.GATE_APP_ID }}
+          GATE_APP_KEY: ${{ secrets.GATE_APP_KEY }}

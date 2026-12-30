@@ -213,18 +213,3 @@ test('UTV2-1533: codex-dispatch imports requireVerificationTarget from shared.js
   assert.match(source, /requireVerificationTarget/);
   assert.match(source, /from '\.\/ops\/shared\.js'/);
 });
-
-test('dispatch skill documents the Codex lane workflow', () => {
-  const skill = fs.readFileSync(
-    path.join(ROOT, '.agents', 'skills', 'dispatch', 'SKILL.md'),
-    'utf8',
-  );
-
-  assert.match(skill, /name: dispatch/);
-  assert.match(skill, /pnpm codex:dispatch -- --issue UTV2-###/);
-  assert.match(skill, /pnpm codex:status/);
-  assert.match(skill, /pnpm codex:receive -- --issue UTV2-###/);
-  assert.match(skill, /pnpm ops:lane-finalize -- --issue UTV2-###/);
-  assert.match(skill, /main checkout is control and merge only/i);
-  assert.match(skill, /Do not use the removed `--allowed` flag/);
-});

@@ -23,6 +23,14 @@ import { writeIssueReport } from './core/issue-reporter.js';
 import { QALedger } from './core/ledger.js';
 import { getChangedSurfaces, runChangedSurfaces } from './regression/run-changed-surfaces.js';
 import { seedAuthState } from './core/auth-state.js';
+import {
+  parseRequiredSurfaces,
+  publishCoverage,
+  resolveExitCode,
+  type FlowOutcome,
+  type FlowReport,
+} from './core/coverage.js';
+import { startSmartFormFixture } from './fixtures/smart-form.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const AGENT_ROOT = resolve(__dirname, '..');
@@ -37,6 +45,7 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
     else if (arg === '--changed-only') { args['changedOnly'] = true; }
     else if (arg === '--skip-preflight') { args['skipPreflight'] = true; }
     else if (arg === '--force') { args['force'] = true; }
+    else if (arg === '--fixture') { args['fixture'] = true; }
     else if (arg?.startsWith('--')) {
       const key = arg.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
       args[key] = argv[i + 1] ?? true;
@@ -65,6 +74,8 @@ OPTIONS
   --changed-only     Run only mapped surfaces changed since main
   --skip-preflight   Skip API/service preflight checks
   --force            Continue browser automation after failed required preflights
+  --fixture          Start Smart Form with a synthetic operator and an in-memory API, then stop them
+  --require-run <s>  Exit 3 if any of these comma-separated surfaces could not be tested
   --dry-run          Parse and validate options without running browser
   --help             Show this help
 
@@ -74,6 +85,7 @@ EXAMPLES
   pnpm qa:experience --surface discord --persona free_user --flow access_check
   pnpm qa:experience --regression
   pnpm qa:experience --mode fast --changed-only
+  pnpm qa:experience --surface smart_form --persona operator --flow submit_pick --mode fast --fixture
   pnpm qa:experience auth --product unit-talk --persona capper
   pnpm qa:auth --product unit-talk --persona operator
 `);
@@ -108,6 +120,7 @@ async function main(): Promise<void> {
   await mkdir(ledgerDir, { recursive: true });
 
   const ledger = new QALedger(ledgerDir);
+  const requiredSurfaces = parseRequiredSurfaces(raw['requireRun']);
 
   if (raw['changedOnly']) {
     const targets = runChangedSurfaces();
@@ -116,7 +129,7 @@ async function main(): Promise<void> {
       process.exit(0);
     }
     console.log(`\n[changed-only] Running ${targets.length} affected surface(s)...\n`);
-    const exitCode = await runTargets(targets, raw, artifactsDir, ledger);
+    const exitCode = await runTargets(targets, raw, artifactsDir, ledger, requiredSurfaces);
     process.exit(exitCode);
   }
 
@@ -124,7 +137,7 @@ async function main(): Promise<void> {
     const targets = getChangedSurfaces();
     if (targets.length === 0) { console.log('No changed surfaces detected.'); process.exit(0); }
     console.log(`\n[regression] Running ${targets.length} affected surface(s)...\n`);
-    const exitCode = await runTargets(targets, raw, artifactsDir, ledger);
+    const exitCode = await runTargets(targets, raw, artifactsDir, ledger, requiredSurfaces);
     process.exit(exitCode);
     return;
   }
@@ -148,8 +161,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const exitCode = await runOne({ ...opts, ledger });
-  process.exit(statusToExitCode(exitCode));
+  const report = await withFixture(raw, [opts], () => runOne({ ...opts, ledger }));
+  if (!opts.dryRun) publishCoverage([report], requiredSurfaces);
+  process.exit(resolveExitCode([report], requiredSurfaces));
 }
 
 async function runTargets(
@@ -157,32 +171,52 @@ async function runTargets(
   raw: Record<string, string | boolean>,
   artifactsDir: string,
   ledger: QALedger,
+  requiredSurfaces: readonly string[],
 ): Promise<number> {
-  let exitCode = 0;
-  for (const t of targets) {
-    const result = await runOne({
-      product: t.product, surface: t.surface, persona: t.persona, flow: t.flow,
-      mode: (raw['mode'] as RunMode | undefined) ?? 'fast',
-      env: (raw['env'] as Environment | undefined) ?? 'local',
-      outputDir: artifactsDir,
-      dryRun: (raw['dryRun'] as boolean) ?? false,
-      skipPreflight: (raw['skipPreflight'] as boolean) ?? false,
-      force: (raw['force'] as boolean) ?? false,
-      ledger,
-    });
-    exitCode = Math.max(exitCode, statusToExitCode(result));
+  const reports: FlowReport[] = [];
+  await withFixture(raw, targets, async () => {
+    for (const t of targets) {
+      reports.push(await runOne({
+        product: t.product, surface: t.surface, persona: t.persona, flow: t.flow,
+        mode: (raw['mode'] as RunMode | undefined) ?? 'fast',
+        env: (raw['env'] as Environment | undefined) ?? 'local',
+        outputDir: artifactsDir,
+        dryRun: (raw['dryRun'] as boolean) ?? false,
+        skipPreflight: (raw['skipPreflight'] as boolean) ?? false,
+        force: (raw['force'] as boolean) ?? false,
+        ledger,
+      }));
+    }
+  });
+  if (!raw['dryRun']) publishCoverage(reports, requiredSurfaces);
+  return resolveExitCode(reports, requiredSurfaces);
+}
+
+async function withFixture<T>(
+  raw: Record<string, string | boolean>,
+  targets: ReadonlyArray<{ surface: string }>,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (!raw['fixture'] || raw['dryRun'] || !targets.some((target) => target.surface === 'smart_form')) return run();
+  const env = raw['env'] ?? 'local';
+  if (env !== 'local') throw new Error(`--fixture only works with --env local, not ${String(env)}.`);
+  console.log('[fixture] Starting Smart Form and an in-memory API with a synthetic operator...');
+  let fixture;
+  try {
+    fixture = await startSmartFormFixture();
+  } catch (error) {
+    throw new Error(`Smart Form was NOT TESTED because its fixture did not start. ${error instanceof Error ? error.message : String(error)}`);
   }
-  return exitCode;
+  try {
+    return await run();
+  } finally {
+    await fixture.stop();
+  }
 }
 
-function statusToExitCode(status: 'pass' | 'skip' | 'fail'): number {
-  if (status === 'fail') return 2;
-  if (status === 'skip') return 1;
-  return 0;
-}
-
-async function runOne(opts: CLIOptions & { ledger: QALedger }): Promise<'pass' | 'skip' | 'fail'> {
+async function runOne(opts: CLIOptions & { ledger: QALedger }): Promise<FlowReport> {
   const { product, surface, persona: personaId, flow, mode, env, dryRun, ledger, outputDir } = opts;
+  const report = (outcome: FlowOutcome, reason: string): FlowReport => ({ surface, flow, outcome, reason });
 
   console.log(`\n${'─'.repeat(60)}`);
   console.log(`  Product:  ${product}`);
@@ -199,7 +233,7 @@ async function runOne(opts: CLIOptions & { ledger: QALedger }): Promise<'pass' |
 
   if (!skill) {
     console.error(`No skill found for surface="${surface}" flow="${flow}" in product="${product}"`);
-    return 'fail';
+    return report('fail', 'No such flow.');
   }
 
   if (!skill.supportedPersonas.includes(personaId)) {
@@ -208,7 +242,7 @@ async function runOne(opts: CLIOptions & { ledger: QALedger }): Promise<'pass' |
 
   if (dryRun) {
     console.log('[dry-run] Validation passed. Would run:', skill.id);
-    return 'pass';
+    return report('pass', 'Dry run only. Nothing was tested.');
   }
 
   const runDir = resolve(outputDir, `${product}-${surface}-${flow}-${personaId}`);
@@ -255,12 +289,17 @@ async function runOne(opts: CLIOptions & { ledger: QALedger }): Promise<'pass' |
   }
 
   console.log('');
-  if (result.status === 'PASS') return 'pass';
-  if (result.status === 'SKIP' || result.status === 'NEEDS_REVIEW') return 'skip';
-  return 'fail';
+  if (result.status === 'PASS') return report('pass', result.verdictReason);
+  if (result.status === 'SKIP') return report('not_run', result.verdictReason);
+  if (result.status === 'NEEDS_REVIEW') return report('review', result.verdictReason);
+  return report('fail', result.verdictReason);
 }
 
 main().catch((err) => {
-  console.error('\nFatal error:', err instanceof Error ? err.message : err);
+  const message = err instanceof Error ? err.message : String(err);
+  console.error('\nFatal error:', message);
+  if (process.env['GITHUB_ACTIONS'] === 'true') {
+    console.log(`::error title=Browser QA did not finish::${message.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
+  }
   process.exit(2);
 });

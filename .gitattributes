@@ -3,3 +3,7 @@
 # with core.autocrlf=true (WORK-2026121120).
 .github/workflows/*.yml text eol=lf
 .github/workflows/*.yaml text eol=lf
+
+# These run inside Linux containers, also from a Windows checkout.
+scripts/backup/*.sh text eol=lf
+scripts/backup/*.sql text eol=lf

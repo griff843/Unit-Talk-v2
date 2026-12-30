@@ -10,13 +10,32 @@ on:
         required: false
         default: '24'
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   check:
     name: Grading staleness alert
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:

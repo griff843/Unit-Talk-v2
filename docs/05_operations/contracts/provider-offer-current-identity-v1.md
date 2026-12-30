@@ -27,7 +27,6 @@ The identity of a current offer is the 5-tuple:
 This is the key used by:
 - The `provider_offer_current` view (`DISTINCT ON` clause in migration `202604290003`)
 - `buildProviderOfferIdentityKey()` in `apps/ingestor/src/provider-offer-staging.ts`
-- The `provider_offers_current_identity_snapshot_idx` index
 
 Within ties (same 5-tuple), the latest row is selected by `(snapshot_at DESC, created_at DESC, id DESC)`.
 

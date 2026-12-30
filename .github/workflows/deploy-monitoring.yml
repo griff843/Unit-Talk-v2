@@ -58,10 +58,12 @@ jobs:
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/container-health-watch.sh"
           scp deploy/monitoring/disk-alert.sh \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/disk-alert.sh"
+          scp deploy/monitoring/business-backup-watch.sh \
+            "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/business-backup-watch.sh"
           scp deploy/monitoring/provision-kuma-monitors.sh \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/provision-kuma-monitors.sh"
           ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-            "chmod +x '$DEPLOY_PATH/scripts/container-health-watch.sh' '$DEPLOY_PATH/scripts/disk-alert.sh' '$DEPLOY_PATH/scripts/provision-kuma-monitors.sh'"
+            "chmod +x '$DEPLOY_PATH/scripts/container-health-watch.sh' '$DEPLOY_PATH/scripts/disk-alert.sh' '$DEPLOY_PATH/scripts/business-backup-watch.sh' '$DEPLOY_PATH/scripts/provision-kuma-monitors.sh'"
 
       - name: Write .env.monitoring on server
         env:
@@ -136,8 +138,12 @@ jobs:
             (crontab -l 2>/dev/null | grep -v disk-alert; \
              printf '5 * * * * ${SCRIPTS_PATH}/disk-alert.sh >> ${LOG_PATH}/unit-talk-disk-alert.log 2>&1\n') | crontab -
 
+            # Missed business backup: every hour at minute 25
+            (crontab -l 2>/dev/null | grep -v business-backup-watch; \
+             printf '25 * * * * ${SCRIPTS_PATH}/business-backup-watch.sh >> ${LOG_PATH}/unit-talk-business-backup-watch.log 2>&1\n') | crontab -
+
             echo 'Installed cron jobs:'
-            crontab -l | grep -E 'container-health-watch|disk-alert' || echo '(none found — check DEPLOY_PATH expansion)'
+            crontab -l | grep -E 'container-health-watch|disk-alert|business-backup-watch' || echo '(none found — check DEPLOY_PATH expansion)'
           "
 
       - name: Verify and report

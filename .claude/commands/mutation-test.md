@@ -112,7 +112,7 @@ Baseline: pnpm test → 4934/4934 pass
 
 A mutation that was **not** detected is a finding, not a footnote. Report it, then either strengthen the test or state plainly that the behavior is unguarded.
 
-Paste the battery into the proof bundle under `## Verification`, per `/proof-authoring` — including the baseline command, so the counts are traceable.
+Paste the battery into the pull request description, including the baseline command, so the counts are traceable.
 
 ---
 

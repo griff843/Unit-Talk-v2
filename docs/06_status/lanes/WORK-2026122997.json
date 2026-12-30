@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122997",
+  "lane_type": "governance",
+  "executor": "claude",
+  "tier": "T1",
+  "worktree_path": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122997-github-rules",
+  "branch": "claude/work-2026122997-github-rules",
+  "base_branch": "main",
+  "commit_sha": "9959abbc670a6e3990dd8b7663253e14ddb6205c",
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2096",
+  "files_changed": [],
+  "file_scope_lock": [
+    ".github/CODEOWNERS",
+    ".github/pull_request_template.md",
+    ".github/scripts/**",
+    ".github/workflows/independent-review.yml",
+    ".github/workflows/post-merge-qa-gate.yml",
+    ".ops/work/WORK-2026122997.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "docs/06_status/proof/WORK-2026122997/**"
+  ],
+  "expected_proof_paths": [
+    "docs/06_status/proof/WORK-2026122997/diff-summary.md",
+    "docs/06_status/proof/WORK-2026122997/evidence.json",
+    "docs/06_status/proof/WORK-2026122997/verification.md"
+  ],
+  "status": "done",
+  "started_at": "2026-12-30T16:23:08.450Z",
+  "heartbeat_at": "2026-12-30T17:56:23.886Z",
+  "closed_at": "2026-12-30T17:56:23.886Z",
+  "blocked_by": [],
+  "preflight_token": ".out/ops/preflight/claude/work-2026122997-github-rules.json",
+  "created_by": "claude",
+  "truth_check_history": [
+    {
+      "checked_at": "2026-12-30T17:56:20.708Z",
+      "verdict": "pass",
+      "merge_sha": "9959abbc670a6e3990dd8b7663253e14ddb6205c",
+      "failures": [],
+      "runner": "ops:lane-close"
+    }
+  ],
+  "reopen_history": [],
+  "t1_live_db_precondition": "deferred_to_ci",
+  "execution_location": {
+    "mode": "worktree",
+    "cwd": "/home/griff843/code/Unit-Talk-v2/.out/worktrees/claude__work-2026122997-github-rules",
+    "package_install": "verified",
+    "setup_command": null,
+    "main_checkout_control_only": true
+  },
+  "notes": "existing-branch readmission; previous_lane_type=unknown; new_lane_type=governance; preserved_head=1cb8448da385d79a941209536b9451b066fe4bdb; open_pr=2096"
+}
