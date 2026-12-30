@@ -516,7 +516,7 @@ test('recent results leave a disputed pick out, and only an operator can read th
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
-  const recent = await get('/api/settlements/recent');
+  const recent = await get('/api/settlements/recent', 'operator');
   assert.deepEqual([recent.body['count'], recent.body['heldForReview']], [0, 1]);
   assert.equal((await get('/api/operator/score-disputes')).status, 401);
   assert.equal((await get('/api/operator/score-disputes', 'bot')).status, 403);
@@ -525,7 +525,7 @@ test('recent results leave a disputed pick out, and only an operator can read th
   assert.deepEqual((list.body['disputes'] as { pickId: string }[]).map((d) => d.pickId), [w.id]);
   await w.byHand(w.id, 'loss', new Date().toISOString());
   mock.timers.reset();
-  assert.equal((await get('/api/settlements/recent')).body['count'], 1);
+  assert.equal((await get('/api/settlements/recent', 'operator')).body['count'], 1);
 });
 
 test('the record type is the one the collector writes', () => {

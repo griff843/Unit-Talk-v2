@@ -1,8 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AuthContext } from '../auth.js';
 import type { ApiRuntimeDependencies } from '../server.js';
 import { writeJson, readOptionalInteger } from '../http-utils.js';
 import type { CanonicalPick } from '@unit-talk/contracts';
-import { filterMemberVisibleDeliveryPicks } from '../capper-delivery-authorization.js';
+import {
+  filterMemberVisibleDeliveryPicks,
+  readNewestOfficialPicks,
+  readsOfficialPicksOnly,
+} from '../capper-delivery-authorization.js';
 
 const VALID_STATUSES: Set<CanonicalPick['lifecycleState']> = new Set([
   'draft',
@@ -22,6 +27,8 @@ const MAX_LIMIT = 200;
  *
  * Read-only query endpoint for pick lists filtered by lifecycle status.
  * Used by discord-bot for /results. Operator trace remains a separate reader.
+ * Same policy as the member pick list: an operator or the bot's service key. The
+ * bot gets the newest official picks.
  */
 export async function handlePicksQuery(
   request: IncomingMessage,
@@ -59,14 +66,21 @@ export async function handlePicksQuery(
   const rawLimit = readOptionalInteger(url.searchParams.get('limit'));
   const limit = Math.min(rawLimit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
-  const rows = await runtime.repositories.picks.listByLifecycleStates(
-    requestedStatuses as CanonicalPick['lifecycleState'][],
-    limit,
-  );
-
-  const picks = await filterMemberVisibleDeliveryPicks(
-    rows,
-    runtime.repositories.outbox,
-  );
+  const { picks: pickRepository, outbox } = runtime.repositories;
+  const picks = readsOfficialPicksOnly((request as IncomingMessage & { auth?: AuthContext }).auth)
+    ? await readNewestOfficialPicks(runtime.repositories, requestedStatuses, limit)
+    : await filterMemberVisibleDeliveryPicks(
+        await pickRepository.listByLifecycleStates(
+          requestedStatuses as CanonicalPick['lifecycleState'][],
+          limit,
+        ),
+        outbox,
+      );
+  if (!picks) {
+    return writeJson(response, 503, {
+      ok: false,
+      error: { code: 'OFFICIAL_PICKS_UNAVAILABLE', message: 'Official picks cannot be established' },
+    });
+  }
   writeJson(response, 200, { ok: true, picks, count: picks.length });
 }
