@@ -6,9 +6,7 @@ description: "Use when deciding whether work is Done, whether a claim is authori
 
 Operational guard against narrative-vs-artifact drift. Apply when deciding if work is Done, whether a claim is authoritative, or when a state can be trusted.
 
-**Done-gate (operational):** `/verification`
-**Canonical spec:** `docs/05_operations/EXECUTION_TRUTH_MODEL.md`
-**Done-gate spec:** `docs/05_operations/TRUTH_CHECK_SPEC.md`
+**What to check before saying it works:** `/verification`
 
 ---
 
@@ -17,9 +15,9 @@ Operational guard against narrative-vs-artifact drift. Apply when deciding if wo
 | Rank | Source | Authoritative For |
 |---|---|---|
 | 1 | **GitHub `main`** | shipped code, merge SHAs, CI on merge |
-| 2 | **Proof bundle** (tied to merge SHA) | completion evidence for T1/T2 |
-| 3 | **Lane manifest** (`docs/06_status/lanes/*.json`) | active lane state |
-| 4 | **Linear** | workflow intent, tier label, ownership |
+| 2 | **Check runs on that commit**, and results observed on the deployed version | what was tested, and what works live |
+| 3 | **Open pull requests** | work in progress |
+| 4 | **Linear** | history of older issues |
 | 5 | **Chat / memory / agent claims** | context only — never authoritative |
 
 Laws: higher ranks win unconditionally. The agent may never escalate its own claim above a lower rank it has read. `ISSUE_QUEUE.md`, `PROGRAM_STATUS.md`, and similar docs are *views*, not truth.
@@ -47,7 +45,7 @@ If you cannot point to the artifact, do not make the claim. Say "I need to verif
 
 ## Done-gate
 
-The operational done-gate (7-step pre-closure checklist, tier matrix, proof rules, PM verdict format) lives in `/verification`. Do not duplicate it here. To check if work is Done, run `/verification` against the tier — never decide from this skill alone.
+Work is done when it is merged with green checks and the result it was for has been observed. If it has to be deployed first, it is merged, not done. The checklist is in `/verification`.
 
 ---
 
@@ -55,9 +53,9 @@ The operational done-gate (7-step pre-closure checklist, tier matrix, proof rule
 
 | You might think… | But actually… |
 |---|---|
-| "I completed this" | You don't decide Done. `ops:truth-check` decides Done. Run it. |
+| "I completed this" | Name the merge commit and the observed result, or it isn't done. |
 | "The PR was merged, so it's shipped" | Check `main` first-parent history. Merged PRs can be reverted or force-pushed over. |
-| "I remember the proof was valid" | Memory is rank 5. Open the proof file and check the SHA. |
+| "I remember the proof was valid" | Memory is rank 5. Open the check run and compare the commit. |
 | "Linear says Done, so it's Done" | Linear is rank 4. GitHub `main` is rank 1. Check rank 1. |
 | "This is just a status update, accuracy isn't critical" | Status updates that cite wrong state create drift. Verify before writing. |
 
@@ -66,7 +64,7 @@ The operational done-gate (7-step pre-closure checklist, tier matrix, proof rule
 ## Red flags — stop if you see these
 
 - A recap or status update that claims Done without citing a merge SHA
-- A proof file with a header SHA that does not match the current merge
+- Evidence from a different commit than the one merged
 - Linear says Done but no merge commit is reachable on `main`
 - An open PR being described as "effectively complete"
 - A follow-up "fix" commit landing on `main` after Done, without a linked issue

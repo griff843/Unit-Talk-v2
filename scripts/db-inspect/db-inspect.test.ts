@@ -49,9 +49,16 @@ test('buildQuery table command escapes literals and includes only read-only intr
     table: 'picks',
   }).sql;
 
-  assert.match(sql, /information_schema\.columns/);
+  assert.match(sql, /pg_attribute/);
   assert.match(sql, /pg_indexes/);
   assert.doesNotMatch(sql, /\b(update|delete|insert|alter|drop|truncate)\b/i);
+});
+
+test('buildQuery never asks information_schema, which hides tables the login has no privilege on', () => {
+  for (const command of ['diagnostics', 'schema', 'table'] as const) {
+    const args = { command, connectionString: undefined, format: 'json', help: false, limit: 25, schema: 'public', table: 'picks' } as const;
+    assert.doesNotMatch(buildQuery(args).sql, /information_schema/);
+  }
 });
 
 test('resolveConnectionString prefers explicit value over env files', () => {

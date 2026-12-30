@@ -468,6 +468,15 @@ test('one whole day of prices: archive, prove, remove, restore', { skip: !DSN },
  */
 test('nothing unproved is removed, whatever else is happening', { skip: !DSN }, async (t) => {
   const admin = (sql: string) => runPsqlScript(DSN!, sql, {}, 'warehouse retention phase');
+  // The sizes below are the whole database's. An automatic analyze in between once added 180 kB of statistics.
+  await admin('alter system set autovacuum = off');
+  await admin('select pg_reload_conf()');
+  t.after(async () => {
+    await admin('alter system reset autovacuum');
+    await admin('select pg_reload_conf()');
+  });
+  // Left behind when a case fails, it would fail the next ones too.
+  t.beforeEach(() => admin('drop table if exists public.kept_copy'));
   const refuses = (run: Promise<unknown>, pattern: RegExp) => assert.rejects(run, pattern);
   const sha = `repeat('a', 64)`;
   let next = PRICE_HOT_DAYS + 20;

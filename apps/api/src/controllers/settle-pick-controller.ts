@@ -6,7 +6,7 @@ import type { RepositoryBundle } from '@unit-talk/db';
 import type { ApiResponse } from '../http.js';
 import { successResponse } from '../http.js';
 import { isEvidencePlanePick, recordPickSettlement } from '../settlement-service.js';
-import { postSettlementRecapIfPossible } from '../grading-service.js';
+import { postSettlementRecapIfPossible, readPickNoticeOwner } from '../grading-service.js';
 import { loadEnvironment } from '@unit-talk/config';
 import { observeSettlementRecap } from '../settlement-recap-observation.js';
 import { isHumanCapperRecapStopped } from '../human-capper-recap-gate.js';
@@ -88,7 +88,9 @@ export async function settlePickController(
     if (killed) {
       humanCapperRecap = await observeSettlementRecap(
         result.pickRecord.id, result.settlementRecord.id, repositories.runs,
-        async () => ({ posted: false, reason: 'kill-switch-engaged' }),
+        // A saved notice waits for the switch and is sent when it opens, so it is not refused.
+        async () => (await readPickNoticeOwner(result.settlementRecord.id, repositories)) ??
+          { posted: false, reason: 'kill-switch-engaged' },
       );
     } else {
       try {
