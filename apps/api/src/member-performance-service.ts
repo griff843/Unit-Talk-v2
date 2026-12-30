@@ -6,6 +6,7 @@ import {
   isMemberVisibleDeliveryAudience,
 } from '@unit-talk/contracts';
 import type {
+  CapperRow,
   PickRecord,
   ReceiptRecord,
   RepositoryBundle,
@@ -147,176 +148,183 @@ async function readSnapshot(repositories: RepositoryBundle) {
   const sources: CapperRecapSource[] = [];
   const scoreReview = openScoreReview(repositories);
   const evidence: unknown[] = [picks];
+  const cappers = new Map<string, Promise<CapperRow | null>>();
+  const findCapper = (id: string) => {
+    const known = cappers.get(id) ?? repositories.cappers!.findById(id);
+    cappers.set(id, known);
+    return known;
+  };
+  // A few requests for all picks, with a bound on how many run at once. Asking for each pick
+  // took 41 s at 301 picks, because the API and its database are on different continents.
+  const ids = candidates.map((pick) => pick.id);
+  const [outboxes, histories] = await Promise.all([
+    repositories.outbox.listByPickIds(ids),
+    repositories.settlements.listByPickIds(ids),
+    // Kept for the check below, so the names cost no extra round trip.
+    ...(repositories.cappers
+      ? [...new Set(candidates.flatMap((pick) => pick.capper_id ?? []))].map(findCapper)
+      : []),
+  ]);
   let provenanceRows = 0;
-  // Bounded concurrency: neither a long history nor user-selected filters can
-  // create unbounded parallel database requests.
-  for (let start = 0; start < candidates.length; start += 8) {
-    const batch = await Promise.all(
-      candidates.slice(start, start + 8).map(async (pick) => {
-        const outbox = await repositories.outbox.listByPickId(pick.id);
-        provenanceRows += outbox.length;
-        if (provenanceRows > MAX_PROVENANCE_ROWS) {
-          throw new Error('Performance delivery history exceeds read budget');
-        }
-        if (
-          new Set(outbox.map((row) => row.id)).size !== outbox.length ||
-          outbox.some((row) => row.pick_id !== pick.id)
-        ) {
-          throw new Error('Performance delivery history is inconsistent');
-        }
-        const deliveries = outbox.filter(
-          (row) => row.target === OFFICIAL_TARGET,
+  for (const rows of outboxes.values()) provenanceRows += rows.length;
+  if (provenanceRows > MAX_PROVENANCE_ROWS) {
+    throw new Error('Performance delivery history exceeds read budget');
+  }
+  const latestReceipts = await repositories.receipts.findLatestByOutboxIds(
+    candidates.flatMap((pick) => {
+      const outbox = outboxes.get(pick.id) ?? [];
+      return isMemberVisibleDeliveryAudience(pick.metadata, outbox.map((row) => row.payload))
+        ? outbox.filter((row) => row.target === OFFICIAL_TARGET).map((row) => row.id)
+        : [];
+    }),
+    'discord.message',
+  );
+  const batch = await Promise.all(
+    candidates.map(async (pick) => {
+      const outbox = outboxes.get(pick.id);
+      const settlements = histories.get(pick.id);
+      if (!outbox || !settlements) {
+        throw new Error('Performance history is incomplete');
+      }
+      if (
+        new Set(outbox.map((row) => row.id)).size !== outbox.length ||
+        outbox.some((row) => row.pick_id !== pick.id)
+      ) {
+        throw new Error('Performance delivery history is inconsistent');
+      }
+      const deliveries = outbox.filter(
+        (row) => row.target === OFFICIAL_TARGET,
+      );
+      if (!isMemberVisibleDeliveryAudience(pick.metadata, outbox.map((row) => row.payload))) {
+        return { evidence: [pick.id, outbox], source: null };
+      }
+      const receipts: Array<ReceiptRecord | null> = deliveries.map(
+        (row) => latestReceipts.get(row.id) ?? null,
+      );
+      const delivered = deliveries.some((row, index) => {
+        const receipt = receipts[index];
+        const payload = record(receipt?.payload);
+        const pin = readPinnedDeliveryDestination(row.payload);
+        return (
+          receipt?.outbox_id === row.id &&
+          receipt.receipt_type === 'discord.message' &&
+          receipt.status === 'sent' &&
+          typeof receipt.channel === 'string' &&
+          /^\d{16,22}$/.test(receipt.channel) &&
+          typeof receipt.external_id === 'string' &&
+          /^\d{16,22}$/.test(receipt.external_id) &&
+          payload['adapter'] === 'discord' &&
+          payload['dryRun'] === false &&
+          payload['target'] === OFFICIAL_TARGET &&
+          payload['outboxId'] === row.id &&
+          payload['messageId'] === receipt.external_id &&
+          payload['channelId'] === receipt.channel &&
+          pin !== null &&
+          pin.channelId === receipt.channel &&
+          pin.capperId === pick.capper_id &&
+          payload['capperId'] === pin.capperId &&
+          payload['guildId'] === pin.guildId &&
+          payload['route'] === 'capper-pinned'
         );
-        if (!isMemberVisibleDeliveryAudience(pick.metadata, outbox.map((row) => row.payload))) {
-          return { evidence: [pick.id, outbox], source: null };
-        }
-        const receipts: Array<ReceiptRecord | null> = [];
-        for (
-          let receiptStart = 0;
-          receiptStart < deliveries.length;
-          receiptStart += 8
-        ) {
-          receipts.push(
-            ...(await Promise.all(
-              deliveries
-                .slice(receiptStart, receiptStart + 8)
-                .map((row) =>
-                  repositories.receipts.findLatestByOutboxId(
-                    row.id,
-                    'discord.message',
-                  ),
-                ),
-            )),
-          );
-        }
-        const delivered = deliveries.some((row, index) => {
-          const receipt = receipts[index];
-          const payload = record(receipt?.payload);
-          const pin = readPinnedDeliveryDestination(row.payload);
-          return (
-            receipt?.outbox_id === row.id &&
-            receipt.receipt_type === 'discord.message' &&
-            receipt.status === 'sent' &&
-            typeof receipt.channel === 'string' &&
-            /^\d{16,22}$/.test(receipt.channel) &&
-            typeof receipt.external_id === 'string' &&
-            /^\d{16,22}$/.test(receipt.external_id) &&
-            payload['adapter'] === 'discord' &&
-            payload['dryRun'] === false &&
-            payload['target'] === OFFICIAL_TARGET &&
-            payload['outboxId'] === row.id &&
-            payload['messageId'] === receipt.external_id &&
-            payload['channelId'] === receipt.channel &&
-            pin !== null &&
-            pin.channelId === receipt.channel &&
-            pin.capperId === pick.capper_id &&
-            payload['capperId'] === pin.capperId &&
-            payload['guildId'] === pin.guildId &&
-            payload['route'] === 'capper-pinned'
-          );
-        });
-        const baseEvidence: unknown[] = [pick.id, outbox, receipts];
-        if (!delivered) {
-          // A posted/sent candidate with missing or ambiguous receipt evidence
-          // cannot safely become either a public result or a silent omission.
-          if (
-            pick.posted_at !== null ||
-            receipts.some((receipt) => receipt !== null)
-          ) {
-            throw new Error(
-              'Performance public delivery cannot be established',
-            );
-          }
-          return { evidence: baseEvidence, source: null };
-        }
-        const authorization = readHumanCapperDeliveryAuthorization(
-          record(pick.metadata),
-        );
+      });
+      const baseEvidence: unknown[] = [pick.id, outbox, receipts];
+      if (!delivered) {
+        // A posted/sent candidate with missing or ambiguous receipt evidence
+        // cannot safely become either a public result or a silent omission.
         if (
-          !pick.capper_id ||
-          authorization?.capperId !== pick.capper_id ||
-          !repositories.cappers
+          pick.posted_at !== null ||
+          receipts.some((receipt) => receipt !== null)
         ) {
           throw new Error(
-            'Performance canonical attribution cannot be established',
+            'Performance public delivery cannot be established',
           );
         }
-        const [capper, settlements] = await Promise.all([
-          repositories.cappers.findById(pick.capper_id),
-          repositories.settlements.listByPick(pick.id),
-        ]);
-        if (
-          !capper ||
-          capper.id !== pick.capper_id ||
-          !capper.display_name.trim()
-        ) {
-          throw new Error('Performance canonical capper is unavailable');
-        }
-        // WORK-2026121535: a manual review is not a result. The result that answers it starts
-        // the chain; every other rule of the resolver still applies.
-        const reviews = new Set<string | null>(
-          settlements
-            .filter((row) => row.status === 'manual_review')
-            .map((row) => row.id),
-        );
-        const settlement = resolvePublicPerformanceSettlement(
-          pick.id,
-          settlements
-            .filter((row) => row.status !== 'manual_review')
-            .map((row) =>
-              reviews.has(row.corrects_id) ? { ...row, corrects_id: null } : row,
-            ),
-        );
-        if (
-          pick.status === 'voided' &&
-          settlement.result !== 'void' &&
-          settlement.result !== 'cancelled'
-        ) {
-          throw new Error('Performance lifecycle and settlement disagree');
-        }
-        if (
-          pick.status === 'settled' &&
-          (!pick.settled_at || !Number.isFinite(Date.parse(pick.settled_at)))
-        ) {
-          throw new Error('Performance settlement time is unavailable');
-        }
-        // WORK-2026122611: a result the feed later contradicted is not counted either way
-        // until a person settles it. `GET /api/operator/score-disputes` lists these picks.
-        const dispute = (await scoreReview.forPick(pick, settlements))();
-        if (dispute) {
-          return {
-            evidence: [...baseEvidence, capper, settlements, dispute],
-            source: null,
-          };
-        }
-        const performance: PublicPerformanceRecord = {
-          pickId: pick.id,
-          capperId: capper.id,
-          capperName: capper.display_name,
-          sport: pick.sport_id,
-          odds: pick.odds,
-          stakeUnits: pick.stake_units,
-          settlement,
-        };
-        return {
-          evidence: [...baseEvidence, capper, settlements],
-          source: {
-            performance,
-            pick,
-            replaced: readReplacedResult(
-              settlements.find((row) => row.id === settlement.id) ?? settlement,
-              settlements,
-            ),
-          },
-        };
-      }),
-    );
-    for (const result of batch) {
-      evidence.push(result.evidence);
-      if (result.source) {
-        records.push(result.source.performance);
-        sources.push(result.source);
+        return { evidence: baseEvidence, source: null };
       }
+      const authorization = readHumanCapperDeliveryAuthorization(
+        record(pick.metadata),
+      );
+      if (
+        !pick.capper_id ||
+        authorization?.capperId !== pick.capper_id ||
+        !repositories.cappers
+      ) {
+        throw new Error(
+          'Performance canonical attribution cannot be established',
+        );
+      }
+      const capper = await findCapper(pick.capper_id);
+      if (
+        !capper ||
+        capper.id !== pick.capper_id ||
+        !capper.display_name.trim()
+      ) {
+        throw new Error('Performance canonical capper is unavailable');
+      }
+      // WORK-2026121535: a manual review is not a result. The result that answers it starts
+      // the chain; every other rule of the resolver still applies.
+      const reviews = new Set<string | null>(
+        settlements
+          .filter((row) => row.status === 'manual_review')
+          .map((row) => row.id),
+      );
+      const settlement = resolvePublicPerformanceSettlement(
+        pick.id,
+        settlements
+          .filter((row) => row.status !== 'manual_review')
+          .map((row) =>
+            reviews.has(row.corrects_id) ? { ...row, corrects_id: null } : row,
+          ),
+      );
+      if (
+        pick.status === 'voided' &&
+        settlement.result !== 'void' &&
+        settlement.result !== 'cancelled'
+      ) {
+        throw new Error('Performance lifecycle and settlement disagree');
+      }
+      if (
+        pick.status === 'settled' &&
+        (!pick.settled_at || !Number.isFinite(Date.parse(pick.settled_at)))
+      ) {
+        throw new Error('Performance settlement time is unavailable');
+      }
+      // WORK-2026122611: a result the feed later contradicted is not counted either way
+      // until a person settles it. `GET /api/operator/score-disputes` lists these picks.
+      const dispute = (await scoreReview.forPick(pick, settlements))();
+      if (dispute) {
+        return {
+          evidence: [...baseEvidence, capper, settlements, dispute],
+          source: null,
+        };
+      }
+      const performance: PublicPerformanceRecord = {
+        pickId: pick.id,
+        capperId: capper.id,
+        capperName: capper.display_name,
+        sport: pick.sport_id,
+        odds: pick.odds,
+        stakeUnits: pick.stake_units,
+        settlement,
+      };
+      return {
+        evidence: [...baseEvidence, capper, settlements],
+        source: {
+          performance,
+          pick,
+          replaced: readReplacedResult(
+            settlements.find((row) => row.id === settlement.id) ?? settlement,
+            settlements,
+          ),
+        },
+      };
+    }),
+  );
+  for (const result of batch) {
+    evidence.push(result.evidence);
+    if (result.source) {
+      records.push(result.source.performance);
+      sources.push(result.source);
     }
   }
   return { records, sources, fingerprint: fingerprint(evidence) };

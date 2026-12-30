@@ -371,6 +371,8 @@ export interface OutboxRepository {
     errorMessage: string,
   ): Promise<OutboxRecord>;
   listByPickId(pickId: string): Promise<OutboxRecord[]>;
+  /** `listByPickId` for many picks in few requests. Every asked pick has an entry, newest first. */
+  listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>>;
   resetForRetry(outboxId: string): Promise<OutboxRecord>;
   /**
    * Failed/dead_letter rows eligible for automated recovery. When `targets` is
@@ -536,6 +538,11 @@ export interface ReceiptRepository {
     outboxId: string,
     receiptType?: string | undefined,
   ): Promise<ReceiptRecord | null>;
+  /** `findLatestByOutboxId` for many rows in few requests. No entry means there is no receipt. */
+  findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>>;
 }
 
 export interface SettlementCreateInput {
@@ -591,6 +598,8 @@ export interface SettlementRepository {
     pickIds: readonly string[],
   ): Promise<Map<string, SettlementRecord>>;
   listByPick(pickId: string): Promise<SettlementRecord[]>;
+  /** `listByPick` for many picks in few requests. Every asked pick has an entry, newest first. */
+  listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>>;
   listRecent(limit?: number | undefined, since?: string | undefined): Promise<SettlementRecord[]>;
 }
 

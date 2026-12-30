@@ -226,6 +226,8 @@ class FakeOutboxRepository implements OutboxRepository {
     return entry;
   }
 
+  async listByPickIds(): Promise<Map<string, OutboxRecord[]>> { throw new Error('not used'); }
+
   async listByPickId(pickId: string): Promise<OutboxRecord[]> {
     return this.entries.filter((e) => e.pick_id === pickId);
   }
@@ -305,6 +307,8 @@ class FakeReceiptRepository implements ReceiptRepository {
     this.records.push(record);
     return record;
   }
+
+  async findLatestByOutboxIds(): Promise<Map<string, ReceiptRecord>> { throw new Error('not used'); }
 
   async findLatestByOutboxId(
     outboxId: string,
