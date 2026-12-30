@@ -122,7 +122,7 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
         pending.slice(i, i + BATCH_SIZE).map(({ input }) => {
           const row = stored.get(input.externalId);
           // The collector may move a player between the check above and this write.
-          return { ...input, expectedMetadata: row ? owned(row.metadata as Metadata, input) : null };
+          return { ...input, expectedMetadata: row ? reliedOn(row.metadata as Metadata, input) : null };
         }),
       );
     }
@@ -250,7 +250,7 @@ function stateOf(change: PlannedChange, row: ParticipantRow | null, planned: Cat
   if (metadata.proofIssue != null) return 'it is a proof fixture';
   if (hashOf(owned(metadata, input)) === hashOf(input.metadata)) return 'applied';
   if (change.participantId === null) return 'it was created by something else';
-  return planned && hashOf(owned(metadata, input)) === hashOf(owned(planned.metadata ?? {}, input))
+  return planned && hashOf(reliedOn(metadata, input)) === hashOf(reliedOn(planned.metadata ?? {}, input))
     ? 'pending'
     : 'its team or details changed';
 }
@@ -258,6 +258,12 @@ function stateOf(change: PlannedChange, row: ParticipantRow | null, planned: Cat
 /** The keys an import writes, as a row stores them now. */
 export const owned = (metadata: Metadata, input: ParticipantUpsertInput): Metadata =>
   Object.fromEntries(Object.keys(input.metadata).flatMap((key) => (key in metadata ? [[key, metadata[key]]] : [])));
+
+/** What must not have changed since the plan. A jersey number is only right on the planned team. */
+const reliedOn = (metadata: Metadata, input: ParticipantUpsertInput): Metadata => ({
+  ...owned(metadata, input),
+  ...('team_external_id' in metadata ? { team_external_id: metadata.team_external_id } : {}),
+});
 
 async function unknownTeams(participants: Participants, inputs: ParticipantUpsertInput[]) {
   const wanted = new Map(

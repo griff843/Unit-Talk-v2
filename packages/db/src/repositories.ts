@@ -879,9 +879,10 @@ export interface ParticipantUpsertInput {
    */
   displayNameIsPlaceholder?: boolean | undefined;
   /**
-   * For a write planned from an earlier read: what the sent `metadata` keys held then, or null
-   * when the participant did not exist. If the stored row has moved on, the write throws rather
-   * than replace the newer values. Left out, the values sent always win.
+   * For a write planned from an earlier read: what the sent `metadata` keys held then, plus any
+   * other key the plan relied on, or null when the participant did not exist. If the stored row
+   * has moved on, the write throws rather than replace the newer values. Left out, the values
+   * sent always win.
    */
   expectedMetadata?: Record<string, unknown> | null | undefined;
 }

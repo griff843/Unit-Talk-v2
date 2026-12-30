@@ -1994,6 +1994,28 @@ test('a planned write is refused when the stored row moved on after it was plann
   await assert.rejects(participantTable([]).repository.upsertManyByExternalId([planned]), /ext-p1 was not written/);
 });
 
+test('a failed write is reported only after the writes sent with it have finished', async () => {
+  const table = participantTable([
+    { id: 'p1', metadata: { team_external_id: 'A' } },
+    { id: 'p2', metadata: { team_external_id: 'A' } },
+  ]);
+  const other = table.repository as unknown as { updateAtVersion(row: { id: string }, values: unknown): Promise<unknown> };
+  const save = other.updateAtVersion.bind(table.repository);
+  other.updateAtVersion = async (row, values) => {
+    if (row.id === 'p1') throw new Error('connection lost');
+    await new Promise((done) => setTimeout(done, 20));
+    return save(row, values);
+  };
+  await assert.rejects(
+    table.repository.upsertManyByExternalId([
+      rosterInput('p1', { team_external_id: 'B' }),
+      rosterInput('p2', { team_external_id: 'B' }),
+    ]),
+    /connection lost/,
+  );
+  assert.deepEqual(table.state.rows[1]!['metadata'], { team_external_id: 'B' }, 'nothing is still in flight');
+});
+
 test('WORK-2026122402: a row that never stops changing is reported, never overwritten', async () => {
   const table = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
   let count = 0;

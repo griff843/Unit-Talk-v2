@@ -7328,17 +7328,16 @@ function assertParticipantAsExpected(
   const expected = input.expectedMetadata;
   if (expected === undefined) return;
   const stored = (existing?.metadata as Record<string, unknown> | null) ?? {};
-  const sentKeysOf = (values: Record<string, unknown>) =>
-    Object.fromEntries(
-      Object.keys(input.metadata).flatMap((key) => (key in values ? [[key, values[key]]] : [])),
-    );
+  const keys = new Set([...Object.keys(input.metadata), ...Object.keys(expected ?? {})]);
+  const checkedKeysOf = (values: Record<string, unknown>) =>
+    Object.fromEntries([...keys].flatMap((key) => (key in values ? [[key, values[key]]] : [])));
   const unchanged =
     existing === null || expected === null
       ? existing === null && expected === null
       : existing.display_name === input.displayName &&
         existing.participant_type === input.participantType &&
         existing.sport === (input.sport ?? null) &&
-        isDeepStrictEqual(sentKeysOf(stored), sentKeysOf(expected));
+        isDeepStrictEqual(checkedKeysOf(stored), checkedKeysOf(expected));
   if (!unchanged) {
     throw new Error(
       `Participant ${input.externalId} was not written: it changed after this write was planned`,
@@ -7412,12 +7411,17 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
       }
 
       for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
-        const results = await Promise.all(
+        // Every write finishes before a failure is reported. A caller that then undoes its work
+        // would otherwise race the ones still in flight.
+        const results = await Promise.allSettled(
           changed
             .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
             .map(({ existing, row }) => this.updateAtVersion(existing, row)),
         );
-        for (const row of results) if (row) saved.set(row.external_id as string, row);
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
+          if (result.value) saved.set(result.value.external_id as string, result.value);
+        }
       }
     }
     if (saved.size !== unique.size) {
