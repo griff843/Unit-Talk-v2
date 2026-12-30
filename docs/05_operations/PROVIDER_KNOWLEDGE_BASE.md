@@ -252,6 +252,8 @@ This works for ALL market types: moneylines, spreads, totals, player props.
 }
 ```
 
+SGO keeps sending a book's last price after the book withdraws it, marked `available: false`. On each side, `bookOddsAvailable: false` means no book offers it. A live collection saves neither as a current price (WORK-2026122712); opening and closing prices, and finished games, are read as before.
+
 **Bookmaker ID slugs:** `pinnacle`, `draftkings`, `fanduel`, `betmgm`, `caesars`, `bet365`, `betparx`, and 75+ more on Pro plan.
 
 Note: `deeplink` field provides direct bet link to each book — useful for Discord embeds.
