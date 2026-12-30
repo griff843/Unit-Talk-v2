@@ -540,6 +540,41 @@ test('a part whose scores are missing or disagree gets no result', async () => {
   assert.equal(await value('1h_total_points', null), undefined, 'the whole game is in doubt');
 });
 
+test('a stored result is reported as changed when later scores contradict it but cannot be stored', async () => {
+  const first = [...fullGame(107, 106), ...part('1h', 50, 55), ...part('2h', 57, 51)];
+  const spreadOnly = (period: string, home: number) => ({
+    ...teamScore('sp', 'home', home),
+    oddId: `points-home-${period}-sp-home`,
+    baseMarketKey: `points-all-${period}-sp`,
+  });
+  const cases: Array<[name: string, later: Market[], expected: Array<[string, string | null, number]>]> = [
+    // Only the first half's home spread score moves, from 50 to 56: that would be a win.
+    ['half', [...fullGame(107, 106), ...part('1h', 50, 55).filter((m) => m.oddId !== spreadOnly('1h', 0).oddId), spreadOnly('1h', 56), ...part('2h', 57, 51)],
+      [['1h_spread_margin', 'team-home', 1], ['1h_moneyline_win', 'team-home', 1], ['1h_total_points', null, 111]]],
+    ['whole game', [...fullGame(107, 106), teamScore('ml', 'home', 105), ...part('1h', 50, 55), ...part('2h', 57, 51)],
+      [['game_spread_margin', 'team-home', -1], ['game_moneyline_win', 'team-home', 0]]],
+  ];
+  for (const [name, later, expected] of cases) {
+    const { repositories, value, changeRecords } = await storedGame();
+    await resolveAndInsertResults([finalResult(first)], repositories);
+    assert.equal((await changeRecords()).length, 0);
+    const before = await value('1h_spread_margin', 'team-home');
+    await resolveAndInsertResults([finalResult(later)], repositories);
+    assert.equal(await value('1h_spread_margin', 'team-home'), before, 'the stored result is kept');
+    const [record] = await changeRecords();
+    const details = record?.details as { heldBecause: string; changes: Array<{ marketKey: string; participantId: string | null; reported: number }> };
+    assert.equal(details.heldBecause, 'conflicting_scores', name);
+    for (const [marketKey, participantId, reported] of expected) {
+      assert.ok(
+        details.changes.some((c) => c.marketKey === marketKey && c.participantId === participantId && c.reported === reported),
+        `${name}: ${marketKey} ${JSON.stringify(details.changes)}`,
+      );
+    }
+    await resolveAndInsertResults([finalResult(later)], repositories);
+    assert.equal((await changeRecords()).length, 1, 'recorded once');
+  }
+});
+
 test('baseball: the first half is the first five innings, whichever name SGO uses', async () => {
   for (const name of ['1ix5', '1h']) {
     const { repositories, value } = await storedGame('MLB');
@@ -800,7 +835,7 @@ test('WORK-2026121512: a change that arrives while results are held is still rec
   const contradictory = [...fullGame(107, 106).slice(0, 2), teamScore('ml', 'home', 107), teamScore('ml', 'away', 109), totalScore(216)];
   const held = await resolveAndInsertResults([finalResult(contradictory)], nba.repositories);
   assert.equal(held.eventsWithConflictingScores, 1);
-  assert.equal(held.changedResults, 3, 'the total and both moneylines');
+  assert.equal(held.changedResults, 5, 'the total, both moneylines and both margins');
   const [nbaRecord, ...others] = await nba.changeRecords();
   assert.equal(others.length, 0);
   assert.equal((nbaRecord!.details as Record<string, unknown>)['heldBecause'], 'conflicting_scores');

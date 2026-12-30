@@ -94,11 +94,18 @@ export function resolveFullGameTeamScores(
   return resolveTeamScores(scoredMarkets, ['game']);
 }
 
-/** The same reading for one part of a game. SGO may name that part more than one way. */
-function resolveTeamScores(
+interface ReportedScores {
+  home: ReadonlySet<number>;
+  away: ReadonlySet<number>;
+  /** Both teams together. */
+  totals: ReadonlySet<number>;
+}
+
+/** Every score the feed gives for one part of a game. SGO may name that part more than one way. */
+function readReportedScores(
   scoredMarkets: SGOEventResult['scoredMarkets'],
   sgoPeriods: readonly string[],
-): FullGameTeamScores {
+): ReportedScores {
   const keysFor = (bet: string) => new Set(sgoPeriods.map((period) => `points-all-${period}-${bet}`));
   const spreads = keysFor('sp');
   const moneylines = keysFor('ml');
@@ -130,7 +137,14 @@ function resolveTeamScores(
       totals.add(market.score);
     }
   }
+  return { ...scores, totals };
+}
 
+function resolveTeamScores(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+  sgoPeriods: readonly string[],
+): FullGameTeamScores {
+  const { totals, ...scores } = readReportedScores(scoredMarkets, sgoPeriods);
   if (scores.home.size > 1 || scores.away.size > 1) {
     return { status: 'conflict' };
   }
@@ -143,6 +157,11 @@ function resolveTeamScores(
     return { status: 'conflict' };
   }
   return { status: 'ok', home, away };
+}
+
+/** Each pair of team scores the feed's own numbers allow. More than one when it contradicts itself. */
+function possibleScores({ home, away }: ReportedScores): { home: number; away: number }[] {
+  return [...home].flatMap((ours) => [...away].map((theirs) => ({ home: ours, away: theirs })));
 }
 
 /** SGO's names for each part. In baseball the first half is the first five innings. */
@@ -553,6 +572,8 @@ interface GamePlan {
   missing: GradeResultInsertInput[];
   /** What the feed reports for each stored result, also when it is the stored value. */
   changes: ResultScoreChange[];
+  /** The changes include one read from team scores that are not good enough to store. */
+  changedInDoubt: boolean;
   heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
   teamCheck: TeamCheck;
   /** A team or player was not found, or a team link is wrong. Storing them again may fix it. */
@@ -858,6 +879,7 @@ export async function resolveAndInsertResults(
       results: [],
       missing: [],
       changes: [],
+      changedInDoubt: false,
       heldBecause,
       teamCheck,
       // A held game is never treated as already stored, so its teams are linked again.
@@ -1055,21 +1077,55 @@ export async function resolveAndInsertResults(
       }
     }
 
-    for (const { period, home, away } of resolvePeriodTeamScores(
-      eventResult,
-      event.sport_id?.toUpperCase() ?? null,
-      teamScores,
-    )) {
+    const sportId = event.sport_id?.toUpperCase() ?? null;
+    const teamIds = {
+      home: await resolveSideParticipantId(event.id, 'home'),
+      away: await resolveSideParticipantId(event.id, 'away'),
+    };
+    const periodScores = resolvePeriodTeamScores(eventResult, sportId, teamScores);
+    for (const { period, home, away } of periodScores) {
       addResult(null, periodResultKey(period, 'total'), home + away);
       for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
-        const participantId = await resolveSideParticipantId(event.id, side);
+        const participantId = teamIds[side];
         if (!participantId) {
           plan.unresolved = true;
           continue;
         }
         addResult(participantId, periodResultKey(period, 'spread'), own - other);
-        addResult(participantId, periodResultKey(period, 'moneyline'), own === other ? 0.5 : own > other ? 1 : 0);
+        addResult(participantId, periodResultKey(period, 'moneyline'), winValue(own, other));
       }
+    }
+
+    // Scores that can't be stored may still contradict what was stored earlier. The raw rows
+    // carry other keys than the results bets settle on, so those results are compared here.
+    const inDoubt: GradeResultInsertInput[] = [];
+    const doubt = (participantId: string | null, marketKey: string, actualValue: number) =>
+      inDoubt.push({ eventId: event.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: now });
+    const doubtTeams = (reported: ReportedScores, spreadKey: string, moneylineKey: string) => {
+      for (const { home, away } of possibleScores(reported)) {
+        for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
+          const participantId = teamIds[side];
+          if (!participantId) continue;
+          doubt(participantId, spreadKey, own - other);
+          doubt(participantId, moneylineKey, winValue(own, other));
+        }
+      }
+    };
+    if (teamScores.status === 'conflict') {
+      doubtTeams(
+        readReportedScores(eventResult.scoredMarkets, ['game']),
+        SGO_SPREAD_RESULT_MARKET_KEY,
+        SGO_MONEYLINE_RESULT_MARKET_KEY,
+      );
+    }
+    for (const period of GAME_PERIODS) {
+      if (periodScores.some((scores) => scores.period === period)) continue;
+      const reported = readReportedScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
+      doubtTeams(reported, periodResultKey(period, 'spread'), periodResultKey(period, 'moneyline'));
+      for (const { home, away } of possibleScores(reported)) {
+        doubt(null, periodResultKey(period, 'total'), home + away);
+      }
+      for (const total of reported.totals) doubt(null, periodResultKey(period, 'total'), total);
     }
 
     // Compare the whole game with what is stored. This is how a corrected score is
@@ -1095,6 +1151,13 @@ export async function resolveAndInsertResults(
         latest.set(key, { source: row.source, actual_value: row.actualValue });
       }
       noteChange(plan.changes, row, latest.get(key));
+    }
+    for (const row of inDoubt) {
+      const stored = latest.get(keyOf(row.participantId, row.marketKey));
+      noteChange(plan.changes, row, stored);
+      if (stored?.source === 'sgo' && Number(stored.actual_value) !== row.actualValue) {
+        plan.changedInDoubt = true;
+      }
     }
     // A player marked as sitting out whom the feed now shows playing.
     for (const [participantId, providerParticipantId] of pricedPlayers) {
@@ -1234,7 +1297,9 @@ export async function resolveAndInsertResults(
           event,
           eventResult.providerEventId,
           plan.changes,
-          plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
+          plan.teamCheck !== 'confirmed'
+            ? 'teams_not_confirmed'
+            : (plan.heldBecause ?? (plan.changedInDoubt ? 'conflicting_scores' : null)),
         ))
       ) {
         summary.scoreChangeRecords += 1;
@@ -1326,6 +1391,11 @@ function readLastReported(
     }
   }
   return last;
+}
+
+/** A win is 1, a loss 0 and a level score 0.5. */
+function winValue(own: number, other: number) {
+  return own === other ? 0.5 : own > other ? 1 : 0;
 }
 
 /** Notes what the feed reports for a stored result. */
