@@ -1,10 +1,12 @@
 // Pipeline health check — run with: tsx scripts/pipeline-health.ts [--output-json <path>]
 import { loadEnvironment } from '@unit-talk/config'
-import { resolveTargetRegistry } from '@unit-talk/contracts'
+import { deployedDeliveryPolicy } from './ops/deployed-delivery-policy.js'
 import { evaluateQueueHealth, evaluateSlo } from '@unit-talk/observability'
 import { createPrivilegedClient } from '@unit-talk/db/privileged-client-boundary';
 import fs from 'node:fs'
 import {
+  compareWorkerPolicy,
+  routingAdvice,
   countByReasonClass,
   countByTarget,
   formatTargetCounts,
@@ -55,14 +57,7 @@ const resolvedWorker = resolveDeployedWorkerTargets({
   maxHeartbeatAgeMinutes: HEARTBEAT_WINDOW_MINUTES,
 })
 const workerTargets = resolvedWorker.targets
-const targetMismatches = resolveTargetRegistry(env)
-  .filter((entry) => entry.enabled)
-  .map((entry) => ({
-    target: entry.target,
-    requiredWorkerTarget: env.UNIT_TALK_APP_ENV === 'local' ? 'discord:canary' : `discord:${entry.target}`,
-    reason: 'missing-worker' as const,
-  }))
-  .filter((entry) => !workerTargets.includes(entry.requiredWorkerTarget))
+const policy = compareWorkerPolicy(deployedDeliveryPolicy, resolvedWorker)
 
 // The live kill switch the worker consults before delivering. null = unreadable,
 // in which case no row is treated as held (fail closed).
@@ -181,8 +176,14 @@ const queueHealth = evaluateQueueHealth({
     claimedAt: row.claimed_at,
     attemptCount: row.attempt_count,
   })),
-  targetMismatches,
 })
+// Both the human and JSON reports must use the same escalation guidance.
+const reportAlerts = queueHealth.alerts.map(alert =>
+  alert.code === 'target_mismatch' ||
+  (alert.code === 'pending_stale' && alert.target && !workerTargets.includes(alert.target))
+    ? { ...alert, remediation: routingAdvice }
+    : alert,
+)
 const sloReport = evaluateSlo(queueHealth)
 const counts: Record<string, number> = {}
 for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1
@@ -204,6 +205,7 @@ const stuckPend = rows.filter(r => workerTargets.includes(r.target) && r.status 
 const deferredPend = rows.filter(r => !workerTargets.includes(r.target) && r.status === 'pending' && ageMin(r.created_at) > 30)
 
 console.log('\n╔══ STUCK ROWS ═══════════════════════════════════════════════')
+console.log(`  Declared policy:    ${deployedDeliveryPolicy?.mode} / ${JSON.stringify(deployedDeliveryPolicy?.targets)} (${policy.result})`)
 console.log(`  Worker targets:     ${workerTargets.join(', ') || 'UNKNOWN'} (${resolvedWorker.note})`)
 console.log(`  Held by kill switch: ${heldPending.length === 0 ? 'NONE' : formatTargetCounts(countByTarget(heldPending))}`)
 console.log(`  Unclaimable processing: ${unclaimableProcessing.length === 0 ? 'NONE' : formatTargetCounts(countByTarget(unclaimableProcessing))}`)
@@ -300,7 +302,7 @@ if (oldestPending) {
   console.log('  No pending rows for worker targets')
 }
 console.log(`  Pending by target: ${Object.entries(queueHealth.pendingByTarget).map(([target, count]) => `${target}=${count}`).join(', ') || 'NONE'}`)
-for (const alert of queueHealth.alerts) {
+for (const alert of reportAlerts) {
   const label = alert.level === 'critical' ? 'CRITICAL' : 'WARN'
   console.log(`  ${label}: ${alert.message}${alertDetail(alert)}`)
 }
@@ -369,6 +371,9 @@ if (sloReport.atRiskObjectives.length > 0) {
 console.log('\n╔══ VERDICT ══════════════════════════════════════════════════')
 const warns: string[] = []
 const criticals: string[] = []
+if (policy.result !== 'verified') {
+  criticals.push(`Delivery policy ${policy.result}: ${policy.reason}. ${routingAdvice}`)
+}
 if (resolvedWorker.source === 'unknown') criticals.push(`deployed worker target set unknown — ${resolvedWorker.note}`)
 if (killSwitchRows === null) criticals.push(`delivery_kill_switch could not be read (${killSwitchErr?.message ?? 'unknown error'}) — no pending row was treated as held`)
 if (heldPending.length > 0) warns.push(`${heldPending.length} pending row(s) held by kill switch (${formatTargetCounts(countByTarget(heldPending))}) — release is an operator/owner decision; do not reroute or remove the row`)
@@ -384,7 +389,7 @@ if (deferredPend.length > 0) warns.push(`${deferredPend.length} pending row(s) o
 if (!receiptReadComplete) criticals.push(`receipt read incomplete — read ${windowReceipts.length} receipt(s) in the ${RECEIPT_AUTHORITY_WINDOW_DAYS}d authority window, exact count is ${windowReceiptCount ?? 'unknown'}; the authority boundary was not checked`)
 if (receiptReadComplete && receiptAuthority.unrecognized.length > 0) criticals.push(`${receiptAuthority.unrecognized.length} receipt(s) in the last ${RECEIPT_AUTHORITY_WINDOW_DAYS}d on a destination the registry does not govern`)
 if (!workerVerdict.startsWith('HEALTHY')) (workerVerdict.startsWith('DOWN') ? criticals : warns).push(workerVerdict)
-for (const alert of queueHealth.alerts) {
+for (const alert of reportAlerts) {
   const detail = alertDetail(alert)
   if (alert.level === 'critical') criticals.push(`${alert.message}${detail}`)
   else warns.push(`${alert.message}${detail}`)
@@ -406,6 +411,8 @@ console.log()
 if (outputJsonPath) {
   const report = {
     checked_at: now.toISOString(),
+    declared_delivery_policy: deployedDeliveryPolicy,
+    worker_policy: policy,
     worker_targets: workerTargets,
     worker_targets_source: resolvedWorker.source,
     worker_targets_note: resolvedWorker.note,
@@ -425,7 +432,7 @@ if (outputJsonPath) {
     last_successful_delivery_age_ms: queueHealth.lastSuccessfulDeliveryAgeMs,
     queue_health_status: queueHealth.status,
     silent_stranding_risk: queueHealth.silentStrandingRisk,
-    queue_health_alerts: queueHealth.alerts,
+    queue_health_alerts: reportAlerts,
     worker_verdict: workerVerdict,
     receipt_authority_window_days: RECEIPT_AUTHORITY_WINDOW_DAYS,
     receipt_authority_read_complete: receiptReadComplete,
@@ -452,6 +459,7 @@ if (outputJsonPath) {
   console.log(`JSON report written to ${outputJsonPath}`)
 }
 if (
+  criticals.length > 0 ||
   queueHealth.status === 'down' ||
   queueHealth.silentStrandingRisk ||
   resolvedWorker.source === 'unknown' ||
