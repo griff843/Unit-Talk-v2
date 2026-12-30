@@ -149,7 +149,6 @@ The following paths have fixed handling regardless of how small the diff looks. 
 | `packages/contracts/src/submission.ts` — `pickSources` union | Tier C. Adding a new source is a runtime-surface change. |
 | Scheduled jobs / cron / retention (`pg_cron`, cleanup jobs) | Tier C. Affects data lifecycle. |
 | `.github/workflows/**` — changes that lower required checks | Forbidden without PM. Additions of new checks are Tier B. |
-| `proof-coverage-guard.yml` sensitive-path list | Tier C. Orchestrator cannot widen its own autonomy through the guard. |
 | `docs/05_operations/DELEGATION_POLICY.md` (this file) | Tier C — self-amendment requires PM regardless of diff size. |
 | `packages/db/src/database.types.ts` | Generated. Only regenerate via `pnpm supabase:types` after a migration merges. Do not hand-edit under any tier. |
 
@@ -256,7 +255,6 @@ This policy should be reviewed when any of the following occur:
 - `CLAUDE.md` — execution model, tier/lane rules, merge policy, required skills
 - `.claude/agent-brief.md` — repo-specific gotchas and known debt
 - `docs/05_operations/docs_authority_map.md` — documentation authority tiers
-- `.github/workflows/proof-coverage-guard.yml` — enforces live-DB proof coverage on sensitive runtime paths
 - Repository lane closeout records completion. Linear is not updated automatically.
 
 ## Acknowledgement

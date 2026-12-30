@@ -48,6 +48,7 @@ on:
 # GitHub issue named by the DB_TRIPWIRE_ALERT_ISSUE repository variable
 # (WORK-2026120603; Linear is retired). Nothing else is written anywhere.
 permissions:
+  actions: read
   contents: read
   issues: write
 
@@ -71,7 +72,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
