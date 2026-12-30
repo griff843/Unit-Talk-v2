@@ -8,6 +8,8 @@ import {
   canOfferManualPlayer,
   describeInvalidFields,
   describeOffersState,
+  describeUnreadOffers,
+  formatObservedAt,
   describeSearchResultContext,
   easternDateIso,
   evaluateSubmissionGuards,
@@ -841,13 +843,26 @@ test('WORK-2026110705: stale offers state surfaces the last-observed timestamp, 
   assert.ok(stale);
   assert.equal(stale.tone, 'stale');
   assert.match(stale.label, /Stale offers/);
-  assert.match(stale.label, /2026-06-30 12:41 UTC/);
+  assert.match(stale.label, /Jun 30, 8:41\sAM ET$/);
   assert.equal(stale.lastObservedAt, '2026-06-30T12:41:02.424Z');
   assert.doesNotMatch(stale.label, /No live offers/);
 
   const empty = describeOffersState({ status: 'empty', newestObservedAt: null, freshSince: 'x', truncated: false });
   assert.equal(empty?.tone, 'none');
   assert.notEqual(empty?.label, stale.label);
+});
+
+test('WORK-2026122852: an observed time is Eastern, with the day unless it is today', () => {
+  const now = new Date('2026-12-28T19:15:00.000Z');
+  assert.match(formatObservedAt('2026-12-28T19:13:29.659Z', now), /^2:13\sPM ET$/);
+  // 11 PM Eastern the day before is already the 28th in UTC.
+  assert.match(formatObservedAt('2026-12-28T04:00:00.000Z', now), /^Dec 27, 11:00\sPM ET$/);
+});
+
+test('WORK-2026122852: prices that were not read are never reported as no live offers', () => {
+  assert.equal(describeUnreadOffers(false, false), 'Choose a game for live offers');
+  assert.equal(describeUnreadOffers(true, false), 'Loading offers');
+  assert.equal(describeUnreadOffers(true, true), 'Offers didn’t load');
 });
 
 test('WORK-2026110705: truncated fresh offers are flagged partial; complete fresh and missing state are silent', () => {
@@ -867,7 +882,7 @@ test('WORK-2026110705: truncated fresh offers are flagged partial; complete fres
 
 test('WORK-2026110705: BetForm routes an empty offers list through the offers state before falling back to "No live offers"', () => {
   const source = readFileSync(new URL('../app/submit/components/BetForm.tsx', import.meta.url), 'utf8');
-  assert.match(source, /describeOffersState\(eventBrowse\?\.offersState\)/);
+  assert.match(source, /describeOffersState\(eventBrowse\.offersState\)/);
   assert.match(source, /offersStateNotice\.label/);
 });
 

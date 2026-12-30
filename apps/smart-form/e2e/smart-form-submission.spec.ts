@@ -953,6 +953,77 @@ test.describe('search results in Eastern time', () => {
   });
 });
 
+test.describe('live prices outside Eastern time', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+
+  test('the price status waits for a game, game times are Eastern and labeled, and the slip names the player\'s own team', async ({ page }) => {
+    const snapshotAt = new Date(Date.now() - 60_000).toISOString();
+    let releasePrices = () => {};
+    const pricesHeld = new Promise<void>((resolve) => { releasePrices = resolve; });
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: { data: [
+      { ...matchupResponse.data[0]!, eventDate: '2026-04-02', startTime: '2026-04-03T01:00:00.000Z' },
+    ] } }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', async (route) => {
+      await pricesHeld;
+      await route.fulfill({ json: { data: {
+        ...eventBrowseResponse.data,
+        offers: eventBrowseResponse.data.offers.map((offer) => ({ ...offer, snapshotAt })),
+      } } });
+    });
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+
+    const game = page.getByRole('button', { name: /Jazz @ Nuggets/ });
+    const status = page.getByTestId('offer-status');
+    await expect(game).toContainText(/9:00\sPM ET/);
+    await expect(status).toHaveText('Choose a game for live offers');
+
+    await game.click();
+    await expect(status).toHaveText('Loading offers');
+    releasePrices();
+    await expect(status).toHaveText('Live offers available');
+
+    await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+    await page.getByRole('button', { name: 'Jamal Murray', exact: true }).click();
+    const artwork = page.getByTestId('participant-artwork');
+    await expect(artwork).toContainText('Jamal Murray');
+    await expect(artwork).toContainText('Nuggets · NBA');
+    await expect(artwork).not.toContainText('Jazz');
+  });
+
+  test('prices that fail to load are not reported as no live offers', async ({ page }) => {
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: matchupResponse }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', (route) => route.fulfill({
+      status: 500, json: { error: { code: 'INTERNAL', message: 'Unable to load offers' } },
+    }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Jazz @ Nuggets/ }).click();
+    await expect(page.getByTestId('offer-status')).toHaveText('Offers didn’t load');
+  });
+
+  test('old prices show the Eastern time they were seen', async ({ page }) => {
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: matchupResponse }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', (route) => route.fulfill({ json: eventBrowseResponse }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Jazz @ Nuggets/ }).click();
+    await expect(page.getByText(/^Odds as of Apr 2, 6:55\sPM ET$/)).toBeVisible();
+  });
+});
+
 test('units and conviction expose operator-safe bounded controls', async ({ page }) => {
   await page.route('**/api/reference-data/catalog', async (route) => {
     await route.fulfill({
