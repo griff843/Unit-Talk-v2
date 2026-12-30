@@ -1,6 +1,5 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
-  resolveOutcome,
   DISCORD_FAMILIES,
   buildRecapEmbedData,
   resolveStakeUnits,
@@ -24,16 +23,30 @@ import {
 } from './settlement-recap-observation.js';
 import { findPickDelivery, readResultNoticeHold } from './human-capper-recap-gate.js';
 import {
+  type AutomaticSettlementResult,
+  type GradingContext,
   isEvidencePlanePick,
   recordGradedSettlement,
   recordEvidenceSettlement,
+  type VoidContext,
 } from './settlement-service.js';
 import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
+import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
+import {
+  MONEYLINE_RESULT_MARKET_KEY,
+  readMoneylineOutcome,
+  readSpreadOutcome,
+  readTotalOutcome,
+  SPREAD_RESULT_MARKET_KEY,
+} from './graded-outcome.js';
+import { openScoreReview } from './score-dispute.js';
+
+export { MONEYLINE_RESULT_MARKET_KEY, SPREAD_RESULT_MARKET_KEY };
 
 export interface GradingPickResult {
   pickId: string;
   outcome: 'graded' | 'skipped' | 'error';
-  result?: 'win' | 'loss' | 'push';
+  result?: AutomaticSettlementResult;
   reason?: string;
   marketFamily?: GradeableMarketFamily | 'unsupported';
   participantRequirement?: ParticipantRequirement;
@@ -110,30 +123,12 @@ const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
   'odds-api': 'odds-api-scores.operator-run',
 };
 
-// The dedicated result key for a moneyline outcome. Deliberately NOT
-// `points-all-game-ml`: production holds 280 rows under that key carrying a *score*
-// with `participant_id = NULL`. A score read as a win flag would settle a pick wrongly
-// and silently, so the win flag gets a key of its own and every pre-existing row stays
-// uninterpretable by this path.
-export const MONEYLINE_RESULT_MARKET_KEY = 'game_moneyline_win';
+/** A changed score gives the pick another result, so a person settles it (WORK-2026122611). */
+export const RESULT_SCORE_DISPUTED_SKIP_REASON = 'result_score_disputed';
 
-// The attested *signed margin* for the resolved participant, and nothing else.
-// Deliberately distinct from the `-sp` game-line keys: those rows carry an
-// unattributed raw score, so a spread graded off one would invent a side that was
-// never attested. See the guard in the grading loop.
-export const SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
+// Stored for a player the feed shows sat out the whole game (WORK-2026122514).
+export const PLAYER_DID_NOT_PLAY_RESULT_KEY = 'player_did_not_play';
 
-// The attested win flag, and nothing else. A `Map` rather than a comparison chain so
-// that an unlisted value (a score, a NaN, a 2) has no branch to fall into and is
-// skipped by name instead of being coerced into a verdict.
-const MONEYLINE_OUTCOME_BY_ACTUAL_VALUE = new Map<
-  number,
-  'win' | 'loss' | 'push'
->([
-  [1, 'win'],
-  [0, 'loss'],
-  [0.5, 'push'],
-]);
 export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
 const GRADING_FETCH_PAGE_SIZE = 500;
 export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
@@ -167,6 +162,7 @@ const IDENTITY_SKIP_REASONS = new Set([
   'event_rescheduled',
   'event_name_mismatch',
   'event_match_ambiguous',
+  'event_called_off_replay_possible',
 ]);
 
 const DATA_DEPENDENT_SKIP_REASONS = new Set([
@@ -182,6 +178,7 @@ const DATA_DEPENDENT_SKIP_REASONS = new Set([
   'game_result_retry_scheduled',
   'grade_skipped_final',
   'game_result_actual_value_invalid',
+  'player_participation_conflict',
   'moneyline_result_market_key_unsupported',
   'moneyline_result_value_invalid',
   'spread_result_market_key_unsupported',
@@ -472,6 +469,7 @@ async function executeGradingPass(
   const retryState = options.retryState;
   let gradeableRows = 0;
 
+  const scoreReview = openScoreReview(repositories);
   for (const pick of picks) {
     try {
       const existingSettlement = existingSettlements.get(pick.id) ?? null;
@@ -558,6 +556,51 @@ async function executeGradingPass(
         repositories,
       );
 
+      // WORK-2026122514: a game that was cancelled, postponed or moved has no result to
+      // wait for. Its picks are voided once the feed shows it wasn't played in time.
+      const unplayed =
+        eventResolution.movedEvent ??
+        (eventResolution.event?.status === 'completed' ? null : eventResolution.event);
+      if (unplayed) {
+        const calledOff = await judgeCalledOffEvent(
+          pick,
+          unplayed,
+          options.now?.() ?? new Date(),
+          repositories,
+        );
+        const provenance =
+          calledOff === 'void'
+            ? await validateEventProvenanceForGrading(pick, unplayed, repositories)
+            : null;
+        if (!provenance?.ok) {
+          details.push({
+            pickId: pick.id,
+            outcome: 'skipped',
+            reason:
+              provenance?.reason ??
+              (calledOff === 'possible_replay'
+                ? 'event_called_off_replay_possible'
+                : (eventResolution.reason ?? 'event_not_completed')),
+          });
+          continue;
+        }
+        gradeableRows += 1;
+        details.push(
+          await settlePick(
+            pick,
+            'void',
+            {
+              voidReason: 'event_called_off',
+              eventId: unplayed.id,
+              eventStatus: unplayed.status,
+              providerEventId: unplayed.external_id,
+            },
+            repositories,
+            options,
+          ),
+        );
+        continue;
+      }
       if (!eventResolution.event) {
         details.push({
           pickId: pick.id,
@@ -567,15 +610,6 @@ async function executeGradingPass(
         continue;
       }
       const event = eventResolution.event;
-
-      if (event.status !== 'completed') {
-        details.push({
-          pickId: pick.id,
-          outcome: 'skipped',
-          reason: 'event_not_completed',
-        });
-        continue;
-      }
 
       const provenance = await validateEventProvenanceForGrading(
         pick,
@@ -604,6 +638,43 @@ async function executeGradingPass(
         participantId: resolvedParticipantId,
         marketKeys,
       });
+
+      if (marketRule.family === 'player_prop') {
+        const satOut = await findFirstGradeResult(repositories, {
+          eventId: event.id,
+          participantId: resolvedParticipantId,
+          marketKeys: [PLAYER_DID_NOT_PLAY_RESULT_KEY],
+        });
+        if (satOut && gameResult) {
+          // The feed has said both that the player sat out and that they had a result.
+          details.push({
+            pickId: pick.id,
+            outcome: 'skipped',
+            reason: 'player_participation_conflict',
+          });
+          continue;
+        }
+        if (satOut) {
+          retryState?.delete(pick.id);
+          gradeableRows += 1;
+          details.push(
+            await settlePick(
+              pick,
+              'void',
+              {
+                voidReason: 'player_did_not_play',
+                eventId: event.id,
+                gameResultId: satOut.id,
+                eventMatchedBy: eventResolution.matchedBy,
+                providerEventId: event.external_id,
+              },
+              repositories,
+              options,
+            ),
+          );
+          continue;
+        }
+      }
 
       if (!gameResult) {
         const now = Date.now();
@@ -660,8 +731,8 @@ async function executeGradingPass(
 
       let gradedResult;
       if (marketRule.family === 'game_moneyline') {
-        // A moneyline is not an over/under. `inferSelectionSide('Dodgers')` returns
-        // null and `resolveOutcome` needs a line, so both are bypassed and the
+        // A moneyline is not an over/under. `readTotalOutcome` finds no side in
+        // 'Dodgers' and needs a line, so both are bypassed and the
         // outcome is read directly off the attested win flag.
         //
         // The market-key guard is load-bearing rather than defensive. The candidate
@@ -678,9 +749,7 @@ async function executeGradingPass(
           continue;
         }
 
-        const moneylineOutcome = MONEYLINE_OUTCOME_BY_ACTUAL_VALUE.get(
-          gameResult.actual_value,
-        );
+        const moneylineOutcome = readMoneylineOutcome(gameResult.actual_value);
         if (!moneylineOutcome) {
           details.push({
             pickId: pick.id,
@@ -691,9 +760,8 @@ async function executeGradingPass(
         }
         gradedResult = moneylineOutcome;
       } else if (marketRule.family === 'game_spread') {
-        // A spread is not an over/under. `inferSelectionSide('Chiefs -2.5')` returns
-        // null, so the over/under path below cannot express it; the outcome is read
-        // off an attested *signed margin* for the resolved participant instead.
+        // A spread is not an over/under. 'Chiefs -2.5' names neither side, so the
+        // over/under path below cannot express it; the outcome is read off an attested *signed margin* for the resolved participant instead.
         //
         // The market-key guard is load-bearing rather than defensive, for exactly the
         // reason the moneyline guard above is: the candidate lookup can reach the
@@ -710,17 +778,15 @@ async function executeGradingPass(
           continue;
         }
 
-        // `usesLine: true` already guaranteed a finite line above. The line is signed
-        // from the selected participant's perspective (-2.5 favourite, +3.5 dog), so
-        // the cover margin is the attested margin plus the line. Exactly zero is a
-        // push rather than a win, which is why this is three branches and not two.
-        const coverMargin = gameResult.actual_value + (pick.line as number);
-        const spreadOutcome: 'win' | 'loss' | 'push' =
-          coverMargin > 0 ? 'win' : coverMargin < 0 ? 'loss' : 'push';
-        gradedResult = spreadOutcome;
+        // `usesLine: true` already guaranteed a finite line above.
+        gradedResult = readSpreadOutcome(gameResult.actual_value, pick.line as number);
       } else {
-        const selectionSide = inferSelectionSide(pick.selection);
-        if (!selectionSide) {
+        gradedResult = readTotalOutcome(
+          gameResult.actual_value,
+          pick.line as number,
+          pick.selection,
+        );
+        if (!gradedResult) {
           details.push({
             pickId: pick.id,
             outcome: 'skipped',
@@ -728,14 +794,24 @@ async function executeGradingPass(
           });
           continue;
         }
+      }
 
-        gradedResult = mapOutcomeToSettlementResult(
-          selectionSide === 'over'
-            ? resolveOutcome(gameResult.actual_value, pick.line as number)
-            : invertOutcome(
-                resolveOutcome(gameResult.actual_value, pick.line as number),
-              ),
-        );
+      const disputes = await scoreReview.beforeGrading(
+        pick,
+        {
+          eventId: gameResult.event_id,
+          marketKey: gameResult.market_key,
+          participantId: gameResult.participant_id,
+        },
+        gradedResult,
+      );
+      if (disputes.length > 0) {
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason: RESULT_SCORE_DISPUTED_SKIP_REASON,
+        });
+        continue;
       }
 
       const gradingArgs = {
@@ -749,61 +825,7 @@ async function executeGradingPass(
       };
       gradeableRows += 1;
 
-      let settlementResult;
-      if (isEvidencePlanePick(pick)) {
-        // Evidence plane: record outcome without lifecycle transition.
-        // pick.status stays awaiting_approval.
-        settlementResult = await recordEvidenceSettlement(
-          pick.id,
-          gradedResult,
-          gradingArgs,
-          repositories,
-        );
-      } else {
-        settlementResult = await recordGradedSettlement(
-          pick.id,
-          gradedResult,
-          gradingArgs,
-          repositories,
-        );
-        // No lifecycle event means this pass did not settle the pick: a person or
-        // another pass got there first. Their result stands, and no notice posts.
-        if (settlementResult.lifecycleEvent === null) {
-          details.push({
-            pickId: pick.id,
-            outcome: 'skipped',
-            reason: 'already_claimed_by_another_process',
-          });
-          continue;
-        }
-      }
-
-      // Evidence-plane picks have no outbox record; skip Discord recap.
-      // For Track Only this is not merely an optimisation -- publishing a recap
-      // would be member delivery, which Track Only exists to make impossible.
-      if (!isEvidencePlanePick(pick)) {
-        await postSettlementRecapIfPossible(
-          pick,
-          settlementResult.settlementRecord,
-          {
-            outbox: repositories.outbox,
-            receipts: repositories.receipts,
-            runs: repositories.runs,
-            settlements: repositories.settlements,
-            // WORK-2026092901: the recap gate needs the live kill switch.
-            ...(repositories.killSwitch
-              ? { killSwitch: repositories.killSwitch }
-              : {}),
-          },
-          options,
-        );
-      }
-
-      details.push({
-        pickId: pick.id,
-        outcome: 'graded',
-        result: gradedResult,
-      });
+      details.push(await settlePick(pick, gradedResult, gradingArgs, repositories, options));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown error';
       options.logger?.error?.(`Grading failed for pick ${pick.id}: ${message}`);
@@ -833,6 +855,136 @@ async function executeGradingPass(
     restricted: options.restrictToPickIds !== undefined,
     requestedPickCount: options.restrictToPickIds?.size ?? null,
   };
+}
+
+/** Saves one automatic settlement and posts its notice where one is allowed. */
+async function settlePick(
+  pick: PickRecord,
+  result: AutomaticSettlementResult,
+  context: GradingContext | VoidContext,
+  repositories: Parameters<typeof executeGradingPass>[0],
+  options: RunGradingPassOptions,
+): Promise<GradingPickResult> {
+  if (isEvidencePlanePick(pick)) {
+    // Evidence plane: record outcome without lifecycle transition.
+    // pick.status stays awaiting_approval.
+    // Evidence-plane picks have no outbox record; skip Discord recap.
+    // For Track Only this is not merely an optimisation -- publishing a recap
+    // would be member delivery, which Track Only exists to make impossible.
+    await recordEvidenceSettlement(pick.id, result, context, repositories);
+    return { pickId: pick.id, outcome: 'graded', result };
+  }
+
+  const settlementResult = await recordGradedSettlement(pick.id, result, context, repositories);
+  // No lifecycle event means this pass did not settle the pick: a person or
+  // another pass got there first. Their result stands, and no notice posts.
+  if (settlementResult.lifecycleEvent === null) {
+    return {
+      pickId: pick.id,
+      outcome: 'skipped',
+      reason: 'already_claimed_by_another_process',
+    };
+  }
+  await postSettlementRecapIfPossible(
+    pick,
+    settlementResult.settlementRecord,
+    {
+      outbox: repositories.outbox,
+      receipts: repositories.receipts,
+      runs: repositories.runs,
+      settlements: repositories.settlements,
+      // WORK-2026092901: the recap gate needs the live kill switch.
+      ...(repositories.killSwitch ? { killSwitch: repositories.killSwitch } : {}),
+    },
+    options,
+  );
+  return { pickId: pick.id, outcome: 'graded', result };
+}
+
+/** How long after its scheduled start a called-off game may still be played. */
+const CALLED_OFF_WINDOW_MS = 48 * 60 * 60 * 1000;
+/** A game that starts inside the window is over, and marked final, well within this. */
+const GAME_FINISH_MARGIN_MS = 12 * 60 * 60 * 1000;
+/**
+ * How far before the scheduled start another game between the teams may be this one,
+ * relisted at the same time or moved up. It covers the same day, also for a pick with only
+ * a date, which counts from the end of that day. The night before is usually 18 hours back.
+ */
+const MOVED_UP_WINDOW_MS = 16 * 60 * 60 * 1000;
+
+/**
+ * Whether a game that isn't completed was called off for good (WORK-2026122514).
+ *
+ * Adavius, 2026-12-25: a pick is void if its game isn't played within 48 hours of its
+ * scheduled start. `void` needs the feed to say so: the game is cancelled, it moved to a
+ * start after the window, or it was still postponed after the window closed. A game the
+ * feed only stopped updating stays held.
+ *
+ * `possible_replay` means the same teams have another game inside the window, or up to 16
+ * hours before the scheduled start. It may be this one under a new id, so a person decides.
+ */
+async function judgeCalledOffEvent(
+  pick: PickRecord,
+  event: EventRow,
+  now: Date,
+  repositories: Pick<RepositoryBundle, 'events' | 'eventParticipants'>,
+): Promise<'void' | 'hold' | 'possible_replay'> {
+  const scheduledMs = readScheduledStart(pick, event);
+  if (scheduledMs === null) return 'hold';
+  const deadline = scheduledMs + CALLED_OFF_WINDOW_MS;
+  if (now.getTime() < deadline) return 'hold';
+
+  const eventStart = readEventStart(event);
+  const movedPastWindow = eventStart !== null && eventStart > deadline;
+  const stillPostponed =
+    event.status === 'postponed' &&
+    Date.parse(event.updated_at) >= deadline + GAME_FINISH_MARGIN_MS;
+  if (event.status !== 'cancelled' && !movedPastWindow && !stillPostponed) return 'hold';
+
+  const teamLinks = (await repositories.eventParticipants.listByEvent(event.id)).filter(
+    (link) => link.role === 'home' || link.role === 'away',
+  );
+  const teamIds = [...new Set(teamLinks.map((link) => link.participant_id))];
+  if (teamIds.length !== 2) return 'hold';
+  const [first, second] = await Promise.all(
+    teamIds.map((id) => repositories.eventParticipants.listByParticipant(id)),
+  );
+  const secondIds = new Set(second!.map((link) => link.event_id));
+  const otherIds = [...new Set(first!.map((link) => link.event_id))].filter(
+    (id) => id !== event.id && secondIds.has(id),
+  );
+  const otherStarts = (await repositories.events.listByIds(otherIds)).map(readEventStart);
+  const earliest = scheduledMs - MOVED_UP_WINDOW_MS;
+  return otherStarts.some((start) => start === null || (start >= earliest && start <= deadline))
+    ? 'possible_replay'
+    : 'void';
+}
+
+function readEventStart(event: Pick<EventRow, 'metadata'>): number | null {
+  const start = Date.parse(readNonEmptyString(asRecord(event.metadata)?.starts_at) ?? '');
+  return Number.isFinite(start) ? start : null;
+}
+
+/**
+ * When the game was due to start as the pick was made. The feed overwrites its own start
+ * time when a game moves, so the pick's saved time comes first. A pick with only a date
+ * counts from the end of that day.
+ */
+function readScheduledStart(pick: PickRecord, event: EventRow): number | null {
+  const metadata = asRecord(pick.metadata);
+  for (const key of ['eventStartTime', 'eventTime']) {
+    const saved = readNonEmptyString(metadata?.[key]);
+    if (saved && /T\d{2}:\d{2}/.test(saved) && Number.isFinite(Date.parse(saved))) {
+      return Date.parse(saved);
+    }
+  }
+  const date = readFirstString(metadata, ['date', 'gameDate', 'eventDate']);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const eventStart = readEventStart(event);
+  if (eventStart !== null && comparePickDate(pick, event) === 'same') return eventStart;
+  // Midnight Eastern at the end of the day, in standard time, which is never too early.
+  const endOfDay = Date.parse(`${date}T05:00:00.000Z`) + 24 * 60 * 60 * 1000;
+  return Number.isFinite(endOfDay) ? endOfDay : null;
 }
 
 export function classifyInputFreshness(
@@ -948,7 +1100,13 @@ function buildGradingRunDetails(input: {
 }): Record<string, unknown> {
   const skippedPicks: Array<{ pick_id: string; reason: string }> = [];
   let skippedPickCount = 0;
-  for (const detail of input.skipDetails) {
+  // Only the first ones are kept, and a person has to act on a disputed score.
+  const disputedFirst = [...input.skipDetails].sort(
+    (left, right) =>
+      Number(right.reason === RESULT_SCORE_DISPUTED_SKIP_REASON) -
+      Number(left.reason === RESULT_SCORE_DISPUTED_SKIP_REASON),
+  );
+  for (const detail of disputedFirst) {
     if (detail.outcome !== 'skipped') continue;
     skippedPickCount += 1;
     if (skippedPicks.length < GRADING_SKIP_EVIDENCE_LIMIT) {
@@ -1181,6 +1339,7 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   pitching_innings_ou: 'player_pitching_innings_ou',
   player_threes_ou: 'player_3pm_ou',
   player_3pm_ou: 'player_threes_ou',
+  ...LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
 };
 
 async function validateEventProvenanceForGrading(
@@ -1549,8 +1708,9 @@ export type EventMatchRule =
   | 'linked_participant_and_date';
 
 type GradingEventResolution =
-  | { event: EventRow; matchedBy: EventMatchRule; reason?: never }
-  | { event: null; reason: string };
+  | { event: EventRow; matchedBy: EventMatchRule; reason?: never; movedEvent?: never }
+  /** `movedEvent` is the pick's own game when it now has another date. */
+  | { event: null; reason: string; matchedBy?: never; movedEvent?: EventRow };
 
 interface VerifiedMatchup {
   homeId: string;
@@ -1609,7 +1769,9 @@ export async function resolveGradingEvent(
   const resolution =
     participantId === null
       ? await resolvePickEventByName(pick, repositories)
-      : await resolvePickEvent(pick, participantId, repositories);
+      : matchup && explicitEventId && marketRule.participantType === 'player'
+        ? await resolvePickEventById(pick, explicitEventId, repositories)
+        : await resolvePickEvent(pick, participantId, repositories);
   if (!resolution.event || !explicitEventId) {
     return resolution;
   }
@@ -1624,8 +1786,24 @@ export async function resolveGradingEvent(
   }
   // A pick with no date of its own cannot show that the game moved; its id still stands.
   return comparePickDate(pick, resolution.event) === 'different'
-    ? { event: null, reason: 'event_rescheduled' }
+    ? { event: null, reason: 'event_rescheduled', movedEvent: resolution.event }
     : resolution;
+}
+
+/**
+ * The game the form saved, for a player pick with two verified teams (WORK-2026122618). The
+ * player may be on a team's roster without the feed ever attaching them to the game, so their
+ * own links can't be needed to find it. The caller still checks the teams and the date.
+ */
+async function resolvePickEventById(
+  pick: PickRecord,
+  eventId: string,
+  repositories: Pick<RepositoryBundle, 'events'>,
+): Promise<GradingEventResolution> {
+  const event = await repositories.events.findById(eventId);
+  return event && eventMatchesPickSport(pick, event)
+    ? { event, matchedBy: 'event_id' }
+    : { event: null, reason: 'event_id_mismatch' };
 }
 
 async function resolvePickEventByTeams(
@@ -1972,45 +2150,6 @@ function readPickEventName(pick: PickRecord): string {
     /^(.*?)\s+(?:totals?|moneyline|spread|team total|team-total)\b/i,
   );
   return thesisMatch?.[1]?.trim() ?? '';
-}
-
-function inferSelectionSide(selection: string) {
-  const normalized = selection.toLowerCase();
-  if (/\bover\b/.test(normalized)) {
-    return 'over' as const;
-  }
-  if (/\bunder\b/.test(normalized)) {
-    return 'under' as const;
-  }
-  // Smart-form serializes picks as "Player Name O X.5" / "O X.5" with abbreviated O/U.
-  // Match standalone O/U token followed by a digit (e.g. "Brunson O 28.5", "O 8").
-  if (/\bO\s+\d/.test(selection) || /^O\s+\d/.test(selection)) {
-    return 'over' as const;
-  }
-  if (/\bU\s+\d/.test(selection) || /^U\s+\d/.test(selection)) {
-    return 'under' as const;
-  }
-  return null;
-}
-
-function invertOutcome(outcome: 'WIN' | 'LOSS' | 'PUSH') {
-  if (outcome === 'WIN') {
-    return 'LOSS' as const;
-  }
-  if (outcome === 'LOSS') {
-    return 'WIN' as const;
-  }
-  return 'PUSH' as const;
-}
-
-function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
-  if (outcome === 'WIN') {
-    return 'win' as const;
-  }
-  if (outcome === 'LOSS') {
-    return 'loss' as const;
-  }
-  return 'push' as const;
 }
 
 type PublishableResult = 'win' | 'loss' | 'push' | 'void';

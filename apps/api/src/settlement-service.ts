@@ -151,15 +151,40 @@ export async function recordPickSettlement(
   );
 }
 
+export type AutomaticSettlementResult = 'win' | 'loss' | 'push' | 'void';
+
+export interface GradingContext {
+  [detail: string]: unknown;
+  actualValue: number;
+  marketKey: string;
+  eventId: string;
+  gameResultId: string;
+}
+
+/** Why a bet has no result. A called-off game has no stored result to point at. */
+export interface VoidContext {
+  [detail: string]: unknown;
+  voidReason: 'player_did_not_play' | 'event_called_off';
+  eventId: string;
+  gameResultId?: string;
+}
+
+/** The stored fact an automatic settlement rests on. */
+function automaticEvidenceRef(context: GradingContext | VoidContext): string {
+  return context.gameResultId ? `game-result:${context.gameResultId}` : `event:${context.eventId}`;
+}
+
+/** A voided bet was never decided, so no price is compared with the close. */
+const VOID_CLV_PAYLOAD = {
+  clvStatus: 'not_applicable',
+  clvUnavailableReason: 'voided',
+  clvSkipReason: 'A voided bet has no closing-line value',
+};
+
 export async function recordGradedSettlement(
   pickId: string,
-  result: 'win' | 'loss' | 'push',
-  gradingContext: {
-    actualValue: number;
-    marketKey: string;
-    eventId: string;
-    gameResultId: string;
-  },
+  result: AutomaticSettlementResult,
+  gradingContext: GradingContext | VoidContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -192,17 +217,19 @@ export async function recordGradedSettlement(
   // says the closing-line value is unavailable and why.
   let clvOutcome: CLVComputationOutcome | null = null;
   let clvLookupError: string | null = null;
-  try {
-    const clvContext = await buildCLVContextFromGradingEvent(
-      gradingContext.eventId,
-      pick,
-      repositories,
-    );
-    clvOutcome = await computeCLVOutcome(pick, repositories, {
-      ...(clvContext ? { preResolvedContext: clvContext } : {}),
-    });
-  } catch (err: unknown) {
-    clvLookupError = err instanceof Error ? err.message : String(err);
+  if (result !== 'void') {
+    try {
+      const clvContext = await buildCLVContextFromGradingEvent(
+        gradingContext.eventId,
+        pick,
+        repositories,
+      );
+      clvOutcome = await computeCLVOutcome(pick, repositories, {
+        ...(clvContext ? { preResolvedContext: clvContext } : {}),
+      });
+    } catch (err: unknown) {
+      clvLookupError = err instanceof Error ? err.message : String(err);
+    }
   }
   // Non-blocking: audit failure must never break settlement (observability-only path).
   if (clvOutcome) {
@@ -219,11 +246,13 @@ export async function recordGradedSettlement(
     clv: clv ?? null,
     ...(clvOutcome
       ? buildClvDiagnosticPayload(clvOutcome)
-      : {
-          clvStatus: 'lookup_failed',
-          clvUnavailableReason: 'lookup_failed',
-          clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
-        }),
+      : result === 'void'
+        ? VOID_CLV_PAYLOAD
+        : {
+            clvStatus: 'lookup_failed',
+            clvUnavailableReason: 'lookup_failed',
+            clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
+          }),
   };
 
   if (clv) {
@@ -232,7 +261,8 @@ export async function recordGradedSettlement(
     payload['beatsClosingLine'] = clv.beatsClosingLine;
   }
 
-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
+  const profitLossUnits =
+    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -245,7 +275,7 @@ export async function recordGradedSettlement(
     result,
     source: 'grading' as const,
     confidence: 'confirmed' as const,
-    evidenceRef: `game-result:${gradingContext.gameResultId}`,
+    evidenceRef: automaticEvidenceRef(gradingContext),
     notes: null,
     reviewReason: null,
     settledBy: 'grading-service',
@@ -456,13 +486,8 @@ export function isEvidencePlanePick(
 
 export async function recordEvidenceSettlement(
   pickId: string,
-  result: 'win' | 'loss' | 'push',
-  gradingContext: {
-    actualValue: number;
-    marketKey: string;
-    eventId: string;
-    gameResultId: string;
-  },
+  result: AutomaticSettlementResult,
+  gradingContext: GradingContext | VoidContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -487,16 +512,19 @@ export async function recordEvidenceSettlement(
     );
   }
 
-  const clvContext = await buildCLVContextFromGradingEvent(
-    gradingContext.eventId,
-    pick,
-    repositories,
-  );
-  const clvOutcome = await computeCLVOutcome(pick, repositories, {
-    ...(clvContext ? { preResolvedContext: clvContext } : {}),
-  });
-  emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
-  const clv = clvOutcome.result;
+  let clvOutcome: CLVComputationOutcome | null = null;
+  if (result !== 'void') {
+    const clvContext = await buildCLVContextFromGradingEvent(
+      gradingContext.eventId,
+      pick,
+      repositories,
+    );
+    clvOutcome = await computeCLVOutcome(pick, repositories, {
+      ...(clvContext ? { preResolvedContext: clvContext } : {}),
+    });
+    emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
+  }
+  const clv = clvOutcome?.result ?? null;
 
   const payload: Record<string, unknown> = {
     gradingContext,
@@ -504,8 +532,8 @@ export async function recordEvidenceSettlement(
     evidencePlane: true,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
-    clv: clv ?? null,
-    ...buildClvDiagnosticPayload(clvOutcome),
+    clv,
+    ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : VOID_CLV_PAYLOAD),
   };
 
   if (clv) {
@@ -514,7 +542,8 @@ export async function recordEvidenceSettlement(
     payload['beatsClosingLine'] = clv.beatsClosingLine;
   }
 
-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
+  const profitLossUnits =
+    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -529,7 +558,7 @@ export async function recordEvidenceSettlement(
       result,
       source: 'grading',
       confidence: 'confirmed',
-      evidenceRef: `game-result:${gradingContext.gameResultId}`,
+      evidenceRef: automaticEvidenceRef(gradingContext),
       notes: null,
       reviewReason: null,
       settledBy: 'grading-service',
@@ -558,7 +587,7 @@ export async function recordEvidenceSettlement(
   writeClosingClvSnapshot(
     pick.id,
     settlementRecord.id,
-    clvOutcome.resolvedClosingLine,
+    clvOutcome?.resolvedClosingLine,
     repositories.pickOfferSnapshots,
     repositories.audit,
     { context: 'evidence', pickId: pick.id, settlementRecordId: settlementRecord.id },

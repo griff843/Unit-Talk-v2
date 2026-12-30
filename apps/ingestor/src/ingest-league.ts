@@ -831,6 +831,18 @@ export async function ingestLeague(
         );
       fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
       noteGap('results', fetchedResults.gap);
+      // Neither regular request returns a cancelled game: prices ask for open odds and results
+      // for final games. Asking by id is how its status gets here, and voiding needs it.
+      if (fetchedResults.cancelledGames?.length) {
+        await resolveSgoEntities(fetchedResults.cancelledGames, repositories, {
+          ...(options.logger ? { logger: options.logger } : {}),
+          providerKey: 'sgo',
+          ingestionCycleRunId: run.id,
+          snapshotAt,
+          historical: options.historical ?? false,
+          signal: options.signal,
+        });
+      }
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',

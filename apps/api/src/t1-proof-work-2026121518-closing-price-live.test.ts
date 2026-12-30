@@ -9,6 +9,7 @@
  * - That grading saves evidence with both labels, and that the database enforces them (1528-AC11a).
  * - WORK-2026122511: that another feed's price under the same key is never the close, as in memory.
  * - WORK-2026122511: that moneyline and spread picks get their own team's close, graded or by hand.
+ * - WORK-2026122514: that a called-off game or a player who sat out saves a void, once.
  *
  * Offer rows are its own and are deleted. The picks stay, like those of the other live
  * suites, because settlement records can't be deleted. They are Track Only, so nothing is delivered.
@@ -35,7 +36,7 @@ import {
 import { computeCLVOutcome } from './clv-service.js';
 import { runClosingLineRecovery, runClosingPriceRebuild } from './closing-line-recovery-service.js';
 import { submitPickController } from './controllers/submit-pick-controller.js';
-import { runGradingPass } from './grading-service.js';
+import { PLAYER_DID_NOT_PLAY_RESULT_KEY, runGradingPass } from './grading-service.js';
 import { recordEvidenceSettlement } from './settlement-service.js';
 
 const run = process.env['CI_FIXTURE_RUN_ID'];
@@ -390,6 +391,100 @@ test('real database: a moneyline or spread is compared with its own team\'s clos
     const { status, result } = await computeCLVOutcome(pick!, repositories);
     assert.deepEqual([status, result?.closingOdds, result?.closingLine], ['computed', odds, line]);
   }
+});
+
+test('real database: a called-off game or a player who sat out voids the pick, and a real 0 does not', options, async (t) => {
+  const { client, repositories } = await connect();
+  const prefix = `work2514-${run}-${randomUUID().slice(0, 8)}`;
+  const gameIds: string[] = [];
+  const participantIds: string[] = [];
+  t.after(async () => {
+    const removed = [
+      await client.from('game_results').delete().in('event_id', gameIds),
+      await client.from('events').delete().in('id', gameIds),
+      await client.from('participants').delete().in('id', participantIds),
+    ];
+    assert.deepEqual(removed.map((result) => result.error), [null, null, null]);
+  });
+  // Its own teams and players, for the same reason as above.
+  const add = async (participantType: 'team' | 'player', name: string) => {
+    const added = await repositories.participants.upsertByExternalId({
+      externalId: `${prefix}-${name}`, displayName: `Proof ${name} ${prefix}`, participantType, sport: 'NBA', league: 'NBA',
+      metadata: { proof_issue: 'WORK-2026122514' },
+    });
+    participantIds.push(added.id);
+    return added;
+  };
+  const home = await add('team', 'Hosts');
+  const away = await add('team', 'Visitors');
+  const satOut = await add('player', 'sat-out');
+  const scoredZero = await add('player', 'scored-zero');
+  const addGame = async (name: string, hoursAgo: number, status: 'cancelled' | 'completed') => {
+    const start = new Date(Date.now() - hoursAgo * 60 * 60 * 1000);
+    const event = await repositories.events.upsertByExternalId({
+      externalId: `${prefix}-${name}`, sportId: 'NBA', eventName: `${prefix} ${name}`, status,
+      eventDate: start.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }),
+      metadata: {
+        starts_at: start.toISOString(), proof_issue: 'WORK-2026122514',
+        providerKey: 'sgo', ingestionCycleRunId: prefix, ingestionSource: 'ingestor.cycle',
+      },
+    });
+    gameIds.push(event.id);
+    for (const [participantId, role] of [[home.id, 'home'], [away.id, 'away'], [satOut.id, 'competitor'], [scoredZero.id, 'competitor']] as const) {
+      await repositories.eventParticipants.upsert({ eventId: event.id, participantId, role });
+    }
+    return { ...event, start: start.toISOString() };
+  };
+  // Far enough apart that neither can be a relisting of another.
+  const played = await addGame('played', 40, 'completed');
+  const waiting = await addGame('cancelled-10h', 10, 'cancelled');
+  const calledOff = await addGame('cancelled-200h', 200, 'cancelled');
+  for (const [participantId, marketKey, actualValue] of [
+    [satOut.id, PLAYER_DID_NOT_PLAY_RESULT_KEY, 1], [scoredZero.id, 'player_points_ou', 0],
+  ] as const) {
+    await repositories.gradeResults.insert({ eventId: played.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: new Date().toISOString() });
+  }
+
+  const submit = async (game: typeof played, player?: typeof satOut) => {
+    const response = await submitPickController({
+      source: 'api', eventName: game.event_name, odds: -110, stakeUnits: 1, confidence: 58,
+      ...(player
+        ? { market: 'player.points', selection: `${player.display_name} Over 5.5`, line: 5.5 }
+        : { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }),
+      metadata: {
+        distributionMode: 'track-only', proof_issue: 'WORK-2026122514',
+        eventId: game.id, eventName: game.event_name, eventStartTime: game.start, sport: 'NBA',
+        ...(player ? { playerId: player.id, player: player.display_name } : {}),
+      },
+    }, repositories);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    return (response.body as { data: { pickId: string } }).data.pickId;
+  };
+  const picks = {
+    calledOff: await submit(calledOff),
+    satOut: await submit(played, satOut),
+    scoredZero: await submit(played, scoredZero),
+    waiting: await submit(waiting),
+  };
+  const grade = () => runGradingPass(repositories, { restrictToPickIds: new Set(Object.values(picks)) });
+  const pass = await grade();
+  assert.equal(pass.errors, 0, JSON.stringify(pass.details));
+  const again = await grade();
+  assert.deepEqual([again.graded, again.errors], [0, 0], 'each pick settles once');
+
+  const saved = await client.from('settlement_records').select('pick_id, result, evidence_ref, payload').in('pick_id', Object.values(picks));
+  assert.equal(saved.error, null);
+  const settled = (pickId: string) =>
+    (saved.data ?? []).filter((row) => row.pick_id === pickId).map(({ result, evidence_ref, payload }) => {
+      const details = payload as { profitLossUnits: number; clv: unknown; gradingContext: { voidReason?: string } };
+      return [result, evidence_ref?.split(':')[0], Number(details.profitLossUnits), details.clv, details.gradingContext.voidReason ?? null];
+    });
+  assert.deepEqual(settled(picks.calledOff), [['void', 'event', 0, null, 'event_called_off']]);
+  assert.deepEqual(settled(picks.satOut), [['void', 'game-result', 0, null, 'player_did_not_play']]);
+  assert.deepEqual(settled(picks.scoredZero), [['loss', 'game-result', -1, null, null]]);
+  assert.deepEqual(settled(picks.waiting), [], 'a cancelled game waits its 48 hours');
+  const outbox = await client.from('distribution_outbox').select('id').in('pick_id', Object.values(picks));
+  assert.deepEqual([outbox.error, outbox.data], [null, []]);
 });
 
 // ---------------------------------------------------------------------------

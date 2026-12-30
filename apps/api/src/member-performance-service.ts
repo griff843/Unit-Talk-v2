@@ -16,6 +16,7 @@ import {
   type MemberPerformanceOptions,
   type PublicPerformanceRecord,
 } from '@unit-talk/domain';
+import { openScoreReview } from './score-dispute.js';
 import { readReplacedResult } from './settlement-correction.js';
 
 const MAX_PICKS = 50_000;
@@ -144,6 +145,7 @@ async function readSnapshot(repositories: RepositoryBundle) {
     throw new Error('Performance provenance exceeds read budget');
   const records: PublicPerformanceRecord[] = [];
   const sources: CapperRecapSource[] = [];
+  const scoreReview = openScoreReview(repositories);
   const evidence: unknown[] = [picks];
   let provenanceRows = 0;
   // Bounded concurrency: neither a long history nor user-selected filters can
@@ -277,6 +279,15 @@ async function readSnapshot(repositories: RepositoryBundle) {
           (!pick.settled_at || !Number.isFinite(Date.parse(pick.settled_at)))
         ) {
           throw new Error('Performance settlement time is unavailable');
+        }
+        // WORK-2026122611: a result the feed later contradicted is not counted either way
+        // until a person settles it. `GET /api/operator/score-disputes` lists these picks.
+        const dispute = (await scoreReview.forPick(pick, settlements))();
+        if (dispute) {
+          return {
+            evidence: [...baseEvidence, capper, settlements, dispute],
+            source: null,
+          };
         }
         const performance: PublicPerformanceRecord = {
           pickId: pick.id,

@@ -31,6 +31,7 @@ import {
   resolvePickParticipantId,
 } from './grading-service.js';
 import { normalizePickMarketKey } from './pick-market-key.js';
+import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
 
 // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
 // Version-controlled ranking of closing-source types. Lower rank = higher quality.
@@ -407,7 +408,8 @@ export async function computeCLVOutcome(
     CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
   const resolvedMarketKey = teamFamily
     ? TEAM_SIDED_CLOSING_KEYS[teamFamily]
-    : ((await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
+    : (LIVE_SGO_KEY_BY_MARKET_TYPE_ID[canonicalMarketKey] ??
+      (await repositories.providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
       (canonicalMarketKey === pick.market
         ? null
         : await repositories.providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??

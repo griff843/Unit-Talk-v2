@@ -52,10 +52,25 @@ export const SGO_SPREAD_BASE_MARKET_KEY = 'points-all-game-sp';
  */
 export const SGO_SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
 
+/**
+ * Stored with a value of 1 for a player the feed shows sat out the whole game. Grading
+ * voids the player's bets. Duplicates `PLAYER_DID_NOT_PLAY_RESULT_KEY` in
+ * `apps/api/src/grading-service.ts` (core invariant 8).
+ */
+export const PLAYER_DID_NOT_PLAY_RESULT_KEY = 'player_did_not_play';
+
 /** `system_runs.run_type` of the record written when a stored score later changes. */
 export const RESULT_SCORE_CHANGED_RUN_TYPE = 'results.score_changed';
 
 const SCORE_CHANGE_LOOKBACK_ROWS = 1000;
+
+/**
+ * How long a value the feed has already reported waits before it is recorded again, counted
+ * from the last record of that result (WORK-2026122613). A feed that keeps switching between
+ * two values then adds one record an hour, not one a poll. It is only delayed: a later poll
+ * still finds the difference. A value never seen before is recorded at once.
+ */
+export const REPEATED_VALUE_WAIT_MS = 60 * 60 * 1000;
 
 export type FullGameTeamScores =
   | { status: 'ok'; home: number; away: number }
@@ -142,6 +157,66 @@ function couldBeShootout(
     regulation.home !== scores.home ||
     regulation.away !== scores.away
   );
+}
+
+const NBA_STARTERS = 5;
+
+/**
+ * Who the box score shows played, and who it proves sat out (WORK-2026122514).
+ *
+ * SGO scores a prop for a player who never played as 0, the same as a player who played and
+ * did nothing. Only the box score tells them apart: a player who played has a row with a
+ * number in it.
+ *
+ * A missing row proves someone sat out only when the box score is complete. That is known
+ * for the NBA alone, where each team's player points must add up to its score. Overtime and
+ * free throws are included in both. No other league's box score has been read, so a 0 with
+ * no row there stays unsettled.
+ */
+export function readPlayerParticipation(
+  eventResult: SGOEventResult,
+  sportId: string | null,
+  teams: Record<'home' | 'away', string>,
+  scores: FullGameTeamScores,
+): { played: ReadonlySet<string>; satOut: ReadonlySet<string> } {
+  const clockKey = sportId === 'NBA' ? 'secondsPlayed' : null;
+  const played = new Set(
+    eventResult.playerStats
+      .filter(({ stats }) =>
+        clockKey === null
+          ? Object.values(stats).some((value) => value !== 0)
+          : (stats[clockKey] ?? 0) > 0,
+      )
+      .map((row) => row.providerParticipantId),
+  );
+  const satOut = new Set<string>();
+  const roster = eventResult.resolvedEvent?.players ?? [];
+  if (clockKey === null || scores.status !== 'ok' || !teams.home || !teams.away) {
+    return { played, satOut };
+  }
+
+  const teamOf = new Map(roster.map((player) => [player.playerId, player.teamId]));
+  const complete = (['home', 'away'] as const).every((side) => {
+    const rows = eventResult.playerStats.filter(
+      (row) => teamOf.get(row.providerParticipantId) === teams[side],
+    );
+    const points = rows.reduce((sum, row) => sum + (row.stats['points'] ?? 0), 0);
+    return (
+      points === scores[side] &&
+      rows.filter((row) => played.has(row.providerParticipantId)).length >= NBA_STARTERS
+    );
+  });
+  if (complete) {
+    for (const { playerId, teamId } of roster) {
+      const hasStats = eventResult.playerStats.some(
+        (row) =>
+          row.providerParticipantId === playerId &&
+          Object.values(row.stats).some((value) => value !== 0),
+      );
+      if (!hasStats && (teamId === teams.home || teamId === teams.away)) satOut.add(playerId);
+    }
+  }
+  return { played, satOut };
 }
 
 interface ResultScoreChange {
@@ -344,6 +419,10 @@ export interface ResultsResolutionSummary {
    * game are confirmed, and nothing else in the cycle looks them up. (WORK-2026121527)
    */
   alreadyStoredTeamIds: string[];
+  /** Players marked as having sat out the whole game. Their bets are void. (WORK-2026122514) */
+  playersSatOut: number;
+  /** Zeros not stored because no box score shows the player played. */
+  unprovenZeros: number;
   /** Stored results the feed now reports with a different value. The stored one is kept. */
   changedResults: number;
   /** New `results.score_changed` records written; a repeat of the same change adds none. */
@@ -405,6 +484,7 @@ interface GamePlan {
   results: PlannedResult[];
   /** Rows that are not stored yet. */
   missing: GradeResultInsertInput[];
+  /** What the feed reports for each stored result, also when it is the stored value. */
   changes: ResultScoreChange[];
   heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
   teamCheck: TeamCheck;
@@ -413,6 +493,8 @@ interface GamePlan {
   skippedResults: number;
   skippedTeamSideUnresolved: number;
   skippedMoneylineOutcomeUnresolved: number;
+  playersSatOut: number;
+  unprovenZeros: number;
   warnings: string[];
 }
 
@@ -449,6 +531,8 @@ export async function resolveAndInsertResults(
     eventsHeldForShootout: 0,
     eventsHeldForTeams: [],
     alreadyStoredTeamIds: [],
+    playersSatOut: 0,
+    unprovenZeros: 0,
     changedResults: 0,
     scoreChangeRecords: 0,
     gamesAlreadyStored: 0,
@@ -529,50 +613,63 @@ export async function resolveAndInsertResults(
   // resettles a pick. It leaves one record naming the game, for a person to act on.
   // Each change is recorded once, however often it is polled. A record whose run never
   // reached `succeeded` still counts: it already names the game.
-  let knownScoreChanges: Set<string> | undefined;
+  // WORK-2026122613: a change is measured against what the feed last reported, not against
+  // the stored value. A score that goes back is a change too, and a person may have settled
+  // the pick on the value it left.
+  let lastReported: Map<string, LastReported> | undefined;
   const recordScoreChange = async (
     event: { id: string; event_name: string },
     providerEventId: string,
-    changes: ResultScoreChange[],
+    reported: ResultScoreChange[],
     heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
   ): Promise<boolean> => {
     if (!repositories.runs) {
-      logger?.warn?.(
-        `[results-resolver] score changed for event ${providerEventId}, but no run store was supplied to record it`,
-      );
+      if (reported.some(isDifferent)) {
+        logger?.warn?.(
+          `[results-resolver] score changed for event ${providerEventId}, but no run store was supplied to record it`,
+        );
+      }
       return false;
     }
-    const ordered = [...changes].sort((left, right) =>
+    lastReported ??= readLastReported(
+      await repositories.runs.listByType(
+        RESULT_SCORE_CHANGED_RUN_TYPE,
+        SCORE_CHANGE_LOOKBACK_ROWS,
+      ),
+    );
+    const known = lastReported;
+    const byResult = new Map<string, ResultScoreChange[]>();
+    for (const change of reported) {
+      const key = resultKey(event.id, change);
+      byResult.set(key, [...(byResult.get(key) ?? []), change]);
+    }
+    const unrecorded: ResultScoreChange[] = [];
+    for (const [key, values] of byResult) {
+      const last = known.get(key);
+      const stored = values[0]!.stored;
+      const current = last?.current ?? new Set([stored]);
+      const moved = values.filter((change) => !current.has(change.reported));
+      // Fewer values than before is a change too: the feed has settled on one of them.
+      if (moved.length === 0 && values.length === current.size) continue;
+      const seenBefore = moved.every(
+        (change) => change.reported === stored || last?.seen.has(change.reported),
+      );
+      if (last && seenBefore && Date.now() - last.recordedAt < REPEATED_VALUE_WAIT_MS) continue;
+      unrecorded.push(...values);
+    }
+    if (unrecorded.length === 0) {
+      return false;
+    }
+    unrecorded.sort((left, right) =>
       `${left.marketKey}|${left.participantId ?? ''}`.localeCompare(
         `${right.marketKey}|${right.participantId ?? ''}`,
       ),
     );
-    const keyOf = (change: ResultScoreChange) =>
-      `${event.id}|${change.marketKey}|${change.participantId ?? ''}|${change.reported}`;
-    if (!knownScoreChanges) {
-      const runs = await repositories.runs.listByType(
-        RESULT_SCORE_CHANGED_RUN_TYPE,
-        SCORE_CHANGE_LOOKBACK_ROWS,
-      );
-      knownScoreChanges = new Set(
-        runs
-          .flatMap((run) => {
-            const keys = (run.details as { changeKeys?: unknown } | null)?.changeKeys;
-            return Array.isArray(keys) ? (keys as unknown[]) : [];
-          })
-          .filter((key): key is string => typeof key === 'string'),
-      );
-    }
-    const known = knownScoreChanges;
-    const unrecorded = ordered.filter((change) => !known.has(keyOf(change)));
-    if (unrecorded.length === 0) {
-      return false;
-    }
     const details = {
       eventId: event.id,
       providerEventId,
       eventName: event.event_name,
-      changeKeys: unrecorded.map(keyOf),
+      changeKeys: unrecorded.map((change) => `${resultKey(event.id, change)}|${change.reported}`),
       changes: unrecorded,
       // Set when the feed's own scores were in doubt, so the change may not be real.
       heldBecause,
@@ -583,8 +680,14 @@ export async function resolveAndInsertResults(
       actor: 'results-resolver',
       details,
     });
+    const recordedAt = Date.now();
     for (const change of unrecorded) {
-      known.add(keyOf(change));
+      const key = resultKey(event.id, change);
+      known.set(key, {
+        recordedAt,
+        current: new Set(byResult.get(key)!.map((value) => value.reported)),
+        seen: new Set([...(known.get(key)?.seen ?? []), change.reported]),
+      });
     }
     await repositories.runs.completeRun({
       runId: run.id,
@@ -615,6 +718,7 @@ export async function resolveAndInsertResults(
       teamIdOn(event, eventResult, 'home'),
       teamIdOn(event, eventResult, 'away'),
       ...eventResult.scoredMarkets.map((market) => market.providerParticipantId),
+      ...(eventResult.unscoredPlayerIds ?? []),
     ]) {
       if (
         typeof providerParticipantId === 'string' &&
@@ -673,6 +777,14 @@ export async function resolveAndInsertResults(
           : null;
     await loadParticipants(event, eventResult);
     const teamCheck = await checkTeams(event, eventResult);
+    const participation = readPlayerParticipation(
+      eventResult,
+      event.sport_id?.toUpperCase() ?? null,
+      { home: teamIdOn(event, eventResult, 'home'), away: teamIdOn(event, eventResult, 'away') },
+      teamScores,
+    );
+    /** Players with a prop SGO grades, by the id they are stored under. */
+    const pricedPlayers = new Map<string, string>();
 
     const plan: GamePlan = {
       event,
@@ -686,6 +798,8 @@ export async function resolveAndInsertResults(
       skippedResults: 0,
       skippedTeamSideUnresolved: 0,
       skippedMoneylineOutcomeUnresolved: 0,
+      playersSatOut: 0,
+      unprovenZeros: 0,
       warnings: [],
     };
     if (heldBecause === 'conflicting_scores') {
@@ -711,6 +825,7 @@ export async function resolveAndInsertResults(
       marketKey: string,
       actualValue: number,
       isPlayerResult = false,
+      unproven = false,
     ) => {
       plan.results.push({
         row: {
@@ -722,9 +837,10 @@ export async function resolveAndInsertResults(
           sourcedAt: now,
         },
         held:
-          !isPlayerResult &&
-          (teamCheck !== 'confirmed' ||
-            (heldBecause !== null && FULL_GAME_TEAM_RESULT_KEYS.has(marketKey))),
+          unproven ||
+          (!isPlayerResult &&
+            (teamCheck !== 'confirmed' ||
+              (heldBecause !== null && FULL_GAME_TEAM_RESULT_KEYS.has(marketKey)))),
       });
     };
 
@@ -809,12 +925,40 @@ export async function resolveAndInsertResults(
         continue;
       }
 
+      const unproven =
+        scoredMarket.score === 0 &&
+        !participation.played.has(scoredMarket.providerParticipantId);
+      pricedPlayers.set(participant.id, scoredMarket.providerParticipantId);
+      if (unproven) plan.unprovenZeros += 1;
       addResult(
         participant.id,
         playerResultKey(event.sport_id?.toUpperCase() ?? null, scoredMarket.baseMarketKey),
         scoredMarket.score,
         true,
+        unproven,
       );
+    }
+
+    // SGO no longer sends a score for someone who did not play, so the box score decides for
+    // them too. A player who did play is only waiting for a score. (WORK-2026122708)
+    for (const providerParticipantId of eventResult.unscoredPlayerIds ?? []) {
+      const participant = participantByProviderId.get(providerParticipantId);
+      if (participant) {
+        pricedPlayers.set(participant.id, providerParticipantId);
+      } else if (participation.satOut.has(providerParticipantId)) {
+        plan.unresolved = true;
+      }
+    }
+
+    // A score for a player the box score left out contradicts it, so nothing is claimed.
+    for (const [participantId, providerParticipantId] of pricedPlayers) {
+      const scored = plan.results.some(
+        ({ row }) => row.participantId === participantId && row.actualValue !== 0,
+      );
+      if (participation.satOut.has(providerParticipantId) && !scored) {
+        plan.playersSatOut += 1;
+        addResult(participantId, PLAYER_DID_NOT_PLAY_RESULT_KEY, 1, true);
+      }
     }
 
     if (teamScores.status === 'ok') {
@@ -857,6 +1001,22 @@ export async function resolveAndInsertResults(
         latest.set(key, { source: row.source, actual_value: row.actualValue });
       }
       noteChange(plan.changes, row, latest.get(key));
+    }
+    // A player marked as sitting out whom the feed now shows playing.
+    for (const [participantId, providerParticipantId] of pricedPlayers) {
+      if (!participation.played.has(providerParticipantId)) continue;
+      noteChange(
+        plan.changes,
+        {
+          eventId: event.id,
+          participantId,
+          marketKey: PLAYER_DID_NOT_PLAY_RESULT_KEY,
+          actualValue: 0,
+          source: 'sgo',
+          sourcedAt: now,
+        },
+        latest.get(keyOf(participantId, PLAYER_DID_NOT_PLAY_RESULT_KEY)),
+      );
     }
     return plan;
   };
@@ -942,6 +1102,8 @@ export async function resolveAndInsertResults(
       summary.skippedTeamSideUnresolved += plan.skippedTeamSideUnresolved;
       summary.skippedMoneylineOutcomeUnresolved +=
         plan.skippedMoneylineOutcomeUnresolved;
+      summary.playersSatOut += plan.playersSatOut;
+      summary.unprovenZeros += plan.unprovenZeros;
 
       let refused = 0;
       if (plan.missing.length > 0) {
@@ -971,18 +1133,17 @@ export async function resolveAndInsertResults(
       }
       summary.insertedResults += plan.results.filter(({ held }) => !held).length - refused;
 
-      if (plan.changes.length > 0) {
-        summary.changedResults += plan.changes.length;
-        if (
-          await recordScoreChange(
-            event,
-            eventResult.providerEventId,
-            plan.changes,
-            plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
-          )
-        ) {
-          summary.scoreChangeRecords += 1;
-        }
+      summary.changedResults += plan.changes.filter(isDifferent).length;
+      if (
+        plan.changes.length > 0 &&
+        (await recordScoreChange(
+          event,
+          eventResult.providerEventId,
+          plan.changes,
+          plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
+        ))
+      ) {
+        summary.scoreChangeRecords += 1;
       }
     } catch (error) {
       summary.errors += 1;
@@ -1018,6 +1179,8 @@ export async function resolveAndInsertResults(
       `events_conflicting_scores=${summary.eventsWithConflictingScores} ` +
       `events_held_for_shootout=${summary.eventsHeldForShootout} ` +
       `events_held_for_teams=${summary.eventsHeldForTeams.length} ` +
+      `players_sat_out=${summary.playersSatOut} ` +
+      `unproven_zeros=${summary.unprovenZeros} ` +
       `changed_results=${summary.changedResults} ` +
       `games_already_stored=${summary.gamesAlreadyStored} ` +
       `new_results=${summary.newResults} ` +
@@ -1028,31 +1191,75 @@ export async function resolveAndInsertResults(
   return summary;
 }
 
+/** What the feed last reported for one stored result, from the change records. */
+interface LastReported {
+  recordedAt: number;
+  /** Usually one value. More when the feed gave several at once. */
+  current: Set<number>;
+  /** Every value on record. */
+  seen: Set<number>;
+}
+
+const isDifferent = (change: ResultScoreChange) => change.reported !== change.stored;
+
+const resultKey = (
+  eventId: string,
+  result: Pick<ResultScoreChange, 'marketKey' | 'participantId'>,
+) => `${eventId}|${result.marketKey}|${result.participantId ?? ''}`;
+
+/** `runs` is newest first, so the first record that names a result is its latest. */
+function readLastReported(
+  runs: readonly { started_at: string; details: unknown }[],
+): Map<string, LastReported> {
+  const last = new Map<string, LastReported>();
+  for (const run of runs) {
+    const { eventId, changes } = (run.details ?? {}) as {
+      eventId?: unknown;
+      changes?: unknown;
+    };
+    if (typeof eventId !== 'string' || !Array.isArray(changes)) continue;
+    const newHere = new Set<string>();
+    for (const change of changes as ResultScoreChange[]) {
+      const key = resultKey(eventId, change);
+      let known = last.get(key);
+      if (!known) {
+        known = { recordedAt: Date.parse(run.started_at), current: new Set(), seen: new Set() };
+        last.set(key, known);
+        newHere.add(key);
+      }
+      if (newHere.has(key)) known.current.add(change.reported);
+      known.seen.add(change.reported);
+    }
+  }
+  return last;
+}
+
+/** Notes what the feed reports for a stored result. */
 function noteChange(
   changes: ResultScoreChange[],
   row: GradeResultInsertInput,
   stored: { source: string; actual_value: unknown } | undefined,
 ) {
   const storedValue = Number(stored?.actual_value ?? Number.NaN);
-  if (
-    stored?.source === row.source &&
-    Number.isFinite(storedValue) &&
-    storedValue !== row.actualValue &&
-    // Over and under name the same result.
-    !changes.some(
-      (change) =>
-        change.marketKey === row.marketKey &&
-        change.participantId === row.participantId &&
-        change.reported === row.actualValue,
-    )
-  ) {
-    changes.push({
-      marketKey: row.marketKey,
-      participantId: row.participantId,
-      stored: storedValue,
-      reported: row.actualValue,
-    });
+  if (stored?.source !== row.source || !Number.isFinite(storedValue)) return;
+  // Over and under name the same result.
+  const noted = changes.find(
+    (change) =>
+      change.marketKey === row.marketKey &&
+      change.participantId === row.participantId &&
+      change.reported === row.actualValue,
+  );
+  if (noted) {
+    // A row this poll meant to add may turn out to be stored already, with another value.
+    if (storedValue !== row.actualValue) noted.stored = storedValue;
+    return;
   }
+  changes.push({
+    marketKey: row.marketKey,
+    participantId: row.participantId,
+    stored: storedValue,
+    reported: row.actualValue,
+  });
 }
 
 function isValidScoredMarket(
