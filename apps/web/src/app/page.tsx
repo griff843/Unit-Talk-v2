@@ -19,6 +19,9 @@ export const metadata: Metadata = pageMetadata(
   '/',
 );
 
+/** Fewer picks than this say too little to lead with. The results page shows them all. */
+const HEADLINE_PICKS = 20;
+
 export default async function HomePage() {
   const record = await readResults();
   const rows = record?.rows ?? [];
@@ -50,7 +53,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {record && rows.length > 0 ? (
+      {record && rows.length >= HEADLINE_PICKS ? (
         <section className="ut-wrap ut-section">
           <div className="ut-heading-row">
             <h2 className="ut-display">The record so far</h2>
