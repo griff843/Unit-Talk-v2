@@ -239,25 +239,54 @@ test('the public address needs no key and returns nothing private', async () => 
   const repositories = world();
   const { pick } = await add(repositories, { result: 'win' });
   const runtime = createApiRuntimeDependencies({ repositories });
-  runtime.now = () => now;
+  let clock = now;
+  runtime.now = () => clock;
+  let reads = 0;
+  const receipts = repositories.receipts.findLatestByOutboxIds.bind(repositories.receipts);
+  repositories.receipts.findLatestByOutboxIds = async (...args) => {
+    reads += 1;
+    return receipts(...args);
+  };
+  const setting = process.env['UNIT_TALK_PUBLIC_RESULTS_ENABLED'];
+  delete process.env['UNIT_TALK_PUBLIC_RESULTS_ENABLED'];
   runtime.authConfig = { enabled: true, failClosed: true, jwtSecret: 'test', keys: new Map() };
   const server = createApiServer({ runtime });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/public/results`;
-    const response = await fetch(address);
+    assert.equal((await fetch(address)).status, 404, 'off unless switched on');
+    assert.equal(reads, 0);
+    process.env['UNIT_TALK_PUBLIC_RESULTS_ENABLED'] = 'true';
+    const [response, ...others] = await Promise.all([1, 2, 3].map(() => fetch(address)));
+    assert.ok(response);
     assert.equal(response.status, 200);
+    const readsForOne = reads;
+    assert.ok(readsForOne > 0 && readsForOne <= 2, 'three visitors share one snapshot');
+    for (const other of others) assert.equal(other.status, 200);
+    clock += 59_000;
+    assert.equal((await fetch(address)).status, 200);
+    assert.equal(reads, readsForOne, 'a copy under a minute old is reused');
     const body = await response.text();
     for (const secret of [pick.id, channelId, guildId, 'internal-1', 'PRIVATE', 'clv', '3.3'])
       assert.ok(!body.includes(secret), secret);
     repositories.receipts.findLatestByOutboxIds = async () => {
+      reads += 1;
       throw new Error('database secret');
     };
+    clock += 2_000;
     const failed = await fetch(address);
     assert.equal(failed.status, 503);
     assert.doesNotMatch(await failed.text(), /database secret/);
+    const readsAfterFailure = reads;
+    assert.equal((await fetch(address)).status, 503);
+    assert.equal(reads, readsAfterFailure, 'a failure is not retried by every visitor');
+    repositories.receipts.findLatestByOutboxIds = receipts;
+    clock += 11_000;
+    assert.equal((await fetch(address)).status, 200);
   } finally {
+    if (setting === undefined) delete process.env['UNIT_TALK_PUBLIC_RESULTS_ENABLED'];
+    else process.env['UNIT_TALK_PUBLIC_RESULTS_ENABLED'] = setting;
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
