@@ -1,0 +1,193 @@
+version: 1
+approval:
+  allow_multiple_issues: false
+  skip_sync_required: false
+entities:
+  issues:
+    - WORK-2026122991
+  findings: []
+  controls: []
+  proofs: []
+task_contract:
+  schema_version: 1
+  issue_id: WORK-2026122991
+  objective: WORK-2026122991 - Keep a tested daily copy of business records
+    outside Supabase
+  acceptance_criteria:
+    - A restored copy matches production on structure, permissions, row counts
+      and row contents, or nothing is uploaded.
+    - An altered, incomplete or damaged file is refused.
+    - The backup login cannot change a table, and the backup refuses a login
+      that can.
+    - No row, connection string or key appears in the public log.
+    - One backup downloaded from R2 is decrypted and restored. This needs the
+      owner's authorizations first.
+    - A missed daily backup alerts without GitHub having to run anything.
+  guardrails: []
+  non_goals: []
+  required_evidence: []
+  exit_criteria: []
+  unmapped_sections:
+    - >-
+      WORK-2026122991 - Keep a tested daily copy of business records outside
+      Supabase
+
+      Tier: T1 (production login, secrets, scheduled job that reads production)
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: independently reviewed; nothing here grants a merge or a deploy.
+
+
+      ## Problem
+
+      `docs/ops/backup-dr-policy.md` asks for a daily encrypted copy in
+      Cloudflare R2 and a restore that has been tried.
+
+      The upload script exists, but nothing makes a dump to give it, nothing
+      runs it, and `restore-drill.ts` only simulates a restore.
+
+
+      ## Change
+
+      - A daily workflow that dumps business records, proves the dump restores
+      and matches production, then encrypts and uploads it.
+
+      - A restore script and a restore test that check against fingerprints
+      stored inside the backup.
+
+      - An hourly check on the application server that alerts when a daily
+      backup is missed.
+
+      - A setup script, and the SQL for one read-only production login.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122991.md
+
+      - .github/workflows/business-backup.yml
+
+      - scripts/backup/business-*
+
+      - deploy/monitoring/business-backup-watch.sh
+
+      - .github/workflows/deploy-monitoring.yml
+
+      - scripts/backup/restore-drill.test.ts (loads the new tests)
+
+      - docs/05_operations/BUSINESS_BACKUP_RUNBOOK.md
+
+      - docs/05_operations/REQUIRED_SECRETS.md
+
+      - .gitattributes
+
+
+      ## Owner authorizations
+
+      The R2 key, the GitHub secrets, the production login, the merge, and the
+      monitoring deploy. The operator carries them out.
+
+
+      ## Rollback
+
+      Disable the workflow, drop the login, revoke the storage token. Production
+      data is never written.
+  source:
+    kind: local-description
+    issue_url: file:.ops/work/WORK-2026122991.md
+    title: WORK-2026122991 - Keep a tested daily copy of business records outside
+      Supabase
+    description: >-
+      # WORK-2026122991 - Keep a tested daily copy of business records outside
+      Supabase
+
+
+      Tier: T1 (production login, secrets, scheduled job that reads production)
+
+      Lane type: runtime
+
+      Executor: claude
+
+
+      Status: independently reviewed; nothing here grants a merge or a deploy.
+
+
+      ## Problem
+
+      `docs/ops/backup-dr-policy.md` asks for a daily encrypted copy in
+      Cloudflare R2 and a restore that has been tried.
+
+      The upload script exists, but nothing makes a dump to give it, nothing
+      runs it, and `restore-drill.ts` only simulates a restore.
+
+
+      ## Change
+
+      - A daily workflow that dumps business records, proves the dump restores
+      and matches production, then encrypts and uploads it.
+
+      - A restore script and a restore test that check against fingerprints
+      stored inside the backup.
+
+      - An hourly check on the application server that alerts when a daily
+      backup is missed.
+
+      - A setup script, and the SQL for one read-only production login.
+
+
+      ## Acceptance Criteria
+
+      - A restored copy matches production on structure, permissions, row counts
+      and row contents, or nothing is uploaded.
+
+      - An altered, incomplete or damaged file is refused.
+
+      - The backup login cannot change a table, and the backup refuses a login
+      that can.
+
+      - No row, connection string or key appears in the public log.
+
+      - One backup downloaded from R2 is decrypted and restored. This needs the
+      owner's authorizations first.
+
+      - A missed daily backup alerts without GitHub having to run anything.
+
+
+      ## File scope
+
+      - .ops/work/WORK-2026122991.md
+
+      - .github/workflows/business-backup.yml
+
+      - scripts/backup/business-*
+
+      - deploy/monitoring/business-backup-watch.sh
+
+      - .github/workflows/deploy-monitoring.yml
+
+      - scripts/backup/restore-drill.test.ts (loads the new tests)
+
+      - docs/05_operations/BUSINESS_BACKUP_RUNBOOK.md
+
+      - docs/05_operations/REQUIRED_SECRETS.md
+
+      - .gitattributes
+
+
+      ## Owner authorizations
+
+      The R2 key, the GitHub secrets, the production login, the merge, and the
+      monitoring deploy. The operator carries them out.
+
+
+      ## Rollback
+
+      Disable the workflow, drop the login, revoke the storage token. Production
+      data is never written.
+    captured_at: 2026-12-30T00:14:06.172Z
+    description_sha256: 8c1c2ca0b20d2a7c2c28b4fba9e2187af9b6ad9a61ee886277d9270e8d9737cf
+  contract_hash: 8758ea5c0baafcb4990dc36af9f68d4539bce3a399a9870e7eb005a1a5840357
