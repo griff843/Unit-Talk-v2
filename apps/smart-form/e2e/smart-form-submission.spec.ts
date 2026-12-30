@@ -565,12 +565,22 @@ test('live-offer search flow supports canonical entity selection and successful 
   await expect(page.getByRole('button', { name: /William Hill/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /SGO/i })).toHaveCount(0);
 
+  // Without a conviction nothing is sent, and the form says so instead of looking submitted.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await expect(page.getByText('Pick not submitted', { exact: true })).toBeVisible();
+  await expect(page.getByText('Missing or not valid: Conviction.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Choose a conviction from 1 to 10')).toBeInViewport();
+  await expect(page.getByRole('button', { name: '6', exact: true })).toBeFocused();
+  expect(submittedPayload).toBeNull();
+
   await page.getByRole('button', { name: '8', exact: true }).click();
   await page.getByRole('button', { name: '1u', exact: true }).click();
 
   await page.getByRole('button', { name: 'Submit Pick' }).first().click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
+  await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
   await expect(page.getByText('pick_test_123')).toBeVisible();
   await expect(page.getByText('Conviction')).toBeVisible();
   await expect(page.getByText('8/10')).toBeVisible();
@@ -1507,3 +1517,75 @@ test('a structured-fallback player prop with no scheduled event submits', async 
   expect(resolution?.player?.teamId).toBe('team-celtics');
   expect(payload.metadata?.eventId ?? null).toBeNull();
 });
+
+for (const { screen, viewport, submitLabel } of [
+  { screen: 'phone', viewport: { width: 390, height: 844 }, submitLabel: 'Submit' },
+  { screen: 'desktop', viewport: { width: 1280, height: 720 }, submitLabel: 'Submit Pick ↗' },
+]) {
+  test(`${screen}: a pick missing odds and conviction says so, keeps what was entered, and sends once when corrected`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const sent: Array<Record<string, unknown>> = [];
+    for (const [url, body] of [
+      ['**/api/reference-data/catalog', catalogResponse],
+      ['**/api/reference-data/matchups?**', nbaLookupMatchupsResponse],
+      ['**/api/reference-data/events/evt-celtics/browse*', nbaLookupEventBrowseResponse],
+    ] as const) {
+      await page.route(url, (route) => route.fulfill({ json: body }));
+    }
+    await page.route('**/api/submissions', async (route) => {
+      sent.push(route.request().postDataJSON() as Record<string, unknown>);
+      // Slow enough for a second tap to land while the first is still saving.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({
+        json: { data: { submissionId: 'sub_once', pickId: 'pick_once', lifecycleState: 'validated' } },
+      });
+    });
+    const submit = page.getByTestId('smart-form-submit-button').filter({ visible: true });
+    const odds = page.locator('input[name="odds"]');
+    const requestDelivery = page.getByRole('radio', { name: /Request Official Pick Delivery/ });
+    const chosenUnits = page.getByRole('button', { name: 'Decrease units' }).locator('xpath=following-sibling::span');
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
+    await page.getByRole('button', { name: /SPR\s*Spread/i }).first().click();
+    await page.getByRole('button', { name: /Celtics.*-4.5.*-110/i }).click();
+    await page.getByRole('button', { name: '2u', exact: true }).click();
+    await requestDelivery.check();
+    await odds.fill('');
+
+    await expect(submit).toHaveText(submitLabel);
+    await submit.click();
+
+    await expect(page.getByText('Pick not submitted', { exact: true })).toBeInViewport();
+    await expect(page.getByText('Missing or not valid: Odds, Conviction.', { exact: true })).toBeInViewport();
+    await expect(odds).toBeInViewport();
+    await expect(odds).toBeFocused();
+    // The phone's button sits in the bar fixed to the bottom of the screen.
+    if (screen === 'phone') await expect(submit).toBeInViewport();
+    await expect(submit).toBeEnabled();
+    expect(sent).toHaveLength(0);
+
+    await expect(page.getByLabel('Date')).toHaveValue('2026-04-02');
+    await expect(chosenUnits).toHaveText('2');
+    await expect(requestDelivery).toBeChecked();
+
+    // Only the two missing answers are given. Everything else is sent as first entered.
+    await odds.fill('-115');
+    await page.getByRole('button', { name: '8', exact: true }).click();
+    await submit.dblclick();
+
+    await expect(page.getByText('Pick Saved')).toBeVisible();
+    await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      selection: expect.stringContaining('Celtics -4.5'),
+      line: -4.5,
+      odds: -115,
+      stakeUnits: 2,
+      metadata: { eventId: 'evt-celtics', capperConviction: 8, sportsbook: 'fanatics', distributionMode: 'delivery-eligible' },
+    });
+  });
+}

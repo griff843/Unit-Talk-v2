@@ -27,8 +27,22 @@
  *   - A run that recorded errors is not a parked run.
  *   - A run whose freshness contradicts its outcome is not a parked run.
  * Every such zero-graded run still fails the check. Case 1 is never relabelled.
+ *
+ * WORK-2026122921: when the caller also knows which picks are overdue, `active` posture
+ * asks the better question. Most runs grade nothing because no game has just ended, so
+ * rule 2 failed every day and said nothing. With that list, it warns when
+ *   - a pick is overdue (named, with the reason);
+ *   - the last run is over STALLED_AFTER_MINUTES old;
+ *   - a zero-graded run did not finish cleanly.
+ * Without the list, rule 2 stands as it was. `parked` posture is unchanged either way.
  */
+import { describeOverduePicks, summarizeOverduePicks, type OverduePicks } from './open-picks-overdue.js';
 import type { ProviderIngestionPosture } from './provider-ingestion-posture.js';
+
+/** The grader runs every few minutes. */
+export const STALLED_AFTER_MINUTES = 60;
+/** A run takes seconds; an unfinished one is only still working if it just started. */
+const STILL_WORKING_MINUTES = 10;
 
 export interface GradingRunDetails {
   picksGraded?: number;
@@ -53,7 +67,10 @@ export type GradingVerdictLevel = 'OK' | 'WARN' | 'CRITICAL' | 'PARKED';
 
 export interface GradingVerdict {
   level: GradingVerdictLevel;
+  /** For the ops channel. It can name picks, so it must never be printed. */
   message: string;
+  /** What to print instead, when `message` names picks. Workflow logs are public. */
+  logMessage?: string;
   /** 0 passes the workflow step; 1 fails it. PARKED passes but is annotated. */
   exitCode: 0 | 1;
   /** Whether the ops alert webhook should be notified. PARKED never pages. */
@@ -96,6 +113,7 @@ export function evaluateGradingRuns(
   windowHours: number,
   posture: ProviderIngestionPosture,
   now: Date = new Date(),
+  overdue?: OverduePicks,
 ): GradingVerdict {
   if (runs.length === 0) {
     return {
@@ -108,6 +126,10 @@ export function evaluateGradingRuns(
 
   const mostRecent = runs[0]!;
   const ageMin = Math.round((now.getTime() - new Date(mostRecent.started_at).getTime()) / 60_000);
+  if (posture === 'active' && overdue) {
+    return evaluateWithOpenPicks(runs, windowHours, now, ageMin, overdue);
+  }
+
   const zeroGraded = runs.filter(
     (run) => typeof run.details?.picksGraded === 'number' && run.details.picksGraded === 0,
   );
@@ -153,5 +175,50 @@ export function evaluateGradingRuns(
       `${parkedNote} Possible cause: no settled game results, no eligible picks, or upstream blockage.`,
     exitCode: 1,
     notify: true,
+  };
+}
+
+function finishedCleanly(run: GradingRunRow, now: Date): boolean {
+  if (!run.finished_at) {
+    const minutes = (now.getTime() - new Date(run.started_at).getTime()) / 60_000;
+    return run.status === 'running' && minutes <= STILL_WORKING_MINUTES;
+  }
+  return (
+    COMPLETED_STATUSES.has(run.status) &&
+    run.details !== null &&
+    typeof run.details.outcome_class === 'string' &&
+    run.details.outcome_class !== 'failed' &&
+    errorCount(run.details) === 0
+  );
+}
+
+function evaluateWithOpenPicks(
+  runs: readonly GradingRunRow[],
+  windowHours: number,
+  now: Date,
+  ageMin: number,
+  overdue: OverduePicks,
+): GradingVerdict {
+  const unclean = runs.filter((run) => !finishedCleanly(run, now));
+  const problems: string[] = [];
+  if (ageMin > STALLED_AFTER_MINUTES) {
+    problems.push(`Grading may have stopped: the last run was ${ageMin}m ago.`);
+  }
+  if (unclean.length > 0) {
+    problems.push(
+      `${unclean.length} of ${runs.length} grading run(s) in the last ${windowHours}h failed, recorded errors or never finished.`,
+    );
+  }
+  const raised = problems.length > 0 || overdue.recent.length > 0;
+  const lines = raised
+    ? problems
+    : [`${runs.length} grading run(s) in the last ${windowHours}h, the last ${ageMin}m ago. No pick is newly overdue.`];
+  const withPicks = (picks: string) => [...lines, picks].filter(Boolean).join('\n');
+  return {
+    level: raised ? 'WARN' : 'OK',
+    message: withPicks(describeOverduePicks(overdue)),
+    logMessage: withPicks(summarizeOverduePicks(overdue)),
+    exitCode: raised ? 1 : 0,
+    notify: raised,
   };
 }

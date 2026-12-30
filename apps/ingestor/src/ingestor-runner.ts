@@ -34,7 +34,11 @@ import {
   type SgoUsageBudget,
 } from './sgo-usage-budget.js';
 
+/** Leagues collected when none are configured. */
 export const SUPPORTED_SGO_LEAGUES = ['NBA', 'NFL', 'MLB', 'NHL'] as const;
+
+/** College leagues are collected only when `UNIT_TALK_INGESTOR_LEAGUES` names them. (WORK-2026122802) */
+export const OPT_IN_SGO_LEAGUES = ['NCAAF', 'NCAAB'] as const;
 
 export interface IngestorRunnerOptions {
   repositories: IngestorRepositoryBundle;
@@ -894,8 +898,9 @@ export function parseConfiguredLeagues(value: string | undefined) {
 }
 
 function validateLeagues(leagues: string[]) {
+  const readable: readonly string[] = [...SUPPORTED_SGO_LEAGUES, ...OPT_IN_SGO_LEAGUES];
   for (const league of leagues) {
-    if (!SUPPORTED_SGO_LEAGUES.includes(league as (typeof SUPPORTED_SGO_LEAGUES)[number])) {
+    if (!readable.includes(league)) {
       throw new Error(`Unsupported SGO league: ${league}`);
     }
   }

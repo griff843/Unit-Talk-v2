@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
-import { useForm, useWatch, type UseFormReturn } from 'react-hook-form';
+import { useForm, useWatch, type FieldErrors, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type {
   BrowseSearchResult,
@@ -36,6 +36,7 @@ import {
   canOfferManualPlayer,
   describeOffersState,
   easternDateIso,
+  describeInvalidFields,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
   getStatTypesForSport,
@@ -2329,7 +2330,24 @@ export function BetForm({
   function confirmNoneOfManualPlayerCandidates() {
     manualPlayerConfirmationRef.current = manualPlayerCandidates ?? [];
     setManualPlayerCandidates(null);
-    void form.handleSubmit(onSubmit)();
+    void form.handleSubmit(onSubmit, onInvalid)();
+  }
+
+  /** The form stopped the pick, so say so: the message under a field may be off screen. */
+  function onInvalid(errors: FieldErrors<BetFormValues>) {
+    toast({
+      title: 'Pick not submitted',
+      description: describeInvalidFields(errors),
+      variant: 'destructive',
+    });
+    // The messages render after this returns.
+    setTimeout(() => {
+      const message = document.querySelector<HTMLElement>('[data-field-error]');
+      message?.scrollIntoView({ block: 'center' });
+      message?.parentElement
+        ?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])')
+        ?.focus({ preventScroll: true });
+    });
   }
 
   async function onSubmit(values: BetFormValues) {
@@ -4360,7 +4378,7 @@ export function BetForm({
           <Form {...form}>
             <form
               className="space-y-6"
-              onSubmit={form.handleSubmit(onSubmit)}
+              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <div className="section-heading flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -4914,7 +4932,7 @@ export function BetForm({
             submissionBlocked={missingQaIdentity}
             values={watchedValues}
             isSubmitting={isSubmitting}
-            onSubmit={() => void form.handleSubmit(onSubmit)()}
+            onSubmit={() => void form.handleSubmit(onSubmit, onInvalid)()}
             legs={legSummaries}
             onRemoveLeg={handleRemoveLeg}
             onMoveLeg={handleMoveLeg}

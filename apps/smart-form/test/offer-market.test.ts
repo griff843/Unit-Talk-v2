@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { isTeamSportId } from '../lib/form-utils.ts';
 import { mapOfferToFormMarketType, resolveOfferMarketTypeId } from '../lib/offer-market.ts';
 
 const offer = (marketTypeId: string | null, providerMarketKey: string, player: string | null = null) => ({
@@ -16,6 +17,13 @@ test('an SGO points offer with no player is the game total, whatever the alias t
     assert.equal(mapOfferToFormMarketType(total), 'total');
     assert.equal(resolveOfferMarketTypeId(total), 'game_total_ou');
   }
+});
+
+test('WORK-2026122802: college game lines are listed under their own markets', () => {
+  // College has no alias for the total; the moneyline and spread aliases cover every sport.
+  const lines = [offer('moneyline', 'points-all-game-ml'), offer('spread', 'points-all-game-sp'), offer(null, 'points-all-game-ou')];
+  assert.deepEqual(lines.map(mapOfferToFormMarketType), ['moneyline', 'spread', 'total']);
+  assert.ok(['NCAAF', 'NCAAB'].every(isTeamSportId));
 });
 
 test("the same key with a player stays that player's prop", () => {
