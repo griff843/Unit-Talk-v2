@@ -232,6 +232,12 @@ export interface PromotionDecisionPersistenceInput {
   overrideAction?: PromotionOverrideAction | null | undefined;
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
+  /**
+   * The pick row the caller decided on. If any column of the stored pick differs,
+   * the save is refused as a conflict before anything is written. The whole row is
+   * compared because `updated_at` is the writer's transaction start and can repeat.
+   */
+  expectedPick?: PickRecord | undefined;
 }
 
 export interface PromotionPersistenceResult {
@@ -895,6 +901,13 @@ export interface ParticipantUpsertInput {
    * its source gave no name. A stored name is then kept; a new participant still gets it.
    */
   displayNameIsPlaceholder?: boolean | undefined;
+  /**
+   * For a write planned from an earlier read: what the sent `metadata` keys held then, plus any
+   * other key the plan relied on, or null when the participant did not exist. If the stored row
+   * has moved on, the write throws rather than replace the newer values. Left out, the values
+   * sent always win.
+   */
+  expectedMetadata?: Record<string, unknown> | null | undefined;
 }
 
 export interface ParticipantRepository {

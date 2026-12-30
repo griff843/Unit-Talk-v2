@@ -16,6 +16,7 @@
 import type { PickRepository, SettlementRecord, SettlementRepository } from '@unit-talk/db';
 import { readTrustedClvPercent } from '@unit-talk/db';
 import { resolveEffectiveSettlement, type SettlementInput } from '@unit-talk/domain';
+import { openScoreReview, type ScoreReviewRepositories } from './score-dispute.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -86,6 +87,11 @@ export interface ModelPerformanceReport {
    * the exclusion is never silent.
    */
   unresolvedSettlementPickCount: number;
+  /**
+   * Settled picks whose result the feed later contradicted (WORK-2026122611). Not counted
+   * as settled until a person settles them again.
+   */
+  scoreDisputedPickCount: number;
   filters: {
     sport: string | null;
     tier: string | null;
@@ -170,7 +176,7 @@ export async function getModelPerformanceReport(
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
-  },
+  } & ScoreReviewRepositories,
   filters?: ModelPerformanceFilters,
 ): Promise<ModelPerformanceReport> {
   // Resolve filter params
@@ -231,6 +237,8 @@ export async function getModelPerformanceReport(
   const reportedPickIds = new Set(filteredPicks.map((p) => p.id));
   const settlementMap = new Map<string, SettlementRecord>();
   let unresolvedSettlementPickCount = 0;
+  let scoreDisputedPickCount = 0;
+  const scoreReview = openScoreReview(repositories);
   for (const [pickId, windowRows] of rowsByPick) {
     if (!reportedPickIds.has(pickId)) continue;
     const rows = isChainComplete(windowRows)
@@ -239,6 +247,10 @@ export async function getModelPerformanceReport(
     const effective = resolveEffectiveRecord(rows);
     if (effective === null) {
       unresolvedSettlementPickCount++;
+      continue;
+    }
+    if ((await scoreReview.forPick(pickId, rows))()) {
+      scoreDisputedPickCount++;
       continue;
     }
     if (effective.status === 'settled') settlementMap.set(pickId, effective);
@@ -434,6 +446,7 @@ export async function getModelPerformanceReport(
     totalSettledPicks,
     unknownMarketPickCount,
     unresolvedSettlementPickCount,
+    scoreDisputedPickCount,
     filters: {
       sport: filterSport,
       tier: filterTier,

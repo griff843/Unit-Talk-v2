@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiRuntimeDependencies } from '../server.js';
 import { writeJson, readOptionalInteger } from '../http-utils.js';
 import { filterMemberVisibleDeliveryPicks } from '../capper-delivery-authorization.js';
+import { openScoreReview } from '../score-dispute.js';
 import { readReplacedResult } from '../settlement-correction.js';
 
 const DEFAULT_LIMIT = 50;
@@ -16,6 +17,9 @@ const MAX_LIMIT = 200;
  * One row per pick, the result in effect: a row that a later one corrects is
  * left out, and the correction carries `corrected` and `previous_result`, so a member sees the
  * corrected result labelled as one instead of two results for the same pick.
+ *
+ * A result the feed later contradicted is left out until a person settles the pick
+ * again (WORK-2026122611). `heldForReview` counts them.
  */
 export async function handleSettlementsRecent(
   request: IncomingMessage,
@@ -41,24 +45,28 @@ export async function handleSettlementsRecent(
   // Newest first, and a correction is always newer than the row it replaces, so
   // a replaced row never reaches this page without its correction.
   const replaced = new Set(rows.map((row) => row.corrects_id));
-  const settlements = await Promise.all(
+  const scoreReview = openScoreReview(runtime.repositories);
+  const read = await Promise.all(
     rows
       .filter((row) => visible.has(row.pick_id) && !replaced.has(row.id))
       .map(async (row) => {
-        if (row.corrects_id === null) return row;
-        const { corrected, previousResult } = readReplacedResult(
-          row,
-          await runtime.repositories.settlements.listByPick(row.pick_id),
-        );
+        const history =
+          row.corrects_id === null
+            ? [row]
+            : await runtime.repositories.settlements.listByPick(row.pick_id);
+        if ((await scoreReview.forPick(row.pick_id, history))()) return null;
+        const { corrected, previousResult } = readReplacedResult(row, history);
         return corrected
           ? { ...row, corrected, previous_result: previousResult }
           : row;
       }),
   );
+  const settlements = read.filter((row) => row !== null);
 
   writeJson(response, 200, {
     ok: true,
     settlements,
     count: settlements.length,
+    heldForReview: read.length - settlements.length,
   });
 }
