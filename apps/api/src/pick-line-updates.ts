@@ -4,7 +4,7 @@
  * pick-notice switches, and the database refuses a pick that was never delivered to members.
  */
 import type { RepositoryBundle } from '@unit-talk/db';
-import { evaluatePickLine, pickLineUpdateText } from '@unit-talk/domain';
+import { evaluatePickLine, LINE_UPDATE_BOOKS, pickLineUpdateText } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
 const PAGE = 200;
@@ -46,7 +46,7 @@ export async function runPickLineUpdates(
         result.compared += 1;
         const update = evaluatePickLine(
           feed.position,
-          (await providerOffers.listCurrentMarketOffers(feed)).map((row) => ({
+          (await providerOffers.listCurrentMarketOffers({ ...feed, bookmakerKeys: LINE_UPDATE_BOOKS })).map((row) => ({
             bookmakerKey: row.bookmaker_key ?? null,
             line: row.line === null ? null : Number(row.line),
             overOdds: row.over_odds ?? null,

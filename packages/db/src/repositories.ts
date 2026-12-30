@@ -768,12 +768,17 @@ export interface ProviderOfferRepository {
   findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
-  /** Every book's row for one market of one game, from the current table. The caller judges age. */
+  /**
+   * The named books' rows for one market of one game, from the current table. The caller judges age.
+   * Books are named because the table is only indexed by its whole identity: provider, game, market,
+   * player and book. Any other lookup reads all of it.
+   */
   listCurrentMarketOffers?(criteria: {
     providerKey: string;
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
   }): Promise<ProviderOfferRecord[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**

@@ -33,6 +33,8 @@ const LINE_STEP = { spread: 2, total: 1.5, player_prop: 0.5 } as const;
 /** A moneyline is judged by its chance of winning: ten cents means far more at -110 than at -425. */
 const MONEYLINE_STEP = 0.03;
 const MIN_BOOKS = 2;
+/** The books the SGO collector stores, PRIORITY_BOOKMAKERS in its fetcher. A test compares the two. */
+export const LINE_UPDATE_BOOKS = ['pinnacle', 'draftkings', 'fanduel', 'betmgm', 'fanatics', 'bet365', 'bovada'] as const;
 /** The collector checks every five minutes. An older price is not called current. */
 const MAX_AGE_MS = 15 * 60_000;
 const MAX_CLOCK_SKEW_MS = 60_000;

@@ -2013,13 +2013,15 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
   }): Promise<ProviderOfferRecord[]> {
     return Array.from(this.currentOffers.values()).filter(
       (offer) =>
         offer.provider_key === criteria.providerKey &&
         offer.provider_event_id === criteria.providerEventId &&
         offer.provider_market_key === criteria.providerMarketKey &&
-        (offer.provider_participant_id ?? null) === criteria.providerParticipantId,
+        (offer.provider_participant_id ?? null) === criteria.providerParticipantId &&
+        criteria.bookmakerKeys.includes(offer.bookmaker_key ?? ''),
     );
   }
 
@@ -6208,17 +6210,13 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     providerEventId: string;
     providerMarketKey: string;
     providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
   }): Promise<ProviderOfferRecord[]> {
-    const query = fromUntyped(this.client, 'provider_offer_current')
+    const { bookmakerKeys, ...market } = criteria;
+    const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
       .select('*')
-      .eq('provider_key', criteria.providerKey)
-      .eq('provider_event_id', criteria.providerEventId)
-      .eq('provider_market_key', criteria.providerMarketKey)
-      .order('snapshot_at', { ascending: false })
-      .limit(200);
-    const { data, error } = await ((criteria.providerParticipantId === null
-      ? query.is('provider_participant_id', null)
-      : query.eq('provider_participant_id', criteria.providerParticipantId)) as unknown as Promise<{
+      .in('identity_key', bookmakerKeys.map((bookmakerKey) =>
+        buildProviderOfferCurrentIdentityKey({ ...market, bookmakerKey }))) as unknown as Promise<{
       data: ProviderOfferRecord[] | null;
       error: { message: string } | null;
     }>);

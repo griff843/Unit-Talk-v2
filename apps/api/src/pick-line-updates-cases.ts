@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createInMemoryRepositoryBundle, type PickRecord } from '@unit-talk/db';
+import { createInMemoryRepositoryBundle, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
+import { LINE_UPDATE_BOOKS } from '@unit-talk/domain';
 import { runPickLineUpdates } from './pick-line-updates.js';
 
 const NOW = new Date('2026-12-17T23:00:00.000Z');
@@ -132,4 +134,29 @@ test('one pick that cannot be read does not stop the others', async () => {
   g.repositories.outbox.listByPickId = async (id) => { if (id === bad) throw new Error('no answer'); return listByPickId(id); };
   assert.deepEqual(await g.run(), { open: 1, compared: 1, saved: 1, failed: 1 });
   assert.deepEqual([...g.saved.keys()], [`${good}:line:worse`]);
+});
+
+test('the price lookup names each stored key, so it never reads the whole price table', async () => {
+  const calls: unknown[][] = [];
+  const query = {
+    select: (...args: unknown[]) => { calls.push(['select', ...args]); return query; },
+    in: async (...args: unknown[]) => { calls.push(['in', ...args]); return { data: [], error: null }; },
+  };
+  const offers = Object.create(DatabaseProviderOfferRepository.prototype) as DatabaseProviderOfferRepository;
+  Reflect.set(offers, 'client', { from: (table: string) => { calls.push(['from', table]); return query; } });
+  await offers.listCurrentMarketOffers({
+    providerKey: 'sgo', providerEventId: 'nyk-was', providerMarketKey: 'points-all-game-ou', providerParticipantId: null,
+    bookmakerKeys: ['pinnacle', 'bovada'],
+  });
+  assert.deepEqual(calls, [
+    ['from', 'provider_offer_current'],
+    ['select', '*'],
+    ['in', 'identity_key', ['sgo:nyk-was:points-all-game-ou::pinnacle', 'sgo:nyk-was:points-all-game-ou::bovada']],
+  ]);
+});
+
+test('the books compared are the books the collector stores', () => {
+  const fetcher = readFileSync(new URL('../../ingestor/src/sgo-fetcher.ts', import.meta.url), 'utf8');
+  const stored = /const PRIORITY_BOOKMAKERS = \[([^\]]+)\]/.exec(fetcher)?.[1]?.match(/[a-z0-9]+/g);
+  assert.deepEqual([...LINE_UPDATE_BOOKS], stored);
 });
