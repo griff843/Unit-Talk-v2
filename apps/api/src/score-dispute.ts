@@ -70,14 +70,20 @@ export interface ScoreReview {
     history: readonly SettlementRecord[],
   ): Promise<DisputeReader>;
   /**
-   * The recorded changes that contradict the result a pick is about to be graded with.
-   * A person decides which score is right before the pick settles.
+   * Why a pick must not settle on this stored result, or null when it may. A person decides
+   * which score is right before the pick settles. Records that were not read hold it too,
+   * when they could be about this result: a change is only recorded after the result is stored.
    */
   beforeGrading(
     pick: PickRecord,
-    result: { eventId: string; marketKey: string; participantId: string | null },
+    result: {
+      eventId: string;
+      marketKey: string;
+      participantId: string | null;
+      storedAt: string;
+    },
     outcome: GradedOutcome,
-  ): Promise<DisputingChange[]>;
+  ): Promise<ScoreDispute['reason'] | null>;
   /** Every change that was read, newest first. */
   changes(): Promise<{ changes: ScoreChange[]; complete: boolean }>;
 }
@@ -119,15 +125,18 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
     },
 
     async beforeGrading(pick, result, outcome) {
-      const { byEvent } = await readLog();
-      return (byEvent.get(result.eventId) ?? [])
-        .filter(
-          (change) =>
-            change.marketKey === result.marketKey &&
-            change.participantId === result.participantId,
-        )
-        .map((change) => withOutcome(change, pick))
-        .filter((change) => change.outcome !== outcome);
+      const { byEvent, readBackTo } = await readLog();
+      const contradicted = (byEvent.get(result.eventId) ?? []).some(
+        (change) =>
+          change.marketKey === result.marketKey &&
+          change.participantId === result.participantId &&
+          withOutcome(change, pick).outcome !== outcome,
+      );
+      if (contradicted) return 'score-disputed';
+      // Written so that an unreadable time holds the pick when records went unread.
+      const allRead =
+        readBackTo === -Infinity || Date.parse(result.storedAt) > readBackTo;
+      return allRead ? null : 'score-changes-incomplete';
     },
 
     async changes() {

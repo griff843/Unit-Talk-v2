@@ -1,5 +1,5 @@
 import type { RepositoryBundle, SettlementRecord } from '@unit-talk/db';
-import { RESULT_SCORE_DISPUTED_SKIP_REASON } from './grading-service.js';
+import { SCORE_REVIEW_SKIP_REASONS } from './grading-service.js';
 import { openScoreReview, type ScoreDispute } from './score-dispute.js';
 
 const SETTLEMENT_READ_LIMIT = 5_000;
@@ -19,7 +19,7 @@ export interface DisputedPick extends ScoreDispute {
 export interface ScoreDisputeList {
   /** Settled picks held out of recaps and records until a person settles them again. */
   disputes: DisputedPick[];
-  /** Picks the last grading pass would not settle, because a score had already changed. */
+  /** Picks the last grading pass would not settle, because a score had already changed or could have. */
   heldBeforeSettling: { count: number; pickIds: string[] };
   /** False when a read hit its limit, so a pick may be missing from this list. */
   complete: boolean;
@@ -91,9 +91,11 @@ function readHeldPicks(details: unknown): { count: number; pickIds: string[] } {
     skipped_picks?: { pick_id: string; reason: string }[];
   };
   return {
-    count: reasons?.[RESULT_SCORE_DISPUTED_SKIP_REASON] ?? 0,
+    count: Object.entries(reasons ?? {})
+      .filter(([reason]) => SCORE_REVIEW_SKIP_REASONS.has(reason))
+      .reduce((total, [, count]) => total + count, 0),
     pickIds: (picks ?? [])
-      .filter((pick) => pick.reason === RESULT_SCORE_DISPUTED_SKIP_REASON)
+      .filter((pick) => SCORE_REVIEW_SKIP_REASONS.has(pick.reason))
       .map((pick) => pick.pick_id),
   };
 }

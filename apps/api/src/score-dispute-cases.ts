@@ -430,7 +430,8 @@ test('when the change records cannot be read, nothing is counted and nothing is 
 
 test('past the read limit, picks the unread records could concern are held and the list says so', async (t) => {
   const w = await gradedOver(t);
-  const recent = await w.pick('Over 205.5', 205.5);
+  const waiting = await w.pick('Over 205.5', 205.5);
+  const recent = await w.pick('Over 190.5', 190.5, { event: w.other });
   await w.change('2026-12-21T04:00:00.000Z', 1, 2, { eventId: 'another-game' });
   const [record] = await w.repos.runs.listByType(SCORE_CHANGED_RUN_TYPE, 1);
   const read = w.repos.runs.listByType.bind(w.repos.runs);
@@ -438,12 +439,19 @@ test('past the read limit, picks the unread records could concern are held and t
     type === SCORE_CHANGED_RUN_TYPE
       ? Array.from({ length: SCORE_CHANGE_READ_LIMIT }, () => record!)
       : read(type, limit);
-  await w.grade('2026-12-21T04:05:00.000Z');
-  assert.equal((await rowsOf(w, recent)).length, 1);
+  // Stored after the oldest record that was read, so every change to it was seen.
+  clock('2026-12-21T04:03:00.000Z');
+  await w.result(TOTAL_KEY, 212, null, w.other.id);
+  assert.deepEqual((await w.grade('2026-12-21T04:05:00.000Z')).details, [
+    { pickId: waiting, outcome: 'skipped', reason: 'result_score_changes_incomplete' },
+    { pickId: recent, outcome: 'graded', result: 'win' },
+  ]);
+  assert.deepEqual(await rowsOf(w, waiting), []);
   const daily = await w.recap(MONDAY_DAILY);
   assert.deepEqual([daily.record, daily.leftOut], ['1-0-0', { 'score-changes-incomplete': 1 }]);
   const list = await listScoreDisputes(w.repos);
   assert.deepEqual([list.complete, list.disputes.map((d) => d.pickId)], [false, [w.id]]);
+  assert.deepEqual(list.heldBeforeSettling, { count: 1, pickIds: [waiting] });
   await w.byHand(w.id, 'win', '2026-12-21T05:00:00.000Z');
   assert.equal((await w.recap(MONDAY_DAILY)).record, '2-0-0');
 });

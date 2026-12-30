@@ -121,6 +121,14 @@ const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
 
 /** A changed score gives the pick another result, so a person settles it (WORK-2026122611). */
 export const RESULT_SCORE_DISPUTED_SKIP_REASON = 'result_score_disputed';
+/** Too many change records to read them all, and an unread one could concern this result. */
+export const RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON = 'result_score_changes_incomplete';
+
+/** Skips only a person can clear, by settling the pick by hand. */
+export const SCORE_REVIEW_SKIP_REASONS: ReadonlySet<string | undefined> = new Set([
+  RESULT_SCORE_DISPUTED_SKIP_REASON,
+  RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON,
+]);
 
 export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
 const GRADING_FETCH_PAGE_SIZE = 500;
@@ -714,20 +722,24 @@ async function executeGradingPass(
         }
       }
 
-      const disputes = await scoreReview.beforeGrading(
+      const heldFor = await scoreReview.beforeGrading(
         pick,
         {
           eventId: gameResult.event_id,
           marketKey: gameResult.market_key,
           participantId: gameResult.participant_id,
+          storedAt: gameResult.created_at,
         },
         gradedResult,
       );
-      if (disputes.length > 0) {
+      if (heldFor) {
         details.push({
           pickId: pick.id,
           outcome: 'skipped',
-          reason: RESULT_SCORE_DISPUTED_SKIP_REASON,
+          reason:
+            heldFor === 'score-disputed'
+              ? RESULT_SCORE_DISPUTED_SKIP_REASON
+              : RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON,
         });
         continue;
       }
@@ -945,8 +957,8 @@ function buildGradingRunDetails(input: {
   // Only the first ones are kept, and a person has to act on a disputed score.
   const disputedFirst = [...input.skipDetails].sort(
     (left, right) =>
-      Number(right.reason === RESULT_SCORE_DISPUTED_SKIP_REASON) -
-      Number(left.reason === RESULT_SCORE_DISPUTED_SKIP_REASON),
+      Number(SCORE_REVIEW_SKIP_REASONS.has(right.reason)) -
+      Number(SCORE_REVIEW_SKIP_REASONS.has(left.reason)),
   );
   for (const detail of disputedFirst) {
     if (detail.outcome !== 'skipped') continue;
