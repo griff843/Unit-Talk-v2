@@ -10,6 +10,7 @@ import {
 import test, { type TestContext } from 'node:test';
 import { InMemoryEventRepository } from '@unit-talk/db';
 import { cappedEventLinks } from './fixture-capped-links.js';
+import { readOutcomeAtValue } from './graded-outcome.js';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import './score-dispute-cases.js';
 import { settlePickController } from './controllers/settle-pick-controller.js';
@@ -3122,7 +3123,7 @@ test('runGradingPass declares team totals participant-required and skips without
   assert.equal(detail.participantRequirement, 'required');
 });
 
-test('runGradingPass grades team totals when metadata resolves the team participant', async () => {
+for (const resultKey of ['team_total_ou', 'game_total_ou'] as const) test(`runGradingPass grades team totals on the team's own points, saved as ${resultKey}`, async () => {
   const { repositories, pickId, eventName } =
     await createPostedGameLinePickFixture({
       market: 'team_total_ou',
@@ -3154,10 +3155,20 @@ test('runGradingPass grades team totals when metadata resolves the team particip
       eventName,
     },
   }));
+  // The game's own total sits under the same key and must not be read.
+  await repositories.gradeResults.insert({
+    eventId: event.id,
+    participantId: null,
+    marketKey: 'game_total_ou',
+    actualValue: 99,
+    source: 'sgo',
+    sourcedAt: '2026-04-04T22:00:00.000Z',
+  });
+  assert.equal((await runGradingPass(repositories)).graded, 0);
   await repositories.gradeResults.insert({
     eventId: event.id,
     participantId: team.id,
-    marketKey: 'team_total_ou',
+    marketKey: resultKey,
     actualValue: 118,
     source: 'sgo',
     sourcedAt: '2026-04-04T22:00:00.000Z',
@@ -6272,6 +6283,7 @@ async function gradeFormProp(input: {
   actualValue: number;
   /** The alias table's answer for the saved market. */
   aliasAnswer?: string;
+  line?: number;
 }) {
   const repositories = createInMemoryRepositoryBundle();
   const { aliasAnswer } = input;
@@ -6318,7 +6330,7 @@ async function gradeFormProp(input: {
       source: 'api',
       market: input.market,
       selection: input.selection,
-      line: 5,
+      line: input.line ?? 5,
       odds: -110,
       stakeUnits: 1,
       eventName,
@@ -6350,6 +6362,24 @@ for (const [sport, market, resultKey] of [
   ['NFL', 'player.touchdowns', 'touchdowns-all-game-ou'],
   ['NFL', 'player.interceptions', 'passing_interceptions-all-game-ou'],
   ['NFL', 'player_sacks_ou', 'defense_sacks-all-game-ou'],
+  ['NFL', 'player.solo_tackles', 'defense_soloTackles-all-game-ou'],
+  ['NFL', 'player.assisted_tackles', 'defense_assistedTackles-all-game-ou'],
+  ['NFL', 'player.tackles_assists', 'defense_combinedTackles-all-game-ou'],
+  ['MLB', 'player.hits', 'player_batting_hits_ou'],
+  ['MLB', 'player.home_runs', 'player_batting_home_runs_ou'],
+  ['MLB', 'player.rbi', 'player_batting_rbi_ou'],
+  ['MLB', 'player.walks', 'player_batting_walks_ou'],
+  ['MLB', 'player.total_bases', 'player_batting_total_bases_ou'],
+  ['MLB', 'player.singles', 'player_batting_singles_ou'],
+  ['MLB', 'player.doubles', 'player_batting_doubles_ou'],
+  ['MLB', 'player.triples', 'player_batting_triples_ou'],
+  ['MLB', 'player.hits_runs_rbis', 'player_batting_hrr_ou'],
+  ['MLB', 'player.strikeouts', 'batting_strikeouts-all-game-ou'],
+  ['MLB', 'player.earned_runs', 'player_pitching_earned_runs_ou'],
+  ['MLB', 'player.hits_allowed', 'player_pitching_hits_allowed_ou'],
+  ['MLB', 'player.pitcher_outs', 'player_pitching_outs_ou'],
+  ['MLB', 'player.pitching_strikeouts', 'player_pitching_strikeouts_ou'],
+  ['MLB', 'player.pitching_innings_pitched', 'player_pitching_innings_ou'],
   ['NHL', 'player.shots', 'player_shots_ou'],
   ['NHL', 'player.saves', 'player_saves_ou'],
   ['NHL', 'player.blocked_shots', 'player_blocks_ou'],
@@ -6399,6 +6429,48 @@ test('props whose SGO stat may mean something else stay open', async () => {
   // A defender has only the interceptions they caught, which is another bet.
   assert.equal(
     await gradeFormProp({ sport: 'NFL', market: 'player.interceptions', selection: 'Over 5', resultKey: 'defense_interceptions-all-game-ou', actualValue: 6 }),
+    'game_result_not_found',
+  );
+});
+
+for (const [market, resultKey] of [
+  ['player_double_double', 'doubleDouble-all-game-yn'],
+  ['player_triple_double', 'tripleDouble-all-game-yn'],
+] as const) {
+  test(`${market} settles as yes or no`, async () => {
+    const grade = (selection: string, actualValue: number, line = 0.5, key: string = resultKey) =>
+      gradeFormProp({ sport: 'NBA', market, selection, line, resultKey: key, actualValue });
+    assert.equal(await grade('Invented Player Double-Double O 0.5', 1), 'win');
+    assert.equal(await grade('Invented Player Double-Double O 0.5', 0), 'loss');
+    assert.equal(await grade('Invented Player Double-Double U 0.5', 0), 'win');
+    assert.equal(await grade('Yes', 1), 'win');
+    assert.equal(await grade('No', 1), 'loss');
+    assert.equal(await grade('Over 1.5', 1, 1.5), 'selection_side_not_supported');
+    assert.equal(await grade('Invented Player', 1), 'selection_side_not_supported');
+    assert.equal(await grade('Yes', 7), 'selection_side_not_supported');
+    assert.equal(await grade('Yes', 1, 0.5, 'player_points_ou'), 'game_result_not_found');
+  });
+}
+
+test('a corrected yes/no score is read as yes or no', () => {
+  const pick = { selection: 'Invented Player Double-Double O 0.5', line: null };
+  assert.equal(readOutcomeAtValue(pick, 'doubleDouble-all-game-yn', 1), 'win');
+  assert.equal(readOutcomeAtValue(pick, 'doubleDouble-all-game-yn', 0), 'loss');
+  assert.equal(readOutcomeAtValue(pick, 'doubleDouble-all-game-yn', 2), null);
+});
+
+test('innings pitched settle on whole and half innings, and a box-score line is left alone', async () => {
+  const grade = (selection: string, line: number, innings: number) =>
+    gradeFormProp({ sport: 'MLB', market: 'player.pitching_innings_pitched', selection, line, resultKey: 'player_pitching_innings_ou', actualValue: innings });
+  assert.equal(await grade('Over 5.5', 5.5, 5.67), 'win');
+  assert.equal(await grade('Over 5.5', 5.5, 5.33), 'loss');
+  assert.equal(await grade('Over 6', 6, 6), 'push');
+  assert.equal(await grade('Over 5.2', 5.2, 5.67), 'innings_line_not_supported');
+});
+
+test('a full-game prop never settles on part of a game the alias table files with it', async () => {
+  assert.equal(
+    await gradeFormProp({ sport: 'MLB', market: 'player.hits', selection: 'Over 5', resultKey: 'batting_hits-all-1i-ou', actualValue: 6, aliasAnswer: 'batting_hits-all-1i-ou' }),
     'game_result_not_found',
   );
 });

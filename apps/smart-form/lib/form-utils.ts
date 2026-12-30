@@ -95,7 +95,8 @@ export function getStatTypesForSport(
   sportId: string,
 ): string[] {
   const sport = catalog.sports.find((s) => s.id === sportId);
-  return sport?.statTypes ?? [];
+  // The database still lists plain "Tackles" for the NFL, which doesn't say solo or combined.
+  return (sport?.statTypes ?? []).filter((stat) => sportId !== 'NFL' || stat !== 'Tackles');
 }
 
 /**
@@ -200,6 +201,8 @@ export function inferStatTypeFromMarketTypeId(
   if (marketKey.includes('hits allowed') || marketKey.includes('hits_allowed')) {
     return 'Hits Allowed';
   }
+  if (marketKey.includes('double_double')) return 'Double-Double';
+  if (marketKey.includes('triple_double')) return 'Triple-Double';
   if (
     marketKey.includes('singles') ||
     marketKey.includes('batter_singles') ||
@@ -534,6 +537,9 @@ const NBA_WNBA_BASKETBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   'minutes played': 'player_minutes_ou',
   'plus minus': 'player_plus_minus_ou',
   'plus/minus': 'player_plus_minus_ou',
+  // Over 0.5 is Yes, under 0.5 is No.
+  'double-double': 'player_double_double',
+  'triple-double': 'player_triple_double',
 };
 
 const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
@@ -549,11 +555,14 @@ const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   interceptions: 'player.interceptions',
 };
 
-// Tackles and Sacks exist as stat_types for NFL only; player_sacks_ou is available
-// for NFL only.
+// player_sacks_ou is available for NFL only. Plain "Tackles" is still read from forms already
+// open, but no longer offered: it doesn't say solo or combined, so it settles by hand.
 const NFL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   ...COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS,
   tackles: 'player.tackles',
+  'solo tackles': 'player.solo_tackles',
+  'assisted tackles': 'player.assisted_tackles',
+  'tackles + assists': 'player.tackles_assists',
   sacks: 'player_sacks_ou',
 };
 

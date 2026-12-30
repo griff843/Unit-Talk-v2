@@ -29,6 +29,13 @@ export const MARKET_KEY_MAP: Record<string, string> = {
   'player.total_bases': 'batting-total-bases-all-game-ou',
   'player.pitching_strikeouts': 'pitching-strikeouts-all-game-ou',
   'player.pitching_innings_pitched': 'pitching-innings-all-game-ou',
+  'player.singles': 'batting_singles-all-game-ou',
+  'player.doubles': 'batting_doubles-all-game-ou',
+  'player.triples': 'batting_triples-all-game-ou',
+  'player.hits_runs_rbis': 'batting_hits+runs+rbi-all-game-ou',
+  'player.earned_runs': 'pitching_earnedRuns-all-game-ou',
+  'player.hits_allowed': 'pitching_hits-all-game-ou',
+  'player.pitcher_outs': 'pitching_outs-all-game-ou',
   'player.goals': 'goals-all-game-ou',
   // SGO's own names, so the saved pick matches both the results and the closing prices.
   // A form market stays out of this list unless SGO's stat is known to mean the same thing.
@@ -45,10 +52,13 @@ export const MARKET_KEY_MAP: Record<string, string> = {
   // Checked against SGO's results of 11 NFL games (2026-12-27): rush + rec was the sum of the two,
   // and touchdowns leave out the ones a quarterback throws. SGO names thrown and caught
   // interceptions apart; the form's sit with the passing stats, so a defender's stays open.
-  // Tackles are absent on purpose: SGO splits solo from combined and the form doesn't say which.
+  // Plain `player.tackles` is absent on purpose: it doesn't say solo or combined, so it is settled by hand.
   'player.rush_rec_yards': 'rushing+receiving_yards-all-game-ou',
   'player.touchdowns': 'touchdowns-all-game-ou',
   'player.interceptions': 'passing_interceptions-all-game-ou',
+  'player.solo_tackles': 'defense_soloTackles-all-game-ou',
+  'player.assisted_tackles': 'defense_assistedTackles-all-game-ou',
+  'player.tackles_assists': 'defense_combinedTackles-all-game-ou',
   // Production's own ids, which a pick on a live price keeps; its alias table misspells both SGO names.
   player_rush_rec_yards_ou: 'rushing+receiving_yards-all-game-ou',
   player_sacks_ou: 'defense_sacks-all-game-ou',

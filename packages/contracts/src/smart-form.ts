@@ -148,6 +148,9 @@ const NBA_WNBA_PP_BASKETBALL_STAT_TYPE_MARKET_KEYS: Readonly<Record<string, stri
   'minutes played': 'player_minutes_ou',
   'plus minus': 'player_plus_minus_ou',
   'plus/minus': 'player_plus_minus_ou',
+  // Over 0.5 is Yes, under 0.5 is No.
+  'double-double': 'player_double_double',
+  'triple-double': 'player_triple_double',
 };
 
 const PP_COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Readonly<Record<string, string>> = {
@@ -163,11 +166,14 @@ const PP_COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Readonly<Record<string, string>
   interceptions: 'player.interceptions',
 };
 
-// Tackles and Sacks exist as stat_types for NFL only; player_sacks_ou is available
-// for NFL only.
+// player_sacks_ou is available for NFL only. Plain "Tackles" is still read from forms already
+// open, but no longer offered: it doesn't say solo or combined, so it settles by hand.
 const PP_NFL_STAT_TYPE_MARKET_KEYS: Readonly<Record<string, string>> = {
   ...PP_COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS,
   tackles: 'player.tackles',
+  'solo tackles': 'player.solo_tackles',
+  'assisted tackles': 'player.assisted_tackles',
+  'tackles + assists': 'player.tackles_assists',
   sacks: 'player_sacks_ou',
 };
 

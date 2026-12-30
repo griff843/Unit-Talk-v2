@@ -82,8 +82,8 @@ export type FullGameTeamScores =
 /**
  * Both teams' full-game scores, from every full-game market that states one.
  *
- * WORK-2026121512: the spread and the moneyline each carry both teams' scores, and the
- * game total carries their sum. If any two disagree, none is trusted. Period scores are
+ * WORK-2026121512: the spread, the moneyline and the team totals each carry both teams' scores,
+ * and the game total carries their sum. If any two disagree, none is trusted. Period scores are
  * never read: a finalized game has been seen with a regulation score that could not be
  * reconciled with its full-game score.
  */
@@ -104,7 +104,9 @@ export function resolveFullGameTeamScores(
     }
     if (
       (market.baseMarketKey === SGO_SPREAD_BASE_MARKET_KEY ||
-        market.baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY) &&
+        market.baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY ||
+        // A team total is that team's score, and settles bets too.
+        market.baseMarketKey === 'points-all-game-ou') &&
       (market.providerSide === 'home' || market.providerSide === 'away')
     ) {
       scores[market.providerSide].add(market.score);
@@ -940,6 +942,16 @@ export async function resolveAndInsertResults(
         true,
         unproven,
       );
+      // SGO counts a pitcher's outs, never innings. Three outs are an inning.
+      if (scoredMarket.baseMarketKey === 'pitching_outs-all-game-ou') {
+        addResult(
+          participant.id,
+          'player_pitching_innings_ou',
+          Math.round((scoredMarket.score / 3) * 100) / 100,
+          true,
+          unproven,
+        );
+      }
     }
 
     // SGO no longer sends a score for someone who did not play, so the box score decides for

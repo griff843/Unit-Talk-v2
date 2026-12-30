@@ -16,6 +16,7 @@ import {
   getMarketTypesForSport,
   inferStatTypeFromMarketTypeId,
   mapOfferToFormMarketType,
+  getStatTypesForSport,
   resolvePlayerPropMarketKey,
   resolveSportsbookId,
   withManualPlayer,
@@ -635,7 +636,7 @@ const CATALOG_STAT_TYPES: Record<string, string[]> = {
   NBA: [
     'Points', 'Rebounds', 'Assists', 'Threes', 'Steals', 'Blocks', 'Turnovers',
     'Points + Assists', 'Field Goals Made', 'Free Throws Made', 'Minutes Played',
-    'Plus Minus', 'Plus/Minus',
+    'Plus Minus', 'Plus/Minus', 'Double-Double', 'Triple-Double',
   ],
   NHL: [
     'Shots on Goal', 'Saves', 'Goals', 'Assists', 'Points', 'Blocked Shots',
@@ -648,9 +649,21 @@ const CATALOG_STAT_TYPES: Record<string, string[]> = {
   NFL: [
     'Passing Yards', 'Rushing Yards', 'Receiving Yards', 'Touchdowns', 'Receptions',
     'Interceptions', 'Rushing Attempts', 'Passing Attempts', 'Passing Touchdowns',
-    'Rush + Rec Yards', 'Tackles', 'Sacks',
+    'Rush + Rec Yards', 'Tackles', 'Tackles + Assists', 'Solo Tackles', 'Assisted Tackles', 'Sacks',
   ],
 };
+
+test('NFL tackles must say which kind; other stats are listed as they are', () => {
+  const catalog = {
+    sports: ['NFL', 'NBA'].map((id) => ({
+      id, name: id, marketTypes: [], teams: [],
+      statTypes: ['Tackles', 'Solo Tackles', 'Tackles + Assists', 'Sacks'],
+    })),
+    sportsbooks: [], ticketTypes: [], cappers: [],
+  } as unknown as Parameters<typeof getStatTypesForSport>[0];
+  assert.deepEqual(getStatTypesForSport(catalog, 'NFL'), ['Solo Tackles', 'Tackles + Assists', 'Sacks']);
+  assert.equal(getStatTypesForSport(catalog, 'NBA').length, 4);
+});
 
 test('every catalog stat type for NHL, NBA, MLB and NFL resolves a market key without throwing', () => {
   for (const [sport, statTypes] of Object.entries(CATALOG_STAT_TYPES)) {
