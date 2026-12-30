@@ -1,6 +1,5 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
-  resolveOutcome,
   DISCORD_FAMILIES,
   buildRecapEmbedData,
   readSettledPickResult,
@@ -31,6 +30,16 @@ import {
   recordEvidenceSettlement,
 } from './settlement-service.js';
 import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
+import {
+  MONEYLINE_RESULT_MARKET_KEY,
+  readMoneylineOutcome,
+  readSpreadOutcome,
+  readTotalOutcome,
+  SPREAD_RESULT_MARKET_KEY,
+} from './graded-outcome.js';
+import { openScoreReview } from './score-dispute.js';
+
+export { MONEYLINE_RESULT_MARKET_KEY, SPREAD_RESULT_MARKET_KEY };
 
 export interface GradingPickResult {
   pickId: string;
@@ -112,30 +121,17 @@ const REQUIRED_INGESTION_SOURCE_BY_PROVIDER: Record<string, string> = {
   'odds-api': 'odds-api-scores.operator-run',
 };
 
-// The dedicated result key for a moneyline outcome. Deliberately NOT
-// `points-all-game-ml`: production holds 280 rows under that key carrying a *score*
-// with `participant_id = NULL`. A score read as a win flag would settle a pick wrongly
-// and silently, so the win flag gets a key of its own and every pre-existing row stays
-// uninterpretable by this path.
-export const MONEYLINE_RESULT_MARKET_KEY = 'game_moneyline_win';
+/** A changed score gives the pick another result, so a person settles it (WORK-2026122611). */
+export const RESULT_SCORE_DISPUTED_SKIP_REASON = 'result_score_disputed';
+/** Too many change records to read them all, and an unread one could concern this result. */
+export const RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON = 'result_score_changes_incomplete';
 
-// The attested *signed margin* for the resolved participant, and nothing else.
-// Deliberately distinct from the `-sp` game-line keys: those rows carry an
-// unattributed raw score, so a spread graded off one would invent a side that was
-// never attested. See the guard in the grading loop.
-export const SPREAD_RESULT_MARKET_KEY = 'game_spread_margin';
-
-// The attested win flag, and nothing else. A `Map` rather than a comparison chain so
-// that an unlisted value (a score, a NaN, a 2) has no branch to fall into and is
-// skipped by name instead of being coerced into a verdict.
-const MONEYLINE_OUTCOME_BY_ACTUAL_VALUE = new Map<
-  number,
-  'win' | 'loss' | 'push'
->([
-  [1, 'win'],
-  [0, 'loss'],
-  [0.5, 'push'],
+/** Skips only a person can clear, by settling the pick by hand. */
+export const SCORE_REVIEW_SKIP_REASONS: ReadonlySet<string | undefined> = new Set([
+  RESULT_SCORE_DISPUTED_SKIP_REASON,
+  RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON,
 ]);
+
 export const GRADING_SKIP_EVIDENCE_LIMIT = 100;
 const GRADING_FETCH_PAGE_SIZE = 500;
 export const GRADING_INPUT_FRESHNESS_THRESHOLD_MS = 6 * 60 * 60 * 1000;
@@ -474,6 +470,7 @@ async function executeGradingPass(
   const retryState = options.retryState;
   let gradeableRows = 0;
 
+  const scoreReview = openScoreReview(repositories);
   for (const pick of picks) {
     try {
       const existingSettlement = existingSettlements.get(pick.id) ?? null;
@@ -662,8 +659,8 @@ async function executeGradingPass(
 
       let gradedResult;
       if (marketRule.family === 'game_moneyline') {
-        // A moneyline is not an over/under. `inferSelectionSide('Dodgers')` returns
-        // null and `resolveOutcome` needs a line, so both are bypassed and the
+        // A moneyline is not an over/under. `readTotalOutcome` finds no side in
+        // 'Dodgers' and needs a line, so both are bypassed and the
         // outcome is read directly off the attested win flag.
         //
         // The market-key guard is load-bearing rather than defensive. The candidate
@@ -680,9 +677,7 @@ async function executeGradingPass(
           continue;
         }
 
-        const moneylineOutcome = MONEYLINE_OUTCOME_BY_ACTUAL_VALUE.get(
-          gameResult.actual_value,
-        );
+        const moneylineOutcome = readMoneylineOutcome(gameResult.actual_value);
         if (!moneylineOutcome) {
           details.push({
             pickId: pick.id,
@@ -693,9 +688,8 @@ async function executeGradingPass(
         }
         gradedResult = moneylineOutcome;
       } else if (marketRule.family === 'game_spread') {
-        // A spread is not an over/under. `inferSelectionSide('Chiefs -2.5')` returns
-        // null, so the over/under path below cannot express it; the outcome is read
-        // off an attested *signed margin* for the resolved participant instead.
+        // A spread is not an over/under. 'Chiefs -2.5' names neither side, so the
+        // over/under path below cannot express it; the outcome is read off an attested *signed margin* for the resolved participant instead.
         //
         // The market-key guard is load-bearing rather than defensive, for exactly the
         // reason the moneyline guard above is: the candidate lookup can reach the
@@ -712,17 +706,15 @@ async function executeGradingPass(
           continue;
         }
 
-        // `usesLine: true` already guaranteed a finite line above. The line is signed
-        // from the selected participant's perspective (-2.5 favourite, +3.5 dog), so
-        // the cover margin is the attested margin plus the line. Exactly zero is a
-        // push rather than a win, which is why this is three branches and not two.
-        const coverMargin = gameResult.actual_value + (pick.line as number);
-        const spreadOutcome: 'win' | 'loss' | 'push' =
-          coverMargin > 0 ? 'win' : coverMargin < 0 ? 'loss' : 'push';
-        gradedResult = spreadOutcome;
+        // `usesLine: true` already guaranteed a finite line above.
+        gradedResult = readSpreadOutcome(gameResult.actual_value, pick.line as number);
       } else {
-        const selectionSide = inferSelectionSide(pick.selection);
-        if (!selectionSide) {
+        gradedResult = readTotalOutcome(
+          gameResult.actual_value,
+          pick.line as number,
+          pick.selection,
+        );
+        if (!gradedResult) {
           details.push({
             pickId: pick.id,
             outcome: 'skipped',
@@ -730,14 +722,28 @@ async function executeGradingPass(
           });
           continue;
         }
+      }
 
-        gradedResult = mapOutcomeToSettlementResult(
-          selectionSide === 'over'
-            ? resolveOutcome(gameResult.actual_value, pick.line as number)
-            : invertOutcome(
-                resolveOutcome(gameResult.actual_value, pick.line as number),
-              ),
-        );
+      const heldFor = await scoreReview.beforeGrading(
+        pick,
+        {
+          eventId: gameResult.event_id,
+          marketKey: gameResult.market_key,
+          participantId: gameResult.participant_id,
+          storedAt: gameResult.created_at,
+        },
+        gradedResult,
+      );
+      if (heldFor) {
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason:
+            heldFor === 'score-disputed'
+              ? RESULT_SCORE_DISPUTED_SKIP_REASON
+              : RESULT_SCORE_CHANGES_INCOMPLETE_SKIP_REASON,
+        });
+        continue;
       }
 
       const gradingArgs = {
@@ -953,7 +959,13 @@ function buildGradingRunDetails(input: {
 }): Record<string, unknown> {
   const skippedPicks: Array<{ pick_id: string; reason: string }> = [];
   let skippedPickCount = 0;
-  for (const detail of input.skipDetails) {
+  // Only the first ones are kept, and a person has to act on a disputed score.
+  const disputedFirst = [...input.skipDetails].sort(
+    (left, right) =>
+      Number(SCORE_REVIEW_SKIP_REASONS.has(right.reason)) -
+      Number(SCORE_REVIEW_SKIP_REASONS.has(left.reason)),
+  );
+  for (const detail of disputedFirst) {
     if (detail.outcome !== 'skipped') continue;
     skippedPickCount += 1;
     if (skippedPicks.length < GRADING_SKIP_EVIDENCE_LIMIT) {
@@ -2016,45 +2028,6 @@ function readPickEventName(pick: PickRecord): string {
     /^(.*?)\s+(?:totals?|moneyline|spread|team total|team-total)\b/i,
   );
   return thesisMatch?.[1]?.trim() ?? '';
-}
-
-function inferSelectionSide(selection: string) {
-  const normalized = selection.toLowerCase();
-  if (/\bover\b/.test(normalized)) {
-    return 'over' as const;
-  }
-  if (/\bunder\b/.test(normalized)) {
-    return 'under' as const;
-  }
-  // Smart-form serializes picks as "Player Name O X.5" / "O X.5" with abbreviated O/U.
-  // Match standalone O/U token followed by a digit (e.g. "Brunson O 28.5", "O 8").
-  if (/\bO\s+\d/.test(selection) || /^O\s+\d/.test(selection)) {
-    return 'over' as const;
-  }
-  if (/\bU\s+\d/.test(selection) || /^U\s+\d/.test(selection)) {
-    return 'under' as const;
-  }
-  return null;
-}
-
-function invertOutcome(outcome: 'WIN' | 'LOSS' | 'PUSH') {
-  if (outcome === 'WIN') {
-    return 'LOSS' as const;
-  }
-  if (outcome === 'LOSS') {
-    return 'WIN' as const;
-  }
-  return 'PUSH' as const;
-}
-
-function mapOutcomeToSettlementResult(outcome: 'WIN' | 'LOSS' | 'PUSH') {
-  if (outcome === 'WIN') {
-    return 'win' as const;
-  }
-  if (outcome === 'LOSS') {
-    return 'loss' as const;
-  }
-  return 'push' as const;
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { submitPickController } from './controllers/submit-pick-controller.js';
+import { openScoreReview, SCORE_CHANGED_RUN_TYPE } from './score-dispute.js';
 import { recordEvidenceSettlement } from './settlement-service.js';
 
 function hasSupabaseEnv(): boolean {
@@ -436,5 +437,91 @@ test(
       0,
       'a refused evidence settlement must write no settlement record',
     );
+  },
+);
+
+test(
+  'WORK-2026122611: a stored score change holds a graded pick until a person settles it again',
+  { skip: skipReason },
+  async () => {
+    const run = `work2611-${randomUUID()}`;
+    const event = await repositories.events.upsertByExternalId({
+      externalId: run,
+      sportId: 'NBA',
+      eventName: `${run} away @ home`,
+      eventDate: new Date().toISOString().slice(0, 10),
+      status: 'completed',
+      metadata: { proof_run: RUN_ID },
+    });
+    const submitted = await submitPickController(
+      {
+        source: 'api',
+        market: 'game_total_ou',
+        selection: `Over 210.5 ${run}`,
+        line: 210.5,
+        odds: -110,
+        stakeUnits: 1,
+        metadata: { distributionMode: 'track-only', proof_run: RUN_ID, proof_issue: 'WORK-2026122611' },
+      },
+      repositories,
+    );
+    assert.equal(submitted.status, 201);
+    const { pickId } = (submitted.body as { ok: true; data: { pickId: string } }).data;
+    const stored = await repositories.gradeResults.insert({
+      eventId: event.id,
+      participantId: null,
+      marketKey: 'game_total_ou',
+      actualValue: 212,
+      source: 'sgo',
+      sourcedAt: new Date().toISOString(),
+    });
+    const graded = await recordEvidenceSettlement(
+      pickId,
+      'win',
+      { actualValue: 212, marketKey: 'game_total_ou', eventId: event.id, gameResultId: stored.id },
+      repositories,
+    );
+    // A new review each time, because one review reads the change records only once.
+    const readDispute = async () =>
+      (await openScoreReview(repositories).forPick(pickId, await repositories.settlements.listByPick(pickId)))();
+    assert.equal(await readDispute(), null, 'nothing is in doubt before the score changes');
+
+    const details = {
+      eventId: event.id,
+      eventName: event.event_name,
+      changes: [{ marketKey: 'game_total_ou', participantId: null, stored: 212, reported: 208 }],
+      heldBecause: null,
+    };
+    const change = await repositories.runs.startRun({
+      runType: SCORE_CHANGED_RUN_TYPE,
+      actor: 'work-2026122611-proof',
+      details,
+    });
+    await repositories.runs.completeRun({ runId: change.id, status: 'succeeded', details });
+
+    const dispute = await readDispute();
+    assert.equal(dispute?.reason, 'score-disputed');
+    assert.deepEqual(
+      dispute?.changes.map((row) => [row.recordId, row.stored, row.reported, row.outcome]),
+      [[change.id, 212, 208, 'loss']],
+    );
+    const unchanged = await restQuery<SettlementRow>(
+      `settlement_records?pick_id=eq.${pickId}&select=id,pick_id,result,source`,
+    );
+    assert.deepEqual(unchanged.map((row) => [row.id, row.result]), [[graded.settlementRecord.id, 'win']]);
+
+    await repositories.settlements.record({
+      pickId,
+      status: 'settled',
+      result: 'loss',
+      source: 'operator',
+      confidence: 'confirmed',
+      evidenceRef: run,
+      settledBy: 'work-2026122611-proof',
+      settledAt: new Date().toISOString(),
+      correctsId: graded.settlementRecord.id,
+      payload: { proofRun: RUN_ID },
+    });
+    assert.equal(await readDispute(), null, 'a settlement by a person answers the change');
   },
 );

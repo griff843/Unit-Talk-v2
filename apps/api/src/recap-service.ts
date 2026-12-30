@@ -10,6 +10,7 @@ import {
   recapDeliveryStops,
   type RecapLeftOutReason,
 } from './human-capper-recap-gate.js';
+import { openScoreReview, type DisputeReader } from './score-dispute.js';
 import { readReplacedResult } from './settlement-correction.js';
 
 export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
@@ -92,12 +93,19 @@ export interface PostRecapOptions {
 
 type RecapDeliveryRepositories = Pick<
   RepositoryBundle,
-  'settlements' | 'picks' | 'outbox' | 'receipts' | 'audit' | 'killSwitch'
+  | 'settlements'
+  | 'picks'
+  | 'outbox'
+  | 'receipts'
+  | 'audit'
+  | 'killSwitch'
+  | 'runs'
+  | 'gradeResults'
 >;
 
 type RecapComputeRepositories = Pick<
   RepositoryBundle,
-  'settlements' | 'picks' | 'killSwitch' | 'outbox'
+  'settlements' | 'picks' | 'killSwitch' | 'outbox' | 'runs' | 'gradeResults'
 >;
 
 /** How many settled picks a recap left out, by reason. */
@@ -358,13 +366,25 @@ function hasRecapResult(row: SettlementRecord): boolean {
 }
 
 /**
+ * How long after its window closes a recap of this period posts: 11:00, 18:00 and 20:00 ET
+ * (`recap-scheduler.ts`). A score change in between holds a pick out of that recap.
+ */
+const POST_DELAY_MS: Record<RecapPeriod, number> = {
+  daily: 0,
+  weekly: 7 * 60 * 60 * 1000,
+  monthly: 9 * 60 * 60 * 1000,
+};
+
+/**
  * Whether a recap of this period that ended before this window covered the pick: at that
- * recap's cutoff, its newest settled row was a result. A void is a result too.
+ * recap's cutoff, its newest settled row was a result. A void is a result too. A pick whose
+ * score was in dispute when that recap posted was left out of it (WORK-2026122611).
  */
 function shownInEarlierRecap(
   period: RecapPeriod,
   window: RecapWindow,
   history: readonly SettlementRecord[],
+  disputeAt: DisputeReader,
 ): boolean {
   const settled = history
     .filter((row) => row.status === 'settled')
@@ -377,7 +397,13 @@ function shownInEarlierRecap(
     cutoff = Date.parse(getRecapWindow(period, new Date(cutoff - 1)).endsAt)
   ) {
     const newest = settled.find((entry) => entry.at < cutoff);
-    if (newest && hasRecapResult(newest.row)) return true;
+    if (
+      newest &&
+      hasRecapResult(newest.row) &&
+      !disputeAt(cutoff + POST_DELAY_MS[period])
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -437,6 +463,7 @@ export async function computeRecapDetail(
   }
   const relevantSettlements: SettlementRecord[] = [];
   const corrections = new Map<string, RecapCorrection>();
+  const scoreReview = openScoreReview(repositories);
   for (const [pickId, rows] of rowsByPick) {
     if (!rows.some((row) => row.created_at < window.endsAt)) continue;
     const settled = rows.filter((row) => row.status === 'settled');
@@ -454,14 +481,21 @@ export async function computeRecapDetail(
     if (settled.at(-1)?.corrects_id) {
       try {
         history = await repositories.settlements.listByPick(pickId);
-        if (shownInEarlierRecap(period, window, history)) {
-          leftOut.set(pickId, 'earlier-recap');
-          continue;
-        }
       } catch {
         leftOut.set(pickId, 'settlement-history-unreadable');
         continue;
       }
+    }
+    // A failed read of the score changes fails the recap, and the scheduler tries again.
+    const disputeAt = await scoreReview.forPick(pickId, history);
+    if (history !== rows && shownInEarlierRecap(period, window, history, disputeAt)) {
+      leftOut.set(pickId, 'earlier-recap');
+      continue;
+    }
+    const dispute = disputeAt();
+    if (dispute) {
+      leftOut.set(pickId, dispute.reason);
+      continue;
     }
     const replaced = readReplacedResult(latest, history);
     if (replaced.corrected) {
