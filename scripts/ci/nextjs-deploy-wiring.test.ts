@@ -787,6 +787,14 @@ test('the Command Center is off unless a deploy deliberately enables it', () => 
   }
 });
 
+test('caddy is the only service with a port on every host address', () => {
+  for (const [name, svc] of Object.entries(asRecord(compose['services']))) {
+    for (const port of (asRecord(svc)['ports'] as string[] | undefined) ?? []) {
+      if (name !== 'caddy') assert.match(port, /^127\.0\.0\.1:/, `${name} publishes ${port}`);
+    }
+  }
+});
+
 test('the Command Center is never reachable from the internet without passing the sign-in gate', () => {
   const svc = service(COMMAND_CENTER);
 

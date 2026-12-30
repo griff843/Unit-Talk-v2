@@ -29,7 +29,7 @@ services:
     environment:
       - LOKI_URL=http://loki:3100
     ports:
-      - "${UNIT_TALK_API_HOST_PORT:-4000}:4000"
+      - "127.0.0.1:${UNIT_TALK_API_HOST_PORT:-4000}:4000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]

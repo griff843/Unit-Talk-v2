@@ -118,7 +118,8 @@ services:
     notes: >
       TLS-terminating reverse proxy. Handles HTTP→HTTPS redirect and Let's Encrypt
       cert issuance/renewal automatically. Domain configured via CADDY_DOMAIN secret.
-      Port 4000 is NOT exposed publicly — only reachable from caddy via Docker network.
+      The API's port 4000 is published on the server's own loopback address only, for the
+      deployment, rollback and diagnosis scripts. Everything else goes through caddy.
 
 network:
   name: unit-talk
