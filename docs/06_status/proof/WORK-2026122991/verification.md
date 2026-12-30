@@ -1,6 +1,6 @@
 # PROOF: WORK-2026122991
 
-MERGE_SHA: pending merge
+MERGE_SHA: c9a90ed449a5220acd69bf75aa5a35380b2210c2
 ASSERTIONS: 7
 EVIDENCE: docs/06_status/proof/WORK-2026122991/verification.md, docs/06_status/proof/WORK-2026122991/diff-summary.md, docs/06_status/proof/WORK-2026122991/evidence.json
 
@@ -95,5 +95,5 @@ Runtime evidence is the drill above. It covers the real scripts on every migrati
 
 ## Merge SHA Binding
 
-Merge SHA: pending merge
+Merge SHA: `c9a90ed449a5220acd69bf75aa5a35380b2210c2`
 PR: https://github.com/griff843/Unit-Talk-v2/pull/2084
