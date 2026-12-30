@@ -325,7 +325,10 @@ function gameRow(market: string, line: number | null, over: number | null, under
 }
 
 type Expandable = Parameters<typeof expandTeamSideOffers>[0];
-const sides = (rows: unknown[], participants = [KNICKS, SPURS]) =>
+const sides = (
+  rows: unknown[],
+  participants: Parameters<typeof expandTeamSideOffers>[1] = [KNICKS, SPURS],
+) =>
   expandTeamSideOffers(rows as Expandable, participants).map((offer) => [
     offer.teamSideParticipantId ?? null,
     offer.line,
@@ -354,6 +357,20 @@ test('WORK-2026121522 rule 6: no offer without a line or a known home and away t
   // Both roles are present, but two teams claim home.
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...KNICKS, participantId: 'p-other', canonicalId: 'team-other' }, SPURS]), []);
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...SPURS, role: 'participant' }]), []);
+});
+
+test('WORK-2026122591: a fight without teams is priced by its home and away fighters', () => {
+  const fighter = (id: string, role: string) => ({ ...KNICKS, participantId: id, canonicalId: id, participantType: 'player' as const, displayName: id, role, teamId: null, teamName: null });
+  const [home, away] = [fighter('fighter-h', 'home'), fighter('fighter-a', 'away')];
+  const moneyline = [gameRow('points-all-game-ml', null, -140, 120)];
+  assert.deepEqual(sides(moneyline, [home, away]), [
+    ['fighter-h', null, -140, null],
+    ['fighter-a', null, 120, null],
+  ]);
+  // A late replacement leaves two people on one side, so the price has no clear owner.
+  assert.deepEqual(sides(moneyline, [home, away, fighter('fighter-r', 'away')]), []);
+  // A player with a side never stands in for a missing team.
+  assert.deepEqual(sides(moneyline, [KNICKS, away]), []);
 });
 
 test('WORK-2026121522 rule 6: totals, props and other providers pass through untouched', () => {
@@ -570,4 +587,40 @@ test('WORK-2026122507: an event with more feed ids than one URL holds still name
   assert.equal(Object.keys(seen).length, ids.length);
   assert.deepEqual(seen[ids[0]!], ['p-first', 'First']);
   assert.deepEqual(seen[ids.at(-1)!], ['p-last', 'Last']);
+});
+
+test('WORK-2026122842: a finished game shows no current prices in any sport, and an unfinished one still does', async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const browse = async (sport: string, status: string, startedMinutesAgo: number, priceAges: number[]) => {
+    const prices = priceAges.map((age, index) => ({
+      // One book per price: the reader keeps one price per market and book.
+      ...row(`${sport}-${index}`, `book-${index}`, '', -110, -110, minutesAgo(age)),
+      provider_event_id: 'evt', provider_market_key: 'points-all-game-ou', provider_participant_id: null,
+    }));
+    const client = eventBrowseClient({
+      events: [{
+        id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-28', status, sport_id: sport, external_id: 'evt',
+        metadata: { starts_at: minutesAgo(startedMinutesAgo) },
+      }],
+      provider_offer_current: prices,
+    });
+    const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
+    const event = await repository.getEventBrowse('event-1');
+    assert.ok(event);
+    return { shown: event.offers.length, state: event.offersState?.status, newest: event.offersState?.newestObservedAt, prices };
+  };
+
+  for (const sport of ['NBA', 'NFL', 'MLB', 'NHL', 'NCAAF', 'NCAAB', 'WNBA', 'UFC']) {
+    // The last price can be seconds old when the game is marked completed.
+    const finished = await browse(sport, 'completed', 160, [0, 10, 350]);
+    assert.equal(finished.shown, 0, `${sport}: a finished game must show no current price`);
+    assert.equal(finished.state, 'stale', sport);
+    assert.equal(finished.newest, finished.prices[0]?.snapshot_at, `${sport}: the last price time is still reported`);
+
+    assert.equal((await browse(sport, 'completed', 160, [])).state, 'empty', sport);
+    assert.equal((await browse(sport, 'in_progress', 160, [0, 10, 350])).shown, 3, `${sport}: in play`);
+    // The feed may not have marked a started game yet.
+    assert.equal((await browse(sport, 'scheduled', 160, [0, 10, 350])).shown, 3, `${sport}: started, not yet marked`);
+    assert.equal((await browse(sport, 'scheduled', -60, [0, 10, 350])).shown, 2, `${sport}: before the start`);
+  }
 });

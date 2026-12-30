@@ -219,6 +219,16 @@ export const submitPickSkill: QASkill = {
       }
     });
 
+    // The market control only appears once a sport is chosen.
+    await step('Choose a sport', async () => {
+      await ctx.page.locator('[data-testid="smart-form-sport-select"]')
+        .getByRole('button', { name: 'NBA', exact: true })
+        .click({ timeout: 10_000 });
+      await ctx.page.locator('[data-testid="smart-form-market-select"]')
+        .waitFor({ state: 'visible', timeout: 10_000 })
+        .catch(() => undefined);
+    });
+
     await step('Check for market type control', async () => {
       const el = ctx.page.getByText(/Market Family|Spread|Moneyline|Total|Market/i).first();
       if (!(await el.isVisible().catch(() => false))) {
