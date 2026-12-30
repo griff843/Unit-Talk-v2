@@ -7,7 +7,7 @@ import {
   type IngestLeagueSummary,
 } from './ingest-league.js';
 import { SGO_PLAYER_PROP_ODD_ID_PATTERNS } from './sgo-request-contract.js';
-import { DEFAULT_SGO_LEAGUES, isReadableSgoLeague } from './sgo-leagues.js';
+import { DEFAULT_SGO_LEAGUES, catalogSportId, isReadableSgoLeague } from './sgo-leagues.js';
 import { ingestOddsApiLeague, type OddsApiIngestSummary } from './ingest-odds-api.js';
 import { ProviderQuarantineRegistry } from './provider-quarantine.js';
 import type {
@@ -646,14 +646,18 @@ async function runFinalizedRepollsForCycle(
   const candidateIdsByLeague = new Map<string, string[]>();
   const lateIdsByLeague = new Map<string, string[]>();
 
+  // A UFC fight is stored under the sport MMA, and the feed is asked by league.
+  const leagueBySport = new Map(options.leagues.map((league) => [catalogSportId(league), league]));
+
   for (const event of startedEvents) {
+    const league = leagueBySport.get(catalogSportId(event.sport_id));
     if (
       // A game delayed before its start stays 'postponed' until it is final.
       (event.status !== 'scheduled' &&
         event.status !== 'in_progress' &&
         event.status !== 'postponed') ||
       !event.external_id ||
-      !options.leagues.includes(event.sport_id)
+      !league
     ) {
       continue;
     }
@@ -664,9 +668,9 @@ async function runFinalizedRepollsForCycle(
     }
 
     const idsByLeague = startsAt < recentStartsAfter ? lateIdsByLeague : candidateIdsByLeague;
-    const ids = idsByLeague.get(event.sport_id) ?? [];
+    const ids = idsByLeague.get(league) ?? [];
     ids.push(event.external_id);
-    idsByLeague.set(event.sport_id, ids);
+    idsByLeague.set(league, ids);
   }
 
   const repolls: IngestLeagueSummary[] = [];

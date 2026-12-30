@@ -3,7 +3,8 @@ import type {
   GradeResultRecord,
   IngestorRepositoryBundle,
 } from '@unit-talk/db';
-import { mapSGOStatus } from './entity-resolver.js';
+import { mapSGOStatus, readOnePersonSideIds } from './entity-resolver.js';
+import { isOnePersonSideSport } from './sgo-leagues.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
 
@@ -310,6 +311,29 @@ export function computeMoneylineOutcomeBySide(
 }
 
 /**
+ * Whether the feed says who won a fight. SGO documents a fight's `points` as 1 for the winner
+ * and 0 for the loser, and nothing about a draw or a no contest. So anything but exactly one
+ * winner and one loser is left for a person, never read as a push. (Checked 2026-12-30)
+ */
+export function hasClearFightWinner(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+): boolean {
+  const reported = { home: new Set<number>(), away: new Set<number>() };
+  for (const { baseMarketKey, providerSide, providerParticipantId, score } of scoredMarkets) {
+    if (baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY && providerSide && providerParticipantId === null) {
+      reported[providerSide].add(score);
+    }
+  }
+  const home = [...reported.home];
+  const away = [...reported.away];
+  return (
+    home.length === 1 &&
+    away.length === 1 &&
+    ((home[0] === 1 && away[0] === 0) || (home[0] === 0 && away[0] === 1))
+  );
+}
+
+/**
  * Maps SGO provider market keys to canonical market_type_ids for player-prop markets.
  *
  * This mirrors the `provider_market_aliases` table (provider='sgo') so that
@@ -490,7 +514,7 @@ interface GamePlan {
   missing: GradeResultInsertInput[];
   /** What the feed reports for each stored result, also when it is the stored value. */
   changes: ResultScoreChange[];
-  heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
+  heldBecause: 'conflicting_scores' | 'possible_shootout' | 'no_clear_winner' | null;
   teamCheck: TeamCheck;
   /** A team or player was not found, or a team link is wrong. Storing them again may fix it. */
   unresolved: boolean;
@@ -600,6 +624,18 @@ export async function resolveAndInsertResults(
     eventResult: SGOEventResult,
   ): Promise<TeamCheck> => {
     let outcome: TeamCheck = 'confirmed';
+    if (isOnePersonSideSport(event.sport_id)) {
+      const people = eventResult.resolvedEvent && readOnePersonSideIds(eventResult.resolvedEvent);
+      if (!people) return 'unknown_team';
+      await loadParticipants([people.home, people.away]);
+      for (const side of ['home', 'away'] as const) {
+        const person = participantByProviderId.get(people[side]);
+        if (person?.participant_type !== 'player') return 'unknown_team';
+        // A replaced opponent stays linked beside the new one, so that side has no known fighter.
+        if (person.id !== (await resolveSideParticipantId(event.id, side))) outcome = 'wrong_link';
+      }
+      return outcome;
+    }
     for (const side of ['home', 'away'] as const) {
       const teamId = teamIdOn(event, eventResult, side);
       const team = teamId ? participantByProviderId.get(teamId) : null;
@@ -625,7 +661,7 @@ export async function resolveAndInsertResults(
     event: { id: string; event_name: string },
     providerEventId: string,
     reported: ResultScoreChange[],
-    heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
+    heldBecause: 'teams_not_confirmed' | NonNullable<GamePlan['heldBecause']> | null,
   ): Promise<boolean> => {
     if (!repositories.runs) {
       if (reported.some(isDifferent)) {
@@ -763,9 +799,13 @@ export async function resolveAndInsertResults(
     const moneylineOutcomeBySide = computeMoneylineOutcomeBySide(
       eventResult.scoredMarkets,
     );
+    const isFight = isOnePersonSideSport(event.sport_id);
     const teamScores = resolveFullGameTeamScores(eventResult.scoredMarkets);
-    const heldBecause =
-      teamScores.status === 'conflict'
+    const heldBecause = isFight
+      ? hasClearFightWinner(eventResult.scoredMarkets)
+        ? null
+        : ('no_clear_winner' as const)
+      : teamScores.status === 'conflict'
         ? ('conflicting_scores' as const)
         : isHockeyScoreUnproven(
               event.sport_id?.toUpperCase() ?? null,
@@ -810,6 +850,13 @@ export async function resolveAndInsertResults(
       plan.warnings.push(
         `[results-resolver] full-game scores disagree for event ` +
           `${eventResult.providerEventId}; writing no total, moneyline or spread result`,
+      );
+    }
+    if (heldBecause === 'no_clear_winner') {
+      plan.unresolved = true;
+      plan.warnings.push(
+        `[results-resolver] no clear winner for fight ${eventResult.providerEventId}; ` +
+          'writing no result, settle its picks by hand',
       );
     }
     if (teamCheck !== 'confirmed') {
@@ -859,6 +906,15 @@ export async function resolveAndInsertResults(
         plan.skippedResults += 1;
         continue;
       }
+      // A fight's `points` says who won and nothing else, so it is never a total, a spread or
+      // a fighter's own number.
+      if (
+        isFight &&
+        (scoredMarket.providerParticipantId !== null ||
+          scoredMarket.baseMarketKey !== SGO_MONEYLINE_BASE_MARKET_KEY)
+      ) {
+        continue;
+      }
 
       if (scoredMarket.providerParticipantId === null) {
         const canonicalMarketKey =
@@ -902,6 +958,13 @@ export async function resolveAndInsertResults(
                 'rather than storing a raw score under an outcome key',
             );
             plan.skippedMoneylineOutcomeUnresolved += 1;
+            continue;
+          }
+          if (isFight) {
+            // 1 won and 0 lost. Without a clear winner this is only compared with what is
+            // stored, so a win the feed later takes back is still reported.
+            addResult(participantId, canonicalMarketKey, scoredMarket.score);
+            if (heldBecause) plan.skippedMoneylineOutcomeUnresolved += 1;
             continue;
           }
           if (!moneylineOutcomeBySide) {
@@ -965,7 +1028,7 @@ export async function resolveAndInsertResults(
       }
     }
 
-    if (teamScores.status === 'ok') {
+    if (!isFight && teamScores.status === 'ok') {
       const homeId = await resolveSideParticipantId(event.id, 'home');
       const awayId = await resolveSideParticipantId(event.id, 'away');
       const homeMargin = teamScores.home - teamScores.away;
