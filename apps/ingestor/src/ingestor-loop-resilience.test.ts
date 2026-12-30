@@ -603,9 +603,9 @@ async function repollOnce(
     }) as typeof fetch,
   });
   const repolls = urls.filter(
-    (url) => url.searchParams.get('finalized') === 'true' && url.searchParams.has('eventID'),
+    (url) => url.searchParams.get('finalized') === 'true' && url.searchParams.has('eventIDs'),
   );
-  return { cycles, repolls, ids: repolls.flatMap((url) => url.searchParams.get('eventID')!.split(',')) };
+  return { cycles, repolls, ids: repolls.flatMap((url) => url.searchParams.get('eventIDs')!.split(',')) };
 }
 
 test('catch-up window: production default 7 days, capped at 14, never below the lookback, off when unset or 0', () => {
@@ -671,7 +671,7 @@ test('catch-up: old games batch after every recent one, 25 per request, and only
   const { cycles, repolls } = await repollOnce(repositories, { resultsLookbackHours: 48, resultsCatchUpHours: 168 });
   assert.equal(cycles[0]?.finalizedRepolls.length, 2);
   assert.equal(repolls.length, 2);
-  const [first, second] = repolls.map((url) => url.searchParams.get('eventID')!.split(','));
+  const [first, second] = repolls.map((url) => url.searchParams.get('eventIDs')!.split(','));
   assert.equal(first!.length, 25);
   assert.ok(first!.every((id) => id.startsWith('evt-recent-')));
   assert.deepEqual(second, ['evt-old']);
