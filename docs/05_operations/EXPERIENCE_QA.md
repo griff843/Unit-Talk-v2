@@ -21,7 +21,7 @@ To test Smart Form with nothing running and no saved sign-in:
 pnpm qa:experience --surface smart_form --persona operator --flow submit_pick --mode fast --fixture
 ```
 
-`--fixture` starts Smart Form and an in-memory API, signs in a synthetic operator through the normal sign-in path, and stops both afterwards. Ports 4000 and 4100 must be free. Its session is signed with a one-time secret and kept in a temporary folder, so no person's cookie is used and your own `personas/` files are not touched. Credentials in your environment and env files are blanked for both apps.
+`--fixture` starts Smart Form and an in-memory API, signs in a synthetic operator through the normal sign-in path, and stops both afterwards. Ports 4000 and 4100 must be free. Its session is signed with a one-time secret and kept in a temporary folder, so no person's cookie is used and your own `personas/` files are not touched. Credentials in your environment and env files are blanked for both apps. The API also starts in an empty folder, because its loader falls back to env files there, and QA stops unless the API reports in-memory data.
 
 Observe mode launches a headed browser and writes screenshots, video, trace, `qa_result.json`, `qa_result.md`, and `issue_report.md` under `apps/qa-agent/artifacts/`.
 

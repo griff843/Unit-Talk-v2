@@ -62,6 +62,7 @@ test('prediction mirrors the controller: authorization, delivery, then kill swit
       isHumanCapperDelivery: false,
       officialPicksKilled: false,
       hasSentDelivery: true,
+      savesResultMessages: false,
     }).kind,
     'not-applicable',
   );
@@ -71,6 +72,7 @@ test('prediction mirrors the controller: authorization, delivery, then kill swit
       isHumanCapperDelivery: true,
       officialPicksKilled: false,
       hasSentDelivery: false,
+      savesResultMessages: false,
     }).kind,
     'blocked',
   );
@@ -79,6 +81,7 @@ test('prediction mirrors the controller: authorization, delivery, then kill swit
     isHumanCapperDelivery: true,
     officialPicksKilled: true,
     hasSentDelivery: true,
+    savesResultMessages: false,
   });
   assert.equal(killed.willAttempt, false);
   assert.match(killed.summary, /kill switch is engaged/);
@@ -88,6 +91,7 @@ test('prediction mirrors the controller: authorization, delivery, then kill swit
     isHumanCapperDelivery: true,
     officialPicksKilled: false,
     hasSentDelivery: true,
+    savesResultMessages: false,
   });
   assert.equal(willAttempt.willAttempt, true);
 });
@@ -99,6 +103,7 @@ test('an unreadable kill switch fails closed — it never promises a recap', () 
     isHumanCapperDelivery: true,
     officialPicksKilled: null,
     hasSentDelivery: true,
+    savesResultMessages: false,
   });
   assert.equal(verdict.willAttempt, false);
   assert.equal(verdict.kind, 'unknown');
@@ -154,4 +159,19 @@ test('canary and fail-closed audiences name the private staff destination for ev
     }
     assert.deepEqual(describeRecapOutcome(null, memberVisible), { kind: 'not-applicable' });
   }
+});
+
+test('a result saved for the sender is never reported as posted or as members not told', () => {
+  for (const reason of ['sent_as_pick_notice', 'pick_notice_owner_unreadable']) {
+    const verdict = describeRecapOutcome({ posted: false, reason });
+    assert.equal(verdict.kind, 'unresolved');
+    assert.doesNotMatch(JSON.stringify(verdict), /NOT posted|were not told|were told/);
+  }
+});
+
+test('when settlements save result messages, a closed switch delays the message instead of dropping it', () => {
+  const input = { isHumanCapperDelivery: true, officialPicksKilled: true, hasSentDelivery: true };
+  assert.match(predictRecapDelivery({ ...input, savesResultMessages: true }).summary, /sent once its delivery switches are open/);
+  assert.equal(predictRecapDelivery({ ...input, savesResultMessages: null }).kind, 'unknown');
+  assert.equal(predictRecapDelivery({ ...input, savesResultMessages: false }).kind, 'blocked');
 });

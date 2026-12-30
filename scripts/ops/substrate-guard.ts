@@ -145,13 +145,13 @@ export function evaluateSubstrate(facts: SubstrateFacts): SubstrateReport {
     }
   }
 
-  // orphan registered worktree pointing at a missing dir -> warning (prune candidate)
+  // orphan registered worktree pointing at a missing dir -> warning (it may be a Windows checkout seen from WSL)
   for (const wt of facts.orphanWorktrees) {
     if (!wt.exists) {
       findings.push({
         code: 'orphan_worktree_missing_dir',
         severity: 'warning',
-        detail: `Registered worktree ${wt.path} has no directory on disk (run: git worktree prune).`,
+        detail: `Registered worktree ${wt.path} was not found from this system. It may be a live Windows checkout seen from WSL, so check there first. Do not run git worktree prune.`,
       });
     }
   }

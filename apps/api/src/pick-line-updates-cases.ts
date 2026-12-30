@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createInMemoryRepositoryBundle, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
+import { createInMemoryRepositoryBundle, DatabaseEventRepository, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
 import { LINE_UPDATE_BOOKS } from '@unit-talk/domain';
 import { runPickLineUpdates } from './pick-line-updates.js';
 
@@ -153,6 +153,42 @@ test('the price lookup names each stored key, so it never reads the whole price 
     ['select', '*'],
     ['in', 'identity_key', ['sgo:nyk-was:points-all-game-ou::pinnacle', 'sgo:nyk-was:points-all-game-ou::bovada']],
   ]);
+});
+
+test('the game is looked up within the pick\'s sport and date, not across every game', async () => {
+  const g = await game();
+  const name = 'New York Knicks vs. Washington Wizards';
+  const total = { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 };
+  g.pick(null, total, true, { eventName: name });
+  g.pick(null, total, true, { eventName: name, date: undefined, eventStartTime: STARTS });
+  g.pick(null, total, true, { eventName: name, date: undefined });
+  const asked: unknown[] = [];
+  const listByName = g.base.events.listByName.bind(g.base.events);
+  g.base.events.listByName = async (eventName, within) => (asked.push(within), listByName(eventName, within));
+  await g.offers('points-all-game-ou', 224.5);
+  assert.equal((await g.run()).saved, 2);
+  assert.deepEqual(asked, [
+    { sportId: 'NBA', from: '2026-12-17', to: '2026-12-17' },
+    { sportId: 'NBA', from: '2026-12-15', to: '2026-12-19' },
+  ]);
+
+  let url = '';
+  const events = new DatabaseEventRepository({
+    url: 'http://127.0.0.1:1', key: 'k', role: 'service_role',
+  } as unknown as ConstructorParameters<typeof DatabaseEventRepository>[0]);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    url = decodeURIComponent(String(input instanceof Request ? input.url : input));
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    await events.listByName(name, { sportId: 'NBA', from: '2026-12-15', to: '2026-12-19' });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.match(url, /sport_id=eq\.NBA/);
+  assert.match(url, /event_date=gte\.2026-12-15/);
+  assert.match(url, /event_date=lte\.2026-12-19/);
 });
 
 test('the books compared are the books the collector stores', () => {

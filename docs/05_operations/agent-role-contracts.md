@@ -119,67 +119,7 @@ Each agent's markdown body must define:
 
 ---
 
-### 3. `lane-reconciler`
-
-**File:** `.claude/agents/lane-reconciler.md`
-
-| Field | Value |
-|---|---|
-| Owner | `claude-governance` |
-| Authority | **Advisory** — reports findings only; orchestrator applies fixes |
-| Trigger | When `ops:health` reports drift; before starting a new dispatch cycle |
-| Lane types | All (cross-cutting reconciliation) |
-| Proof responsibility | None — produces a reconciliation report |
-
-**Purpose:** Finds ghost lanes — cases where lane manifests, Linear state, and GitHub PR/branch state have drifted. Reports four categories: stale manifests, ghost manifests (no branch), orphan branches (no PR), unreconciled merges (PR merged but Linear still active).
-
-**Checks performed:** stale manifests in `docs/06_status/lanes/`, active manifests with no remote branch, active branches with no open PR, merged PRs with active manifests, Linear state mismatch.
-
-**Classification:** Governance-owned. Report-only — never mutates Linear, Git, or manifests. Orchestrator decides which reconciliations to apply after reviewing the report.
-
----
-
-### 4. `lane-governor`
-
-**File:** `.claude/agents/lane-governor.md`
-
-| Field | Value |
-|---|---|
-| Owner | `claude-governance` |
-| Authority | **Advisory** — concurrency recommendations to the orchestrator; dispatch scripts and manifest policy are the blocking authority |
-| Trigger | Manual — invoked before `/dispatch` or `/dispatch-board` for a concise concurrency headroom summary |
-| Lane types | All (cross-cutting dispatch advisory) |
-| Proof responsibility | None — produces a dispatch recommendation, not a proof artifact |
-| CI enforcement | None — dispatch scripts (`ops:execution-state`, `ops:lane-maximizer`) are the real enforcement layer; UTV2-1048 tracks promotion into automatic preflight artifact |
-
-**Purpose:** Reads live lane manifests, execution state, and the concurrency policy (`docs/governance/LANE_CONCURRENCY_POLICY.md`) and recommends which lanes are safe to start. Does not start lanes, dispatch Codex, or mutate any state.
-
-**Checks performed:** active lane count by type, executor slot availability, singleton/forbidden-combination violations, file-scope overlap, recommended dispatch plan.
-
-**Classification:** Governance-owned. Advisory only — the actual dispatch enforcement comes from `ops:execution-state`, `ops:lane-maximizer`, and `ops:merge-risk` scripts. (UTV2-1008, UTV2-1048)
-
----
-
-### 5. `lane-reconciler`
-
-**File:** `.claude/agents/lane-reconciler.md`
-
-| Field | Value |
-|---|---|
-| Owner | `claude-governance` |
-| Authority | **Advisory** — reports findings only; orchestrator applies fixes |
-| Trigger | When `ops:health` reports drift; before starting a new dispatch cycle; automatically via `.github/workflows/ops-reconcile.yml` (daily cron + workflow_dispatch) |
-| Lane types | All (cross-cutting reconciliation) |
-| Proof responsibility | None — produces a reconciliation report |
-| CI enforcement | Partial — `ops-reconcile.yml` is the real scheduled actor; prompt agent is for operator-directed investigation |
-
-**Purpose:** Finds ghost lanes — cases where lane manifests, Linear state, and GitHub PR/branch state have drifted. Reports four categories: stale manifests, ghost manifests (no branch), orphan branches (no PR), unreconciled merges (PR merged but Linear still active).
-
-**Checks performed:** stale manifests in `docs/06_status/lanes/`, active manifests with no remote branch, active branches with no open PR, merged PRs with active manifests, Linear state mismatch.
-
-**Classification:** Governance-owned. Report-only — never mutates Linear, Git, or manifests. Orchestrator decides which reconciliations to apply after reviewing the report. The scheduled script (`ops-reconcile.yml`) is the real automated actor.
-
----
+> `lane-governor` and `lane-reconciler` were removed on 2026-12-30 with the lane system.
 
 ### 6. `pr-risk-reviewer`
 
@@ -248,8 +188,6 @@ Each agent's markdown body must define:
 Claude/governance-owned (never delegate to Codex):
   codex-return-reviewer   — T2 Codex PR advisory review
   ci-triage               — CI failure diagnostic
-  lane-governor           — dispatch concurrency advisory
-  lane-reconciler         — drift detection (report only)
   pr-risk-reviewer        — risk scoring
   proof-auditor           — proof bundle advisory review
   runtime-verifier        — pre-merge runtime evidence advisory
@@ -330,4 +268,4 @@ Per the registry reconciliation (UTV2-962, Done 2026-05-15):
 - **PR/branch state:** GitHub is canonical
 - **Proof state:** `docs/06_status/proof/` tied to merge SHA
 
-Agents must read from these sources and must not introduce a parallel registry. The `lane-reconciler` agent exists specifically to detect when these sources drift — it does not replace any of them.
+Agents must read from these sources and must not introduce a parallel registry.

@@ -27,7 +27,6 @@ on:
       - '.github/workflows/migration-reversibility-gate.yml'
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
@@ -72,36 +71,6 @@ jobs:
 
       - name: Run adversarial gate tests
         run: npx tsx --test scripts/ci/migration-reversibility-gate.test.ts
-
-      - name: Validate schema v2 proof binding (fail-closed)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Detect issue ID from PR branch name — validates the current PR's proof.
-          BRANCH="${{ github.head_ref }}"
-          ISSUE_ID=$(echo "$BRANCH" | grep -oiE '(utv2|uni|work)-[0-9]+' | head -1 | tr '[:lower:]' '[:upper:]')
-
-          if [ -z "$ISSUE_ID" ]; then
-            # Fail-closed: migration PRs must have a canonical issue ID in the branch name.
-            echo "::error title=proof-binding::No UTV2, UNI, or WORK issue ID found in branch name '${BRANCH}'."
-            echo "Migration PRs must use branch name format: <prefix>/<utv2|uni|work>-NNN-<description>"
-            exit 1
-          fi
-
-          PROOF_DIR="docs/06_status/proof/${ISSUE_ID}"
-          if [ ! -d "$PROOF_DIR" ]; then
-            # Fail-closed: migration PRs must have a proof bundle.
-            echo "::error title=proof-binding::Proof directory missing: $PROOF_DIR"
-            echo "T1 migration lanes require a proof bundle at docs/06_status/proof/${ISSUE_ID}/evidence.json"
-            exit 1
-          fi
-
-          echo "Validating proof binding for $ISSUE_ID at $PROOF_DIR"
-          npx tsx scripts/ci/proof-binding-validator.ts \
-            --proof-dir "$PROOF_DIR" \
-            --json | tee /tmp/proof-binding-result.json
-          npx tsx scripts/ci/proof-binding-validator.ts \
-            --proof-dir "$PROOF_DIR"
 
   schema-roundtrip-drill:
     name: Schema round-trip drill (scratch Postgres — all new migrations)

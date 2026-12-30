@@ -385,10 +385,9 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "source": "manual",
       "scope": "repo",
       "used_by": [
-        ".github/workflows/live-schema-parity.yml",
-        ".github/workflows/db-health-tripwire.yml"
+        ".github/workflows/schema-baseline-dump.yml"
       ],
-      "purpose": "Direct Supabase database URL for live schema parity checks and as a fallback DB connection for db-health-tripwire when the pooler URL is not configured."
+      "purpose": "Direct Supabase database URL, the CI baseline schema dump's fallback when the pooler URL is not configured."
     },
     {
       "name": "SUPABASE_DB_POOLER_URL",
@@ -396,11 +395,39 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "source": "manual",
       "scope": "repo",
       "used_by": [
+        ".github/workflows/schema-baseline-dump.yml"
+      ],
+      "purpose": "Pooled Supabase database connection URL for the CI baseline schema dump. The scheduled jobs use MONITORING_DB_POOLER_URL."
+    },
+    {
+      "name": "MONITORING_SUPABASE_SECRET_KEY",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "environment": "production-monitoring",
+      "used_by": [
+        ".github/workflows/db-health-tripwire.yml",
+        ".github/workflows/grading-staleness-check.yml",
+        ".github/workflows/ingestor-staleness-alert.yml",
+        ".github/workflows/model-performance-monitor.yml",
+        ".github/workflows/ops-burn-in-monitor.yml",
+        ".github/workflows/pipeline-health-monitor.yml",
+        ".github/workflows/readiness-refresh.yml",
+        ".github/workflows/track-a-monitor.yml"
+      ],
+      "purpose": "The scheduled jobs' own Supabase secret key. Separate from the deployment key, so either can be replaced alone."
+    },
+    {
+      "name": "MONITORING_DB_POOLER_URL",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "environment": "production-monitoring",
+      "used_by": [
         ".github/workflows/live-schema-parity.yml",
-        ".github/workflows/schema-baseline-dump.yml",
         ".github/workflows/db-health-tripwire.yml"
       ],
-      "purpose": "Preferred pooled Supabase database connection URL for live schema parity checks, CI baseline schema dumps, and DB health checks. Falls back to SUPABASE_DB_URL via the shared ./.github/actions/supabase-pooler-url composite action when unset."
+      "purpose": "Session pooler connection for monitoring_reader, the read-only login of the live schema comparison and the database health checks. It can read table definitions and no rows."
     },
     {
       "name": "SYNDICATE_MACHINE_ENABLED",

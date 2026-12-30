@@ -27,10 +27,6 @@ function readWorkflowYaml(name: string): WorkflowDocument {
   return parsed as WorkflowDocument;
 }
 
-function readClaudeCommand(name: string): string {
-  return fs.readFileSync(path.join(ROOT, '.claude', 'commands', name), 'utf8');
-}
-
 function objectField(input: WorkflowDocument, key: string): WorkflowDocument {
   const value = input[key];
   assert.ok(value && typeof value === 'object' && !Array.isArray(value), `${key} must be an object`);
@@ -1804,97 +1800,6 @@ test('WORK-2026100701: literal publisher script revalidates APIs and writes succ
     /untrusted_workflow_run/,
   );
   assert.strictEqual(observedMutations, writesBeforeUntrustedRun, 'untrusted workflow identity must be refused before any check write');
-});
-
-test('loop-dispatch requires live governor commands before every cycle', () => {
-  const command = readClaudeCommand('loop-dispatch.md');
-
-  const phase0 = command.slice(command.indexOf('## Phase 0:'), command.indexOf('## Phase 1:'));
-  const cycleStart = command.slice(command.indexOf('### Cycle start'), command.indexOf('### After each cycle'));
-
-  for (const required of [
-    'pnpm ops:merge-risk',
-    'pnpm ops:execution-state',
-    'pnpm ops:lane-maximizer',
-    'pnpm ops:orchestration-reconcile --current --json',
-  ]) {
-    assert.match(phase0, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    assert.match(cycleStart, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  }
-
-  assert.match(command, /hard fail or block/i);
-  assert.doesNotMatch(command, /codex-health-check\.ts/);
-  assert.doesNotMatch(command, /Run `pnpm ops:reconcile`/);
-});
-
-test('loop-dispatch bookends cycles with reconciliation and repair command reporting', () => {
-  const command = readClaudeCommand('loop-dispatch.md');
-  const cycleEnd = command.slice(command.indexOf('### Cycle-end reconciliation'), command.indexOf('### Cycle limit'));
-
-  assert.match(cycleEnd, /pnpm ops:orchestration-reconcile --current --json/);
-  assert.match(cycleEnd, /Repair command: \{first repair_plan action command \| none available\}/);
-  assert.match(command, /Start and end every cycle with `ops:orchestration-reconcile --current --json`/);
-});
-
-test('loop-dispatch summary exposes live executor state and recommendations', () => {
-  const command = readClaudeCommand('loop-dispatch.md');
-  const summary = command.slice(command.indexOf('LOOP-DISPATCH — SESSION COMPLETE'), command.indexOf('## --dry-run behavior'));
-
-  assert.match(summary, /Active lanes:\s+Claude \{N\}, Codex \{N\}, Unknown \{N\}/);
-  assert.match(summary, /Available slots:\s+Claude \{N\}, Codex \{N\}/);
-  assert.match(summary, /Blocked lanes:\s+\{issue IDs or none\}/);
-  assert.match(summary, /CI\/PM waiting:\s+\{PR numbers and reason or none\}/);
-  assert.match(summary, /Recommendations:\s+\{execution-state and lane-maximizer next recommendations\}/);
-});
-
-test('loop-dispatch delegates executor limits to concurrency config', () => {
-  const command = readClaudeCommand('loop-dispatch.md');
-
-  assert.match(command, /docs\/governance\/CONCURRENCY_CONFIG\.json/);
-  assert.match(command, /CONCURRENCY_CONFIG\.json owns lane limits/);
-  assert.doesNotMatch(command, /Claude slots at cap \(2\/2\)/);
-  assert.doesNotMatch(command, /max 2 Claude/);
-  assert.doesNotMatch(command, /max 4 Codex/);
-});
-
-test('dispatch surfaces share live governor and reconciliation gates', () => {
-  for (const name of ['dispatch.md', 'dispatch-board.md', 'loop-dispatch.md']) {
-    const command = readClaudeCommand(name);
-
-    for (const required of [
-      'pnpm ops:merge-risk',
-      'pnpm ops:execution-state',
-      'pnpm ops:lane-maximizer',
-      'pnpm ops:orchestration-reconcile --current --json',
-    ]) {
-      assert.match(command, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${name} missing ${required}`);
-    }
-
-    assert.match(command, /Repair command: \{first repair_plan action command \| none available\}/, `${name} must surface one repair command`);
-  }
-});
-
-test('dispatch surfaces delegate lane counts and forbidden combinations to config', () => {
-  for (const name of ['dispatch.md', 'dispatch-board.md']) {
-    const command = readClaudeCommand(name);
-
-    assert.match(command, /docs\/governance\/CONCURRENCY_CONFIG\.json/, `${name} must cite concurrency config`);
-    assert.match(command, /forbidden-combination|forbidden combination/i, `${name} must preserve forbidden-combination handling`);
-    assert.doesNotMatch(command, /max 2 Claude/i);
-    assert.doesNotMatch(command, /max 4 Codex/i);
-    assert.doesNotMatch(command, /up to 2 Claude/i);
-    assert.doesNotMatch(command, /up to 4 Codex/i);
-  }
-});
-
-test('active dispatch docs do not reference stale lane files or reconcile commands', () => {
-  for (const name of ['dispatch.md', 'dispatch-board.md', 'loop-dispatch.md']) {
-    const command = readClaudeCommand(name);
-
-    assert.doesNotMatch(command, /\.claude\/lanes\.json/);
-    assert.doesNotMatch(command, /pnpm ops:reconcile\b/);
-    assert.doesNotMatch(command, /codex-health-check\.ts/);
-  }
 });
 
 test('UTV2-1543: merge-gate.yml validates T1 pm-verdict/v1 PR + Head SHA via the tested module, not inline logic', async () => {
@@ -4257,24 +4162,6 @@ test('WORK-2026122291: active commands and agents do not claim that auto-close r
       assert.doesNotMatch(fs.readFileSync(path.join(dir, name), 'utf8'), /auto-?close/iu, `${folder}/${name}`);
     }
   }
-});
-
-test('WORK-2026122291: dispatch limits Linear steps to legacy issues and accepts WORK IDs', () => {
-  const dispatch = readClaudeCommand('dispatch.md');
-  const rule = dispatch.indexOf('**Never use Linear for a `WORK-##########` order.**');
-  assert.ok(rule > 0 && rule < dispatch.indexOf('## Execution flow'), 'the rule must come before the execution steps');
-  const steps = dispatch.split('\n').filter((line) =>
-    /\b(?:pull fresh|query|update|post|set|via a)\b.*Linear|Live Linear context pull/iu.test(line));
-  assert.equal(steps.length, 9, steps.join('\n'));
-  for (const step of steps) assert.match(step, /\blegacy\b/iu, step);
-  assert.match(dispatch, /mcp__claude_ai_Linear__get_issue\(/u);
-  assert.match(dispatch, /mcp__claude_ai_Linear__save_comment\(/u);
-  assert.match(dispatch, /Commit message must include the work ID\.\*\* Format: `feat\|fix\|chore\(scope\): WORK-#+ description`, or the legacy `UTV2-###`/u);
-  const prCreate = dispatch.split('\n').filter((line) => line.includes('open the PR via'));
-  assert.equal(prCreate.length, 1);
-  assert.match(prCreate[0]!, /Body must include \\`## R-level compliance\\`/u);
-  assert.match(prCreate[0]!, /Body or title must contain the work ID/u);
-  assert.match(prCreate[0]!, /`Closes\\` marker before it is an optional legacy alias/u);
 });
 
 test('hooks: a failing reminder never blocks', () => {

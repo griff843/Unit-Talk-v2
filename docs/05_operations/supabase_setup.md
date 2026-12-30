@@ -216,6 +216,8 @@ pnpm supabase:types
 >   fresh Supabase local stack (`supabase db reset`) and diffs the resulting
 >   schema against live. That is a stronger check than the preview branch ran —
 >   full replay rather than pending-only push — and it holds no management token.
+>   It runs daily and after each merge, not on pull requests. There, `verify`
+>   builds the database from the migrations, from empty and as an upgrade.
 > - `ci.yml` and `staging-db-proof.yml` run `pnpm test:db` against the dedicated
 >   staging project through the `staging-ci` environment.
 >
