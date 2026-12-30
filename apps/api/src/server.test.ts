@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test, { before, after, type TestContext } from 'node:test';
 import { once } from 'node:events';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { DatabasePickRepository, type UnitTalkSupabaseClient } from '@unit-talk/db';
+import {
+  createDatabaseClientFromConnection,
+  DatabasePickRepository,
+  type UnitTalkSupabaseClient,
+} from '@unit-talk/db';
 import { evaluateQueueHealth } from '@unit-talk/observability';
 import {
   buildApiRuntimeTruth,
@@ -12,6 +17,7 @@ import {
   createApiServer,
   InMemoryApiRateLimitStore,
   SupabaseRpcApiRateLimitStore,
+  type ApiRuntimeDependencies,
   type ApiSubmissionRateLimit,
 } from './server.js';
 import { getRecapWindow } from './recap-service.js';
@@ -22,8 +28,8 @@ import {
 } from './submission-service.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
 import { enqueueDistributionWithRunTracking } from './run-audit-service.js';
-import { checkZombiePickHealth } from './routes/health.js';
-import { checkSchemaDrift } from './model-health-scanner.js';
+import { checkZombiePickHealth, readSchemaDriftCached } from './routes/health.js';
+import { checkSchemaDrift, type SchemaDriftCheckResult } from './model-health-scanner.js';
 import { POSTGREST_MAX_ROWS, readAllOrderedPages } from '@unit-talk/db';
 import type { CanonicalPick, SubmissionPayload } from '@unit-talk/contracts';
 import { submitPickController } from './controllers/submit-pick-controller.js';
@@ -3358,4 +3364,114 @@ test('checkSchemaDrift probes canonical tables concurrently and keeps their orde
   assert.deepEqual(result.tables.map((entry) => entry.table), tables);
   assert.equal(result.status, 'drift');
   assert.deepEqual(result.unreachableTableNames, ['table_7']);
+});
+
+// ---- /health schema drift: call volume and fault detection ----
+
+test('the schema drift probe reads no rows and sees a missing table through the real client', async () => {
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    if (request.url?.startsWith('/rest/v1/missing_table')) {
+      // Node drops the body on HEAD, as HTTP requires, so a HEAD probe sees a bare 404.
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ code: 'PGRST205', message: 'Could not find the table' }));
+      return;
+    }
+    response.writeHead(206, { 'content-type': 'application/json', 'content-range': '*/42' });
+    response.end('[]');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  try {
+    const client = createDatabaseClientFromConnection({
+      url: `http://127.0.0.1:${port}`,
+      key: 'test-key',
+      role: 'service_role',
+    });
+    const result = await checkSchemaDrift({
+      canonicalTableNames: ['picks', 'missing_table'],
+      logger: { warn: () => undefined, error: () => undefined },
+      client,
+    });
+    assert.equal(result.status, 'drift');
+    assert.deepEqual(result.unreachableTableNames, ['missing_table']);
+    assert.equal(result.tables[0]?.rowCount, 42);
+    assert.equal(result.tables[1]?.errorCode, 'PGRST205');
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every((line) => line.startsWith('GET ') && line.includes('limit=0')), requests.join('; '));
+  } finally {
+    server.close();
+  }
+});
+
+function driftHarness() {
+  const state = { now: 1_000_000, calls: 0, status: 'healthy' as 'healthy' | 'drift' };
+  const runtime = {
+    now: () => state.now,
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  } as unknown as ApiRuntimeDependencies;
+  const check = async () => {
+    state.calls += 1;
+    await new Promise((resolve) => setImmediate(resolve));
+    return { status: state.status } as SchemaDriftCheckResult;
+  };
+  return { state, runtime, check };
+}
+
+test('four monitors calling together share one schema drift check', async () => {
+  const { state, runtime, check } = driftHarness();
+  const results = await Promise.all([1, 2, 3, 4].map(() => readSchemaDriftCached(runtime, check)));
+  assert.equal(state.calls, 1);
+  assert.ok(results.every((result) => result.status === 'healthy'));
+});
+
+test('a healthy schema drift result is reused for five minutes, then a new fault is seen', async () => {
+  const { state, runtime, check } = driftHarness();
+  await readSchemaDriftCached(runtime, check);
+  state.status = 'drift';
+  state.now += 5 * 60_000 - 1;
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'healthy');
+  assert.equal(state.calls, 1);
+  state.now += 1;
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'drift');
+  assert.equal(state.calls, 2);
+});
+
+test('a drift result is rechecked after one minute so recovery is not held back', async () => {
+  const { state, runtime, check } = driftHarness();
+  state.status = 'drift';
+  await readSchemaDriftCached(runtime, check);
+  state.status = 'healthy';
+  state.now += 60_000;
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'healthy');
+});
+
+test('a schema drift check that throws reaches every caller and is not cached', async () => {
+  const { state, runtime, check } = driftHarness();
+  const failing = async () => {
+    state.calls += 1;
+    throw new Error('no credentials');
+  };
+  const settled = await Promise.allSettled([1, 2].map(() => readSchemaDriftCached(runtime, failing)));
+  assert.ok(settled.every((entry) => entry.status === 'rejected'));
+  assert.equal(state.calls, 1);
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'healthy');
+  assert.equal(state.calls, 2);
+});
+
+test('a hung schema drift check is not joined after 30 seconds and cannot overwrite a newer result', async () => {
+  const { state, runtime, check } = driftHarness();
+  let release: (result: SchemaDriftCheckResult) => void = () => undefined;
+  const hung = readSchemaDriftCached(
+    runtime,
+    () => new Promise<SchemaDriftCheckResult>((resolve) => (release = resolve)),
+  );
+  state.now += 30_000;
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'healthy');
+  release({ status: 'drift' } as SchemaDriftCheckResult);
+  await hung;
+  assert.equal((await readSchemaDriftCached(runtime, check)).status, 'healthy');
+  assert.equal(state.calls, 1);
 });
