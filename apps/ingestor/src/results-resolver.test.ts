@@ -1218,6 +1218,24 @@ test('a marked player who later shows as playing is reported when their props ar
   );
 });
 
+test('a marked player is reported on any later sign that they played, not only a clock', async () => {
+  for (const [name, input] of [
+    ['only a played flag', { score: null, box: { BENCH_1_NBA: { played: 1 } } }],
+    ['only another stat', { score: null, box: { BENCH_1_NBA: { rebounds: 2 } } }],
+    ['only a score', { score: 7 }],
+  ] as const) {
+    const { repositories, changeRecords } = await storedBench();
+    await resolveAndInsertResults(await boxScoreGame({ score: null }), repositories);
+    await resolveAndInsertResults(await boxScoreGame(input), repositories);
+    const [record] = await changeRecords();
+    assert.deepEqual(
+      (record?.details as { changes: Array<Record<string, unknown>> } | undefined)?.changes.map((c) => [c.marketKey, c.stored, c.reported]),
+      [['player_did_not_play', 1, 0]],
+      name,
+    );
+  }
+});
+
 test('WORK-2026122514: a player who played and scored nothing keeps real zeros', async () => {
   const { repositories, benchValue } = await storedBench();
   const summary = await resolveAndInsertResults(
