@@ -30,11 +30,12 @@ Canonical contracts win over intent documents. Report disagreement; do not silen
 
 - The legacy `unit-talk-production` repository is read-only reference; never copy behavior without
   V2 re-ratification.
-- The main checkout is control/merge only. Execute implementation in the worktree created or resumed
-  by `pnpm ops:lane-start`; never branch-switch the main checkout for lane work.
-- Concurrency authority is `docs/governance/CONCURRENCY_CONFIG.json`; never hard-code or infer caps.
-  Runtime, migration, modeling, and data-canonical work classes are singletons.
-- Merge, branch refresh, tracker completion, and lane closeout remain serialized by the merge mutex.
+- Work in your own branch. Look at open pull requests for the same files first.
+- For a separate folder, use the Claude or Codex app's own worktree option. If you create one with
+  `git worktree add`, run `git worktree remove <path>` once its pull request has merged or closed. Git deletes
+  ignored files such as `local.env` with it, so save any you need first. Never add `--force`, and never run
+  `git worktree prune`.
+- Merge rules are in the "Merging" section of `CLAUDE.md`. Lanes, tiers and proof bundles are retired.
 - Prefer OpenAI developer-docs MCP for OpenAI APIs/Codex and Linear MCP for Linear workflows; use repo
   CLI fallbacks only when MCP is unavailable.
 
@@ -61,8 +62,7 @@ pnpm exec tsx --test path/to/file.test.ts
 
 Live DB verification:
 
-- T1 always requires `pnpm test:db`.
-- T2/T3 require it when changed files include migrations, `packages/db/**`, or
+- Run `pnpm test:db` when changed files include migrations, `packages/db/**`, or
   `apps/api/src/**-service.ts`; when uncertain, run it.
 
 ## Architecture boundaries
@@ -103,10 +103,10 @@ Codex does not own general documentation, program/status files, readiness decisi
 proof templates, or tracker/Notion synchronization. Do not edit `docs/**` unless acceptance criteria
 explicitly require a named proof or document. Never widen the issue beyond its acceptance criteria.
 
-## Tier C — stop and report before editing
+## Sensitive paths
 
-These paths require PM plan approval and PM merge approval. If the assigned task does not explicitly
-authorize them, stop with the exact decision needed and leave the tree clean:
+Keep changes here small, test them against a database, and say in the pull request what they affect.
+Paths in `.github/CODEOWNERS` also need Griff before they merge:
 
 - `supabase/migrations/**`
 - `packages/contracts/src/**`
@@ -125,11 +125,9 @@ promotion remain separate concepts; never collapse them.
 
 ## Done when
 
-- `pnpm verify` is green, and `pnpm exec tsx scripts/ci/r-level-check.ts --base origin/main --head HEAD`
-  reports PASS (it applies `docs/05_operations/r1-r5-rules.json`).
+- `pnpm verify` is green.
 - Every changed file is in scope, no test count dropped, and no unjustified `any` cast was added.
-- The PR follows `.github/pull_request_template.md` with the verification and R-level evidence, and
-  carries the issue's tier label (`gh pr edit <PR> --add-label "tier:T#"`).
+- The PR follows `.github/pull_request_template.md`.
 
 Never claim completion with a red gate. Report unrelated baseline debt with evidence rather than fixing
 it, and keep the assigned scope bounded.
