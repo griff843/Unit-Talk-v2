@@ -170,6 +170,22 @@ function sgoPeriodsFor(period: GamePeriod, sportId: string | null): readonly str
   return [{ f3: '1ix3', f7: '1ix7' }[period as string] ?? period];
 }
 
+/** The score before any overtime, as the feed states it and as its two halves add up. */
+function readRegulationScores(
+  eventResult: Pick<SGOEventResult, 'scoredMarkets' | 'regulationScore'>,
+  sportId: string | null,
+): { home: number; away: number }[] {
+  const [first, second] = (['1h', '2h'] as const).map((half) =>
+    resolveTeamScores(eventResult.scoredMarkets, sgoPeriodsFor(half, sportId)),
+  );
+  return [
+    ...(eventResult.regulationScore ? [eventResult.regulationScore] : []),
+    ...(first?.status === 'ok' && second?.status === 'ok'
+      ? [{ home: first.home + second.home, away: first.away + second.away }]
+      : []),
+  ];
+}
+
 /**
  * Both teams' scores in each part of the game that can settle a bet.
  *
@@ -187,20 +203,11 @@ export function resolvePeriodTeamScores(
   if (fullGame.status === 'conflict') return [];
   const read = (period: GamePeriod) =>
     resolveTeamScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
-  const sameAsFullGame = (scores: { home: number; away: number } | null) =>
-    scores === null || fullGame.status !== 'ok'
+  const sameAsFullGame = (scores: { home: number; away: number }) =>
+    fullGame.status !== 'ok'
       ? null
       : scores.home === fullGame.home && scores.away === fullGame.away;
-  const firstHalf = read('1h');
-  const secondHalf = read('2h');
-  const checks = [
-    sameAsFullGame(eventResult.regulationScore ?? null),
-    sameAsFullGame(
-      firstHalf.status === 'ok' && secondHalf.status === 'ok'
-        ? { home: firstHalf.home + secondHalf.home, away: firstHalf.away + secondHalf.away }
-        : null,
-    ),
-  ];
+  const checks = readRegulationScores(eventResult, sportId).map(sameAsFullGame);
   const noOvertime = checks.includes(true) && !checks.includes(false);
 
   return GAME_PERIODS.flatMap((period) => {
@@ -1101,8 +1108,12 @@ export async function resolveAndInsertResults(
     const inDoubt: GradeResultInsertInput[] = [];
     const doubt = (participantId: string | null, marketKey: string, actualValue: number) =>
       inDoubt.push({ eventId: event.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: now });
-    const doubtTeams = (reported: ReportedScores, spreadKey: string, moneylineKey: string) => {
-      for (const { home, away } of possibleScores(reported)) {
+    const doubtTeams = (
+      readings: readonly { home: number; away: number }[],
+      spreadKey: string,
+      moneylineKey: string,
+    ) => {
+      for (const { home, away } of readings) {
         for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
           const participantId = teamIds[side];
           if (!participantId) continue;
@@ -1113,7 +1124,7 @@ export async function resolveAndInsertResults(
     };
     if (teamScores.status === 'conflict') {
       doubtTeams(
-        readReportedScores(eventResult.scoredMarkets, ['game']),
+        possibleScores(readReportedScores(eventResult.scoredMarkets, ['game'])),
         SGO_SPREAD_RESULT_MARKET_KEY,
         SGO_MONEYLINE_RESULT_MARKET_KEY,
       );
@@ -1121,8 +1132,22 @@ export async function resolveAndInsertResults(
     for (const period of GAME_PERIODS) {
       if (periodScores.some((scores) => scores.period === period)) continue;
       const reported = readReportedScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
-      doubtTeams(reported, periodResultKey(period, 'spread'), periodResultKey(period, 'moneyline'));
-      for (const { home, away } of possibleScores(reported)) {
+      const readings = possibleScores(reported);
+      // A result stored before the feed showed overtime. Some sportsbooks add the overtime
+      // points, so the bet stands only when it ends the same way with them.
+      if ((period === '2h' || period === '4q') && teamScores.status === 'ok') {
+        const [plain, ...others] = readings;
+        for (const regulation of plain && others.length === 0
+          ? readRegulationScores(eventResult, sportId)
+          : []) {
+          readings.push({
+            home: plain!.home + teamScores.home - regulation.home,
+            away: plain!.away + teamScores.away - regulation.away,
+          });
+        }
+      }
+      doubtTeams(readings, periodResultKey(period, 'spread'), periodResultKey(period, 'moneyline'));
+      for (const { home, away } of readings) {
         doubt(null, periodResultKey(period, 'total'), home + away);
       }
       for (const total of reported.totals) doubt(null, periodResultKey(period, 'total'), total);

@@ -575,6 +575,31 @@ test('a stored result is reported as changed when later scores contradict it but
   }
 });
 
+test('overtime found later puts a stored second half and fourth quarter in doubt', async () => {
+  const parts = [...part('1h', 50, 50), ...part('2h', 50, 46), ...part('4q', 25, 21)];
+  const { repositories, value, changeRecords } = await storedGame();
+  await resolveAndInsertResults(
+    [{ ...finalResult([...fullGame(100, 96), ...parts]), regulationScore: { home: 100, away: 96 } }],
+    repositories,
+  );
+  assert.equal(await value('2h_spread_margin', 'team-home'), 4);
+  assert.equal((await changeRecords()).length, 0);
+
+  // The feed corrects the final score, not the parts: overtime went 4-10.
+  await resolveAndInsertResults(
+    [{ ...finalResult([...fullGame(104, 106), ...parts]), regulationScore: { home: 100, away: 96 } }],
+    repositories,
+  );
+  const [record] = await changeRecords();
+  const { changes } = record?.details as { changes: Array<{ marketKey: string; participantId: string | null; reported: number }> };
+  const reported = (key: string, team: string | null) =>
+    changes.filter((c) => c.marketKey === key && c.participantId === team).map((c) => c.reported).sort((a, b) => a - b);
+  assert.deepEqual(reported('2h_spread_margin', 'team-home'), [-2, 4]);
+  assert.deepEqual(reported('2h_moneyline_win', 'team-home'), [0, 1]);
+  assert.deepEqual(reported('4q_total_points', null), [46, 60]);
+  assert.deepEqual(reported('1h_total_points', null), [], 'the first half is not affected');
+});
+
 test('baseball: the first half is the first five innings, whichever name SGO uses', async () => {
   for (const name of ['1ix5', '1h']) {
     const { repositories, value } = await storedGame('MLB');
