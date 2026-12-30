@@ -47,7 +47,7 @@ test('secrets are passed as env, never echoed', () => {
   const runStep = steps.find((s) => String(s.name).includes('Run Track A monitor'));
   const env = (runStep?.env as Record<string, string> | undefined) ?? {};
   assert.match(env.SUPABASE_URL ?? '', /secrets\.SUPABASE_URL/);
-  assert.match(env.SUPABASE_SERVICE_ROLE_KEY ?? '', /secrets\.SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(env.SUPABASE_SERVICE_ROLE_KEY ?? '', /secrets\.MONITORING_SUPABASE_SECRET_KEY/);
   assert.match(env.LINEAR_API_TOKEN ?? '', /secrets\.LINEAR_API_TOKEN/);
 
   // No step echoes/prints a secret value.

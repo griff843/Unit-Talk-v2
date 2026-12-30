@@ -5,14 +5,34 @@ on:
     - cron: '0 10 * * *'
   workflow_dispatch:
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   monitor:
     name: Monitor pipeline health
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -31,7 +51,7 @@ jobs:
       - name: Generate pipeline health report
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_DISTRIBUTION_TARGETS: ${{ vars.UNIT_TALK_DISTRIBUTION_TARGETS }}
         run: |
           mkdir -p artifacts

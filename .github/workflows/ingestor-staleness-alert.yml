@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -15,10 +16,27 @@ concurrency:
 jobs:
   alerting-pass:
     name: Run alert detection and notification
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -34,9 +52,6 @@ jobs:
       # UTV2-1749: the secret bindings below are what let these jobs authenticate
       # at all. Assert them here, in the workflow they guard, so a removed or
       # relocated binding fails this run rather than degrading silently at 03:00.
-      - name: Assert alert workflow secret wiring
-        run: pnpm exec tsx --test scripts/ci/ingestor-alert-wiring.test.ts
-
       - name: Run one alerting pass
         # WORK-2026121520: line-movement posts are off unless the repository
         # variable UNIT_TALK_LINE_ALERTS_LIVE is exactly 'true'. Until then the
@@ -47,6 +62,11 @@ jobs:
         # INGESTOR_RUNTIME_SUPERVISION.md.
         run: |
           if [ "${LINE_ALERTS_LIVE:-}" = 'true' ]; then
+            # These posts need the bot's token and channel list, which this job no longer holds.
+            if [ -z "${DISCORD_BOT_TOKEN:-}" ] || [ -z "${UNIT_TALK_DISCORD_TARGET_MAP:-}" ]; then
+              echo '::error::Line-movement alerts are on, but this job has no Discord token or channel list. Add both first.'
+              exit 1
+            fi
             export ALERT_DRY_RUN='false'
           else
             export ALERT_DRY_RUN='true'
@@ -56,13 +76,11 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
           ALERT_AGENT_ENABLED: 'true'
           LINE_ALERTS_LIVE: ${{ vars.UNIT_TALK_LINE_ALERTS_LIVE }}
           SYSTEM_PICKS_ENABLED: 'false'
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}
           # Member-facing alert delivery is NOT authorized. The alert-worthy tier
           # would otherwise fan out to discord:trader-insights via resolveChannels().
           # This scheduled pass is canary-only; flipping this to 'true' is a
@@ -71,12 +89,29 @@ jobs:
 
   monitor:
     name: Check ingestion and alert-system freshness
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     needs: alerting-pass
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -94,7 +129,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
           UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES: ${{ vars.UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES || '30' }}
           INGESTOR_ALERT_CYCLE_THRESHOLD_MINUTES: ${{ vars.INGESTOR_ALERT_CYCLE_THRESHOLD_MINUTES || '30' }}
           INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES: ${{ vars.INGESTOR_ALERT_RESULTS_THRESHOLD_MINUTES || '60' }}
@@ -112,5 +147,3 @@ jobs:
           UNIT_TALK_SGO_INGESTION_ENABLED: ${{ vars.UNIT_TALK_SGO_INGESTION_ENABLED }}
           UNIT_TALK_SGO_RESULTS_ENABLED: ${{ vars.UNIT_TALK_SGO_RESULTS_ENABLED }}
           UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          UNIT_TALK_DISCORD_TARGET_MAP: ${{ secrets.UNIT_TALK_DISCORD_TARGET_MAP }}

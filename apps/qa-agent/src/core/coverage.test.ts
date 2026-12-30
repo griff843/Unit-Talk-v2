@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 import {
   parseRequiredSurfaces,
@@ -15,7 +15,7 @@ import {
 } from './coverage.js';
 import { PERSONA_DIR_ENV } from './auth-state.js';
 import { runSkill } from '../runner.js';
-import { containedEnv, portInUse } from '../fixtures/smart-form.js';
+import { apiLaunch, assertInMemory, containedEnv, portInUse } from '../fixtures/smart-form.js';
 import { unitTalkAdapter } from '../adapters/unit-talk/index.js';
 import { getPersona } from '../personas/index.js';
 import type { QASkill } from './types.js';
@@ -113,6 +113,20 @@ test('the fixture blanks credentials from the shell and from env files', () => {
     OPS_WEBHOOK_URL: '',
     AUTH_SECRET: 'one-time',
   });
+});
+
+test('the fixture starts the API where it can find no env file', () => {
+  // The API falls back to env files in its working directory for any blank value.
+  const { args, cwd } = apiLaunch('/an/empty/dir');
+  assert.equal(cwd, '/an/empty/dir');
+  assert.ok(isAbsolute(args.at(-1) ?? ''));
+});
+
+test('the fixture refuses an API whose data is not in memory', () => {
+  assert.doesNotThrow(() => assertInMemory({ persistenceMode: 'in_memory' }));
+  assert.throws(() => assertInMemory({ persistenceMode: 'database' }), /reported "database"/);
+  assert.throws(() => assertInMemory({}), /reported "undefined"/);
+  assert.throws(() => assertInMemory(null));
 });
 
 test('the fixture notices a port that is already taken', async () => {
