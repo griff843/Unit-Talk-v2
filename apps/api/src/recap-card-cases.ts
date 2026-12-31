@@ -2,12 +2,15 @@
  * WORK-2026121592: recap cards. Loaded by recap-service.test.ts, which CI runs.
  */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   DECEMBER_16,
+  LAYOUT_SAMPLES,
   queuedSample,
   type PickSample,
 } from '@unit-talk/presentation-cards';
@@ -23,6 +26,7 @@ import {
   computeRecapDetail,
   getRecapWindow,
   postRecapSummary,
+  recapMarketLabel,
   recapCardStepLoads,
   recapCardsSettled,
   recapCardsTestHooks,
@@ -937,4 +941,156 @@ test('recap cards: any one of the ten images failing keeps the recap text only, 
     assert.equal(out.posts.length, 1, `${name}: the text is posted`);
     assert.equal(out.patches.length, 0, `${name}: no edit`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Player photos and the best winning play behind the figures
+// ---------------------------------------------------------------------------
+
+const PHOTO_URL = 'https://cdn.nba.com/headshots/nba/latest/1040x760/1628369.png';
+/** One recap through the card step, with a stand-in photo host. Returns every drawn SVG. */
+async function withPhotos(
+  inputs: PickInput[],
+  options: {
+    photo?: () => Promise<Response>;
+    period?: 'daily' | 'weekly';
+    cappers?: Record<string, string>;
+    alter?: (png: Buffer, svg: string) => Buffer;
+  } = {},
+) {
+  const bytes = await readFile(
+    new URL('../../../packages/presentation-cards/assets/fixtures/nba-1628369.png', import.meta.url),
+  );
+  const repositories = world(inputs, options.cappers ? { cappers: options.cappers } : {});
+  const detail = await computeRecapDetail(options.period ?? 'daily', repositories, options.period === 'weekly' ? new Date('2026-12-21T23:30:00.000Z') : NOW);
+  assert.ok(detail);
+  const fake = discord();
+  const lines: Record<string, unknown>[] = [];
+  const svgs: string[] = [];
+  const fetched: string[] = [];
+  const photoCacheDir = await mkdtemp(join(tmpdir(), 'recap-photos-'));
+  resetRecapCardsForTests();
+  try {
+    await addRecapCards({
+      detail,
+      message: { channelId: CHANNEL, messageId: '1000000000000000001', embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } } },
+      repositories,
+      botToken: 'fixture-token',
+      fetchImpl: fake.fetchImpl,
+      photoCacheDir,
+      photoFetchImpl: (async (url: string | URL | Request) => {
+        fetched.push(String(url));
+        return options.photo
+          ? options.photo()
+          : new Response(new Uint8Array(bytes), { headers: { 'content-type': 'image/png' } });
+      }) as typeof fetch,
+      loadCards: async () => {
+        const cards = await import('@unit-talk/presentation-cards');
+        return {
+          ...cards,
+          renderCard: async (...args: Parameters<typeof cards.renderCard>) => {
+            const card = await cards.renderCard(...args);
+            if (!card) return card;
+            svgs.push(card.svg);
+            return { ...card, png: options.alter?.(card.png, card.svg) ?? card.png };
+          },
+        };
+      },
+      log: (line) => lines.push(line),
+    });
+  } finally {
+    await rm(photoCacheDir, { recursive: true, force: true });
+  }
+  return { lines, svgs, fetched, patches: fake.sent.filter((s) => s.method === 'PATCH') };
+}
+const propSample = LAYOUT_SAMPLES.find((sample) => sample.id === 'prop-photo')!;
+/** A won prop with a photo the API confirmed when the pick was submitted. */
+const wonProp = (metadata: Record<string, unknown> = {}): PickInput => ({
+  sample: propSample,
+  result: 'win',
+  stakeUnits: 5,
+  metadata: { thumbnailUrl: PHOTO_URL, thumbnailVerified: true, ...metadata },
+});
+/** Heads are drawn in a circle; the best play's photo is the one image 740 wide. */
+const heads = (svg: string): number => svg.split('clip-path="url(#head)"').length - 1;
+const playerBehind = (svg: string): boolean => /<image [^>]*width="740"/u.test(svg);
+
+test('recap cards: a prop shows its player, and the best winning play is behind the figures', async () => {
+  const out = await withPhotos([...december16(), wonProp(), wonProp()]);
+  assert.equal(out.patches.length, 1);
+  assert.equal(out.svgs.length, 1);
+  assert.equal(heads(out.svgs[0]!), 2);
+  assert.equal(playerBehind(out.svgs[0]!), true);
+  assert.deepEqual(out.fetched, [PHOTO_URL], 'one player is fetched once');
+});
+
+test('recap cards: a losing prop is on its row but never behind the figures', async () => {
+  const out = await withPhotos([...december16(), { ...wonProp(), result: 'loss' }]);
+  assert.equal(heads(out.svgs[0]!), 1);
+  assert.equal(playerBehind(out.svgs[0]!), false);
+});
+
+test('recap cards: a summary has the best play of all cappers behind it, and each card its own', async () => {
+  const cappers = { a: 'Ann', b: 'Bob' };
+  const daily = await withPhotos([...december16('a'), { ...wonProp(), capperId: 'b' }], { cappers });
+  assert.deepEqual(daily.svgs.map(playerBehind), [true, false, false]);
+  assert.deepEqual(daily.svgs.map(heads), [0, 0, 0]);
+  // Bob's only pick fills Bob's card, with the player large.
+  assert.deepEqual(
+    daily.svgs.map((svg) => svg.includes('width="600" height="450"')),
+    [false, true, false],
+  );
+  const weekly = await withPhotos([...december16(), wonProp()], { period: 'weekly' });
+  assert.deepEqual(weekly.svgs.map(playerBehind), [true]);
+});
+
+test('recap cards: a weekly summary still draws when its best play cannot be read', async () => {
+  const out = await withPhotos([...december16(), wonProp({ ticketType: 'parlay' })], { period: 'weekly' });
+  assert.equal(out.patches.length, 1);
+  assert.equal(playerBehind(out.svgs[0]!), false);
+});
+
+test('recap cards: a photo that is unconfirmed, missing or slow gives the logo card, never no card', async () => {
+  const cases: [string, Record<string, unknown>, (() => Promise<Response>) | undefined, number][] = [
+    ['not confirmed', { thumbnailVerified: false }, undefined, 0],
+    ['another player', { participantId: 'player:someone-else' }, undefined, 0],
+    ['another host', { thumbnailUrl: 'https://example.com/a.png' }, undefined, 0],
+    ['not found', {}, async () => new Response('', { status: 404 }), 1],
+    ['never answers', {}, () => new Promise((resolve) => setTimeout(() => resolve(new Response('')), 2_000)), 1],
+  ];
+  // Together, since one waits for its limit; each has its own data and folder.
+  await Promise.all(
+    cases.map(async ([name, metadata, photo, fetches]) => {
+      const out = await withPhotos([...december16(), wonProp(metadata)], photo ? { photo } : {});
+      assert.equal(out.patches.length, 1, name);
+      assert.equal(heads(out.svgs[0]!), 0, name);
+      assert.equal(playerBehind(out.svgs[0]!), false, name);
+      assert.equal(out.fetched.length, fetches, name);
+    }),
+  );
+});
+
+test('recap cards: a card too large with photos is sent without them', async () => {
+  const out = await withPhotos([...december16(), wonProp()], {
+    alter: (png, svg) => (heads(svg) ? Buffer.alloc(800 * 1024 + 1) : png),
+  });
+  assert.equal(out.patches.length, 1);
+  assert.deepEqual(out.svgs.map(heads), [1, 0]);
+  assert.ok(out.patches[0]!.files[0]!.bytes <= 800 * 1024);
+});
+
+test('recap text names the market in words, and keeps part-of-game bets apart', () => {
+  for (const [saved, shown] of [
+    ['player_points_ou', 'player prop'],
+    ['player_prop_ou', 'player prop'],
+    ['goals-all-game-ou', 'player prop'],
+    ['spread', 'spread'],
+    ['game_total_ou', 'game total'],
+    ['game_total', 'game total'],
+    ['team_total_ou', 'team total'],
+    ['moneyline', 'moneyline'],
+    ['1h_spread', '1h spread'],
+    ['player_1q_points_ou', 'player 1q points'],
+  ] as const)
+    assert.equal(recapMarketLabel(saved), shown);
 });

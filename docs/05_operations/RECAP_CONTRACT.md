@@ -2,7 +2,7 @@
 
 **Status:** RATIFIED  
 **Authority:** Runtime (`apps/api/src/recap-service.ts`)  
-**Updated:** 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
+**Updated:** 2026-12-31 (player photos on recap cards, market names in words); 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
 > **Owner decision, 2026-12-16** (GitHub issue #1747): daily at 11:00 AM, weekly on Monday at 6:00 PM, monthly on
 > the 1st at 8:00 PM ET. Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
@@ -148,6 +148,8 @@ Every recap embed (Discord rich embed) must include all of the following:
 | `Sample` (inline) | `N picks over D days` |
 | `Top Play` (full width) | Selection (market), Result, P/L, Capper. Only when the top play is a win (§5) |
 
+The market is always in words, such as `player prop` or `game total`, never the saved internal name.
+
 **Small sample warning:** If `totalPicks < 20`, the Sample field appends: `_Small sample — interpret with caution_`
 
 ---
@@ -244,6 +246,20 @@ check, to stay within 80% of 512 MB.
 Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
 a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
 and results as the text.
+
+**Player photos** (asked for by Griff, 2026-12-31; the look approved on 2026-12-16 had team logos only).
+
+- **On a row:** a player prop shows the player's photo with the team's logo beside it. A team bet shows the logo.
+- **Behind the figures:** the highest winning play of the card, in the Top Play order (§5). A capper card uses that
+  capper's best win, and a summary the best win of the whole recap. A prop shows the player, a team bet the team's
+  logo. A game total, or a card without a win, keeps the Unit Talk mark. It is decoration, so the alt text doesn't name it.
+- **A capper's only pick** fills the card in the pick card's look: the pick is the biggest thing, with the odds, stake,
+  result, units, matchup and capper. A win has the player, or the team's logo, large over the team's color. A loss or
+  push has the Unit Talk mark, with the player or logo small. The record and ROI are in the alt text only.
+- **Which photo:** only the address the API confirmed for exactly that player when the pick was submitted, by the pick
+  card's rule. Only approved hosts are read.
+- **A photo never costs a card.** One that is unconfirmed, missing or over 1.5 seconds, or past 12 seconds for the whole
+  recap, gives the team logo. A card that can't be used with photos, or is over 800 KB, is drawn again without them.
 
 **Order, all or nothing.**
 

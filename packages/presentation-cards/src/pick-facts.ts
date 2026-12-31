@@ -34,6 +34,11 @@ export interface TeamReads {
   };
 }
 
+/** NBA's grey stand-in for a player without a photo, by the file as downloaded. */
+export const STAND_IN_PHOTO_SHA256: readonly string[] = [
+  'e366885fc4212e3a4100f49ed48ad866fd05b32e2d25898c2c24205e789e2632',
+];
+
 type Json = Record<string, unknown>;
 const isRecord = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -284,4 +289,15 @@ export async function findTeams(
   // The id decides. The saved name can only veto it, never choose a team.
   const named = !team || prop || ` ${comparable(facts.name)} `.includes(` ${comparable(team.brand.nickname)} `);
   return { ...sides, team: named ? team : null };
+}
+
+/** The address the API confirmed for exactly this prop's player, or null. */
+export function confirmedPhoto(outbox: QueuedPick): { participantId: string; url: string } | null {
+  const metadata = record(record(outbox.payload)['metadata']);
+  const playerId = idOf(checkedResolution(outbox)?.['player']),
+    savedId = knownText(metadata['participantId']) ?? knownText(metadata['playerId']),
+    url = knownText(metadata['thumbnailUrl']);
+  return metadata['thumbnailVerified'] === true && url && playerId && savedId === playerId
+    ? { participantId: playerId, url }
+    : null;
 }

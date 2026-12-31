@@ -1,4 +1,6 @@
+import sharp from 'sharp';
 import { parseRightsPolicy } from './art-rights.js';
+import type { CachedArt } from './asset.js';
 import { emblem } from './brand.js';
 import {
   betLabel,
@@ -6,11 +8,12 @@ import {
   glow,
   oddsLabel,
   picture,
+  preparePhoto,
   stakeLabel,
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.0.0';
+export const RECAP_CARD_VERSION = '1.1.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -24,6 +27,53 @@ export interface RecapCardResult {
 }
 export interface RecapCardRow extends RecapCardResult {
   view: OfficialPickView;
+  /** The prop player's confirmed photo. Without one the row shows the team logo. */
+  photo?: RecapPhoto;
+}
+/** One player's photo, cut twice: the head for a row, and the whole picture for the background. */
+export interface RecapPhoto {
+  head: string;
+  full: string;
+  /** True when the photo has a solid background, so it can't stand free behind the text. */
+  framed: boolean;
+}
+/** The best winning play, drawn faded behind the figures: the player, or else the team's logo. */
+export type RecapBackdrop = Pick<RecapCardRow, 'view' | 'photo'>;
+const HEAD_SIDE = 136;
+/** Cuts a confirmed photo for a recap card. Null means: show the team logo. */
+export async function prepareRecapPhoto(
+  art: CachedArt | undefined,
+  participantId: string,
+  context: TemplateContext,
+): Promise<RecapPhoto | null> {
+  const photo = await preparePhoto(art, participantId, context);
+  if (!photo) return null;
+  try {
+    const bytes = Buffer.from(
+      photo.dataUri.slice(photo.dataUri.indexOf(',') + 1),
+      'base64',
+    );
+    const { width = 0, height = 0 } = await sharp(bytes).metadata();
+    // The head is in the upper middle of a league photo, above the shoulders.
+    const side = Math.min(width, Math.round(height * 0.84));
+    const head = await sharp(bytes)
+      .extract({
+        left: Math.floor((width - side) / 2),
+        top: 0,
+        width: side,
+        height: side,
+      })
+      .resize(HEAD_SIDE, HEAD_SIDE)
+      .png()
+      .toBuffer();
+    return {
+      head: `data:image/png;base64,${head.toString('base64')}`,
+      full: photo.dataUri,
+      framed: photo.framed,
+    };
+  } catch {
+    return null;
+  }
 }
 export interface RecapCardHead {
   period: RecapCardPeriod;
@@ -103,6 +153,17 @@ function altText(head: string, lines: readonly string[]): string {
   return full.length <= 1024 ? full : head.slice(0, 1024);
 }
 
+/** Decoration only: it sits behind everything and is not a layout box. */
+function behind(height: number, backdrop?: RecapBackdrop): string {
+  const photo = backdrop?.photo,
+    logo = backdrop?.view.team?.logo;
+  const shade = `<rect width="1200" height="${height}" fill="url(#shade)"/>`;
+  if (photo && !photo.framed)
+    return `<image href="${photo.full}" x="-22" y="${height - 555}" width="740" height="555" opacity=".55" preserveAspectRatio="xMidYMax meet"/>${shade}`;
+  if (logo) return picture(logo, -30, height - 590, 560, 0.16) + shade;
+  return `<g opacity=".07">${emblem(60, height - 330, 330)}</g>`;
+}
+
 function shell(
   d: Drawing,
   height: number,
@@ -110,9 +171,10 @@ function shell(
   name: string,
   totals: RecapCardTotals,
   page?: string,
+  backdrop?: RecapBackdrop,
 ): string {
   let b =
-    `<rect width="1200" height="${height}" fill="url(#g)"/><g opacity=".07">${emblem(60, height - 330, 330)}</g>` +
+    `<rect width="1200" height="${height}" fill="url(#g)"/>${behind(height, backdrop)}` +
     emblem(56, 40, 34) +
     d.text('brand', 122, 64, 'UNIT TALK', {
       size: 19,
@@ -178,7 +240,7 @@ function finish(
 ): Card | null {
   if (d.cut) return null;
   return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}" viewBox="0 0 1200 ${height}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${glow('g', GOLD, 260, 330, 620, 0.22)}<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient></defs><rect width="1200" height="${height}" fill="${BLACK}"/>${body}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}" viewBox="0 0 1200 ${height}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${glow('g', GOLD, 260, 330, 620, 0.22)}<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient><linearGradient id="shade" x1="0" x2="1"><stop offset="0" stop-color="${BLACK}" stop-opacity=".55"/><stop offset=".3" stop-color="${BLACK}" stop-opacity=".2"/><stop offset=".5" stop-color="${BLACK}" stop-opacity=".8"/><stop offset=".6" stop-color="${BLACK}" stop-opacity="1"/></linearGradient><clipPath id="head" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs><rect width="1200" height="${height}" fill="${BLACK}"/>${body}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
     width: 1200,
     height,
     altText: alt,
@@ -207,6 +269,121 @@ function rowBet(p: OfficialPickView): string | null {
   return [subject, bet, p.period].filter(Boolean).join(' ');
 }
 
+/**
+ * A capper's only pick, in the pick card's look: the pick is the biggest thing, with its result
+ * below. A win has the player, or the team's logo, large behind it. Anything else has the plain
+ * mark, with the player or logo small.
+ */
+function onlyPickCard(
+  capper: string,
+  row: RecapCardRow,
+  bet: string,
+  head: RecapCardHead,
+  alt: string,
+  context: TemplateContext,
+): Card | null {
+  const p = row.view,
+    { away, home, team } = p as OfficialPickView & Required<Pick<OfficialPickView, 'away' | 'home'>>,
+    d = new Drawing(),
+    won = row.result === 'win',
+    hero = won ? team : undefined,
+    prop = p.market === 'player-prop',
+    color = RESULT_COLORS[row.result];
+  const placed = (id: string, href: string | undefined, x: number, y: number, side: number): string => {
+    if (!href) return '';
+    d.boxes.push({ id, x, y, width: side, height: side });
+    return picture(href, x, y, side);
+  };
+  let b =
+    '<rect width="1200" height="675" fill="url(#play)"/>' +
+    (hero?.logo ? picture(hero.logo, 600, -60, 700, 0.18) : `<g opacity=".08">${emblem(700, 150, 360)}</g>`) +
+    '<rect width="1200" height="675" fill="url(#fade)"/>' +
+    emblem(56, 40, 34) +
+    d.text('brand', 122, 64, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19 }).svg;
+  const eyebrow = d.text('title', 76, 152, title(head.period), {
+    size: 28,
+    weight: 600,
+    tracking: 0.14,
+    fill: GOLD,
+  });
+  b +=
+    `<rect x="56" y="126" width="6" height="32" fill="${GOLD}"/>` +
+    eyebrow.svg +
+    d.text('date', 76 + eyebrow.width + 14, 152, head.date.toUpperCase(), {
+      size: 28,
+      weight: 600,
+      fill: DATE,
+      tracking: 0.04,
+    }).svg;
+  // The pick itself. A photo with a solid background is drawn in a frame.
+  const words = p.name.trim().split(/\s+/u);
+  const [top, big, line] = prop
+    ? [words.length > 1 ? words[0]! : '', words.length > 1 ? words.slice(1).join(' ') : p.name, bet]
+    : team
+      ? [team.city, team.nickname, [p.market === 'moneyline' ? 'Moneyline' : betLabel(p), p.period].filter(Boolean).join(' ')]
+      : ['', bet, ''];
+  if (top) b += d.text('top0', 54, 232, top.toUpperCase(), { size: 70, width: 540, weight: 600, fill: SOFT }).svg;
+  const name = big.toUpperCase();
+  const main = d.text(
+    'name0',
+    50,
+    (size) => Math.round(Math.max(306 + size * 0.4, name.normalize('NFD') === name ? 0 : 244 + size * 0.93)),
+    name,
+    { size: 150, width: 540, floor: 48 },
+  );
+  b += main.svg;
+  if (line)
+    b += d.text('bet0', 54, main.y + 84, line.toUpperCase(), { size: 70, width: 540, floor: 30, fill: 'url(#gold)' }).svg;
+  b += d.text('meta0', 56, 522, [oddsLabel(p.odds), stakeLabel(p.stakeUnits)].join('\u00a0\u00a0·\u00a0\u00a0'), {
+    size: 32,
+    weight: 600,
+    fill: DATE,
+  }).svg;
+  if (won && row.photo) {
+    if (row.photo.framed) {
+      d.boxes.push({ id: 'photo0', x: 762, y: 126, width: 380, height: 395 });
+      b += `<image href="${row.photo.full}" x="762" y="126" width="380" height="395"/><rect x="762" y="126" width="380" height="395" fill="none" stroke="${GOLD}" stroke-width="4"/>`;
+    } else {
+      d.boxes.push({ id: 'photo0', x: 600, y: 95, width: 600, height: 450 });
+      b += `<image href="${row.photo.full}" x="600" y="95" width="600" height="450" preserveAspectRatio="xMidYMax meet"/>`;
+    }
+  } else if (row.photo) {
+    d.boxes.push({ id: 'photo0', x: 790, y: 190, width: 280, height: 280 });
+    b +=
+      `<circle cx="930" cy="330" r="140" fill="${team?.color ?? '#3A3C42'}"/>` +
+      `<image href="${row.photo.full}" x="790" y="190" width="280" height="280" preserveAspectRatio="xMidYMin slice" clip-path="url(#head)"/>`;
+    if (team?.logo) b += `<circle cx="1034" cy="434" r="44" fill="${BLACK}"/>` + picture(team.logo, 1002, 402, 64);
+  } else if (team) b += won ? placed('logo0', team.logo, 742, 138, 400) : placed('logo0', team.logo, 790, 190, 280);
+  else b += placed('away0', away.logo, 660, 220, 220) + placed('home0', home.logo, 920, 220, 220);
+  // The result.
+  b += `<rect x="0" y="545" width="1200" height="130" fill="#000" fill-opacity=".55"/><rect x="0" y="545" width="1200" height="3" fill="${color}"/>`;
+  const label = (id: string, x: number, value: string, end = false): string =>
+    d.text(`${id}-label`, x, 585, value, {
+      size: 19,
+      weight: 600,
+      fill: MUTE,
+      ...(end ? { anchor: 'end' as const } : {}),
+    }).svg;
+  const gameX = away.logo ? 578 : 520,
+    game = d.text('game0', gameX, 637, `${away.code} @ ${home.code}`, { size: 42, width: 230, floor: 24 });
+  b +=
+    label('result0', 56, 'RESULT') +
+    d.text('result0', 56, 642, row.result.toUpperCase(), { size: 60, width: 168, floor: 30, fill: color }).svg +
+    label('units0', 236, 'UNITS') +
+    d.text('units0', 236, 642, shortUnits(row.units), { size: 60, width: 236, floor: 30, fill: color }).svg +
+    '<rect x="490" y="572" width="1" height="76" fill="#3A3C42"/>' +
+    label('game0', 520, 'MATCHUP') +
+    placed('away-small', away.logo, 516, 596, 52) +
+    game.svg +
+    placed('home-small', home.logo, gameX + game.width + 10, 596, 52) +
+    label('name', 1144, 'CAPPER', true) +
+    d.text('name', 1144, 637, capper, { size: 36, width: 250, floor: 16, weight: 600, anchor: 'end' }).svg;
+  const defs =
+    glow('play', hero?.color ?? GOLD, 900, 330, 640, hero ? 1 : 0.28) +
+    `<linearGradient id="fade" x1="0" x2="1"><stop offset="0" stop-color="${BLACK}" stop-opacity=".96"/><stop offset=".62" stop-color="${BLACK}" stop-opacity="0"/></linearGradient>`;
+  return finish(d, 675, `<defs>${defs}</defs>${b}`, alt, context);
+}
+
 /** One capper's picks. `all` holds every pick of the capper, so each card shows the full totals. */
 export function recapCapperCard(
   capper: string,
@@ -215,6 +392,7 @@ export function recapCapperCard(
   context: TemplateContext,
   all: readonly RecapCardRow[] = rows,
   page?: string,
+  backdrop?: RecapBackdrop,
 ): Card | null {
   parseRightsPolicy(context?.rightsPolicy);
   if (
@@ -227,14 +405,23 @@ export function recapCapperCard(
   const d = new Drawing(),
     height = Math.max(675, 200 + rows.length * ROW_STEP + 30),
     totals = recapTotals(all);
-  let b = shell(d, height, head, capper, totals, page);
+  let b = shell(d, height, head, capper, totals, page, backdrop);
   const said: string[] = [];
+  const intro = `${title(head.period)}, ${head.date}. ${capper}: ${spoken(totals)}.${page ? ` ${page}.` : ''}`;
   for (const [i, row] of rows.entries()) {
     const p = row.view,
       y = 190 + i * ROW_STEP,
       color = RESULT_COLORS[row.result],
       bet = rowBet(p);
     if (!p.away || !p.home || !bet) return null;
+    const game = `${p.away.code} @ ${p.home.code}`,
+      price = `${oddsLabel(p.odds)}`,
+      stake = stakeLabel(p.stakeUnits);
+    said.push(
+      `${row.result[0]!.toUpperCase()}${row.result.slice(1)}: ${p.market === 'player-prop' ? `${p.name} ` : ''}${bet}, ${game}, ${price}, ${stake}, ${shortUnits(row.units)}.`,
+    );
+    if (all.length === 1)
+      return onlyPickCard(capper, row, bet, head, altText(intro, said), context);
     b += rowBox(y, color);
     const logo = (id: string, href: string | undefined, x: number, side: number): void => {
       if (!href) return;
@@ -242,14 +429,20 @@ export function recapCapperCard(
       d.boxes.push({ id: `${id}${i}`, x, y: top, width: side, height: side });
       b += picture(href, x, top, side);
     };
-    if (p.team) logo('logo', p.team.logo, 530, 52);
+    if (row.photo) {
+      d.boxes.push({ id: `photo${i}`, x: 522, y: y + 4, width: 68, height: 68 });
+      b +=
+        `<circle cx="556" cy="${y + 38}" r="34" fill="${p.team?.color ?? '#3A3C42'}"/>` +
+        `<image href="${row.photo.head}" x="522" y="${y + 4}" width="68" height="68" clip-path="url(#head)"/>`;
+      if (p.team?.logo)
+        b +=
+          `<circle cx="585" cy="${y + 60}" r="15" fill="${BLACK}"/>` +
+          picture(p.team.logo, 574, y + 49, 22);
+    } else if (p.team) logo('logo', p.team.logo, 530, 52);
     else {
       logo('away', p.away.logo, 518, 42);
       logo('home', p.home.logo, 562, 42);
     }
-    const game = `${p.away.code} @ ${p.home.code}`,
-      price = `${oddsLabel(p.odds)}`,
-      stake = stakeLabel(p.stakeUnits);
     const meta = [game, price, stake].join('\u00a0\u00a0·\u00a0\u00a0');
     if (p.market === 'player-prop')
       b +=
@@ -298,11 +491,7 @@ export function recapCapperCard(
         floor: 20,
         anchor: 'end',
       }).svg;
-    said.push(
-      `${row.result[0]!.toUpperCase()}${row.result.slice(1)}: ${p.market === 'player-prop' ? `${p.name} ` : ''}${bet}, ${game}, ${price}, ${stake}, ${shortUnits(row.units)}.`,
-    );
   }
-  const intro = `${title(head.period)}, ${head.date}. ${capper}: ${spoken(totals)}.${page ? ` ${page}.` : ''}`;
   return finish(d, height, b, altText(intro, said), context);
 }
 
@@ -324,6 +513,7 @@ export function recapSummaryCard(
   cappers: readonly RecapCapperTotals[],
   head: RecapCardHead,
   context: TemplateContext,
+  backdrop?: RecapBackdrop,
 ): Card | null {
   parseRightsPolicy(context?.rightsPolicy);
   const results = cappers.flatMap((capper) => capper.results);
@@ -337,7 +527,7 @@ export function recapSummaryCard(
   const d = new Drawing(),
     height = Math.max(675, 236 + cappers.length * ROW_STEP + 30),
     totals = recapTotals(results);
-  let b = shell(d, height, head, 'All cappers', totals);
+  let b = shell(d, height, head, 'All cappers', totals, undefined, backdrop);
   for (const [x, label, anchor] of [
     [524, 'CAPPER', undefined],
     [796, 'RECORD', 'middle'],
