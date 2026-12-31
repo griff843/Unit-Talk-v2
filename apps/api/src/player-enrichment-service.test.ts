@@ -232,6 +232,25 @@ test('all sports require a unique normalized full identity, including symmetric 
   }
 });
 
+test('a suffix only one side has is the same player on the same team only', async (t) => {
+  const roster = (...rows: [number, string, string, string][]) =>
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ items: rows.map(([id, displayName, team, name]) => ({
+      id: String(id), displayName, team: { id: '1', displayName: `${team} ${name}`, name }, league: 'NFL' })) }));
+  const find = (name: string, teamId: string | null = 'BALTIMORE_RAVENS_NFL') => resolveHeadshotUrl(name, 'NFL', null, { teamId });
+  roster([1, 'Darius Acuff Jr.', 'Baltimore', 'Ravens']);
+  assert.match((await find('Darius Acuff'))!, /\/1\.png/);
+  assert.equal(await find('Darius Acuff', null), null, 'no team to compare');
+  assert.equal(await find('Darius Acuff', 'BUFFALO_BILLS_NFL'), null, 'another team');
+  assert.equal(await find('Darius Acuff Sr.'), null, 'a different suffix');
+  assert.equal(await find('Acuff'), null, 'one word');
+  roster([1, 'Darius Acuff', 'Baltimore', 'Ravens']);
+  assert.match((await find('Darius Acuff Jr.'))!, /\/1\.png/);
+  roster([1, 'Darius Acuff Jr.', 'Baltimore', 'Ravens'], [2, 'Darius Acuff III', 'Baltimore', 'Ravens']);
+  assert.equal(await find('Darius Acuff'), null, 'two on the team');
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [{ id: '1', displayName: 'Darius Acuff Jr.' }] }));
+  assert.equal(await find('Darius Acuff'), null, 'the other side names no team');
+});
+
 test('NFL selects the unique identity after an unrelated first hit and refuses duplicate exact hits', async (t) => {
   let items = [{ id: '1', displayName: 'Unrelated Player' }, { id: '2', displayName: 'Josh Allen' }];
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items }));

@@ -308,7 +308,9 @@ export async function findTeams(
 
   const prop = facts.market === 'player-prop';
   const pickedId = prop
-    ? idOf(resolution?.['player']) && idOf(resolution?.['team'])
+    ? // The form can leave the team empty. The player's own team was checked with the player.
+      idOf(resolution?.['player']) &&
+      (idOf(resolution?.['team']) ?? knownText(record(resolution?.['player'])['teamId']))
     : (idOf(resolution?.['team']) ?? knownText(metadata['teamId']));
   const picked = pickedId ? await readTeam(pickedId) : null;
   const team = [sides.away, sides.home].find((side) => side.participantId === picked?.participantId) ?? null;

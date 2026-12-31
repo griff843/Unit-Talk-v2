@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { DECEMBER_16, queuedSample } from './official-pick-samples.js';
+import { DECEMBER_16, LAYOUT_SAMPLES, queuedSample } from './official-pick-samples.js';
 import { NoCard, findTeams, readPickFacts, type TeamReads } from './pick-facts.js';
 import { loadTeam } from './team-logos.js';
 
 type Json = Record<string, unknown>;
 const sample = (id: string): Json => {
-  const found = DECEMBER_16.find((s) => s.id === id);
+  const found = [...DECEMBER_16, ...LAYOUT_SAMPLES].find((s) => s.id === id);
   assert.ok(found, id);
   return queuedSample(found);
 };
@@ -91,6 +91,18 @@ const teams = async (payload: Json, event: Json | null = null, known = true) => 
   );
   return found && `${found.away.brand.code} ${found.home.brand.code} ${found.team?.brand.code ?? '-'}`;
 };
+
+test("pick facts: a prop saved without a team gets the player's own checked team", async () => {
+  const prop = sample('prop-photo');
+  const resolution = (prop['metadata'] as Json)['participantResolution'] as Json;
+  const withTeam = (team: unknown, teamId?: unknown) =>
+    withMeta(prop, {
+      participantResolution: { ...resolution, team, player: { ...(resolution['player'] as Json), teamId } },
+    });
+  const own = (resolution['team'] as Json)['participantId'];
+  assert.equal(await teams(withTeam(null, own)), await teams(prop));
+  assert.match((await teams(withTeam(null)))!, / -$/u);
+});
 
 test('pick facts: teams come from ids the server checked, then the event, else are unknown', async () => {
   const ml = sample('warriors-ml');
