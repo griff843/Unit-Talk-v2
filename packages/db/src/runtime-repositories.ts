@@ -9607,6 +9607,35 @@ const CURRENT_OFFER_PAGE_LIMIT = 1000;
 /** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
 const CURRENT_OFFER_MAX_PAGES = 10;
 const CURRENT_OFFER_ALIAS_CHUNK = 100;
+/**
+ * How far a price may fall behind the newest one of its game and kind. A collection gives every
+ * price it saves one time, so a price that falls behind was not in the later replies: the book
+ * withdrew it. A poll takes about 10 minutes. This allows for one poll that skipped the price
+ * and one that is still being saved.
+ */
+const LEFT_BEHIND_MS = 25 * 60 * 1000;
+
+/**
+ * If collection stops, every price ages together and none is dropped here. At peak hours the
+ * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), and
+ * a consensus price (no book) comes with every reply. A newer one of either says nothing about
+ * the other books, so those are judged only against each other.
+ */
+function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
+  const isInEveryPoll = (row: CurrentOfferRow) =>
+    row.bookmaker_key === 'pinnacle' || row.bookmaker_key === null;
+  let newest = Number.NEGATIVE_INFINITY;
+  let newestOfOthers = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
+    const at = Date.parse(row.snapshot_at);
+    if (at > newest) newest = at;
+    if (!isInEveryPoll(row) && at > newestOfOthers) newestOfOthers = at;
+  }
+  return rows.filter(
+    (row) =>
+      (isInEveryPoll(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
+  );
+}
 
 /**
  * Every current offer of one event, a page at a time. Pages follow the primary key,
@@ -9681,7 +9710,10 @@ export async function fetchCurrentEventOffers(
       .filter((value): value is string => value !== null)
       .sort()
       .at(-1) ?? null;
-  const fresh = all.filter(
+  const fresh = [
+    ...withoutLeftBehind(gameLevel.rows),
+    ...withoutLeftBehind(playerProps.rows),
+  ].filter(
     (row) =>
       typeof row.snapshot_at === 'string' &&
       Date.parse(row.snapshot_at) >= Date.parse(recentSince),
