@@ -3,6 +3,7 @@
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
+import { SignedNumberInput } from '@/components/SignedNumberInput';
 import { Spinner } from '@/components/ui/spinner';
 import { betFormSchema, type BetFormValues } from '@/lib/form-schema';
 import { calcPayout, buildSelectionString } from '@/lib/form-utils';
@@ -10,6 +11,15 @@ import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
 import { getMarketTypeLabel, type MarketTypeId } from '@/lib/market-types';
 import type { LegSummary } from '@/lib/bet-slip';
 import { ParticipantArtwork, type ParticipantArtworkProps } from './ParticipantArtwork';
+
+export interface ParlayPanelProps {
+  odds: number | null;
+  units: number;
+  /** Why the slip can't be sent as it is. */
+  problem: string | null;
+  sportsbookOdds: number | string | undefined;
+  onSportsbookOddsChange: (value: number | string | undefined) => void;
+}
 
 interface BetSlipPanelProps {
   artwork?: ParticipantArtworkProps;
@@ -37,8 +47,8 @@ interface BetSlipPanelProps {
    * leg instead of leaving it pointing at whatever row moved into that slot.
    */
   legRefusals?: Readonly<Record<string, string>>;
-  /** Why a multi-leg slip cannot be submitted today. Null when it can. */
-  multiLegRefusal?: string | null;
+  /** Present once the slip holds a leg. The button then sends the slip, not the form. */
+  parlay?: ParlayPanelProps | null;
   /**
    * WORK-2026110802: set when the player is a manual entry the reference data
    * search did not match (identity unverified, not proved absent). The slip then
@@ -61,12 +71,7 @@ function formatOdds(odds: number) {
   return odds > 0 ? `+${odds}` : String(odds);
 }
 
-/**
- * The committed legs. Deliberately shows each leg's own price and nothing
- * combined: a parlay's combined price is defined once, in @unit-talk/contracts
- * (priceParlay, UTV2-1906). A second copy here is how a displayed price and a
- * persisted price drift apart.
- */
+/** The committed legs, each at its own price. The parlay's price is shown once, below them. */
 function SlipLegList({
   legs,
   onRemoveLeg,
@@ -108,7 +113,7 @@ function SlipLegList({
                   {leg.sport} · {leg.marketLabel} · {leg.eventName}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {formatOdds(leg.odds)} · {leg.units}u{leg.sportsbook ? ` · ${leg.sportsbook}` : ''}
+                  {formatOdds(leg.odds)}{leg.sportsbook ? ` · ${leg.sportsbook}` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -162,6 +167,37 @@ function SlipLegList({
   );
 }
 
+function ParlayTerms({ odds, units, problem, sportsbookOdds, onSportsbookOddsChange }: ParlayPanelProps) {
+  const profit = odds === null ? null : calcPayout(units, odds);
+  return (
+    <div className="space-y-2.5" data-testid="parlay-terms">
+      <LineItem label="Parlay odds" value={odds === null ? null : formatOdds(odds)} />
+      <LineItem label="Units" value={`${units}u for the whole parlay`} />
+      <LineItem label="Est. Profit" value={profit === null ? null : `+${profit.toFixed(2)}u`} />
+      <label className="block space-y-1 text-xs text-muted-foreground">
+        <span>Sportsbook’s combined odds (optional unless two legs are on one game)</span>
+        <SignedNumberInput
+          integerOnly
+          placeholder="e.g. +264"
+          value={sportsbookOdds ?? ''}
+          onValueChange={onSportsbookOddsChange}
+        />
+      </label>
+      {problem && (
+        <p
+          className="rounded-xl border border-dashed border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+          data-testid="parlay-problem"
+        >
+          {problem}
+        </p>
+      )}
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Only the legs listed here are sent. Set the units and Track Only in the form.
+      </p>
+    </div>
+  );
+}
+
 export function BetSlipPanel({
   artwork,
   values,
@@ -173,18 +209,19 @@ export function BetSlipPanel({
   onMoveLeg,
   slipRefusal = null,
   legRefusals = {},
-  multiLegRefusal = null,
+  parlay = null,
   manualPlayerName = null,
 }: BetSlipPanelProps) {
   const marketLabel = values.marketType ? getMarketTypeLabel(values.marketType as MarketTypeId) : null;
   const selection = values.marketType && values.sport
     ? buildSelectionString(values as BetFormValues)
     : null;
-  const payout = values.units && values.odds
+  const payout = !parlay && values.units && values.odds
     ? calcPayout(values.units, values.odds)
     : null;
 
-  const hasMinimum = !!(values.sport && values.marketType);
+  // Once the slip holds a leg, the panel describes the slip and not the leg being typed.
+  const hasMinimum = !parlay && !!(values.sport && values.marketType);
   const validation = betFormSchema.safeParse(values);
   const labels: Record<string, string> = {
     sport: 'Sport', marketType: 'Market', eventName: 'Matchup or event',
@@ -213,7 +250,7 @@ export function BetSlipPanel({
             )}
           </div>
 
-          {hasMinimum && legs.length === 0 && artwork && <ParticipantArtwork {...artwork} />}
+          {hasMinimum && artwork && <ParticipantArtwork {...artwork} />}
 
           {legs.length > 0 && (
             <>
@@ -237,14 +274,7 @@ export function BetSlipPanel({
             </p>
           )}
 
-          {multiLegRefusal && (
-            <p
-              className="rounded-xl border border-dashed border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground"
-              data-testid="multi-leg-refusal"
-            >
-              {multiLegRefusal}
-            </p>
-          )}
+          {parlay && <ParlayTerms {...parlay} />}
 
           {hasMinimum && <Separator className="bg-border/50" />}
 
@@ -278,7 +308,7 @@ export function BetSlipPanel({
             </>
           )}
 
-          {remaining.length > 0 && (
+          {!parlay && remaining.length > 0 && (
             <div className="rounded-xl border border-dashed border-border p-4" data-testid="incomplete-slip">
               <p className="text-sm font-semibold text-foreground">{hasMinimum ? 'A few details to go' : 'Your edge starts here'}</p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -287,7 +317,7 @@ export function BetSlipPanel({
             </div>
           )}
 
-          {manualPlayerName && (
+          {!parlay && manualPlayerName && (
             <p
               className="rounded-lg border border-dashed border-border px-3 py-2.5 text-xs leading-relaxed text-muted-foreground"
               data-testid="slip-manual-player"
@@ -306,7 +336,7 @@ export function BetSlipPanel({
             data-testid="smart-form-submit-button"
             type="submit"
             onClick={onSubmit}
-            disabled={isSubmitting || !values.sport || submissionBlocked}
+            disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
             className="hidden lg:flex w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold py-5"
           >
             {isSubmitting ? (
@@ -315,7 +345,7 @@ export function BetSlipPanel({
                 Submitting…
               </>
             ) : (
-              <span className="submit-label">Submit Pick <span aria-hidden="true">↗</span></span>
+              <span className="submit-label">{parlay ? 'Submit Parlay' : 'Submit Pick'} <span aria-hidden="true">↗</span></span>
             )}
           </Button>
         </div>
@@ -351,7 +381,11 @@ export function BetSlipPanel({
                 )}
               </>
             ) : (
-              <p className="text-xs text-muted-foreground">{values.sport ? 'Choose your market' : 'Choose a sport to start'}</p>
+              <p className="text-xs text-muted-foreground">
+                {parlay
+                  ? parlay.odds === null ? 'Not ready to send' : `Parlay ${formatOdds(parlay.odds)} · ${parlay.units}u`
+                  : values.sport ? 'Choose your market' : 'Choose a sport to start'}
+              </p>
             )}
           </div>
           {payout !== null && (
@@ -361,7 +395,7 @@ export function BetSlipPanel({
             data-testid="smart-form-submit-button"
             type="submit"
             onClick={onSubmit}
-            disabled={isSubmitting || !values.sport || submissionBlocked}
+            disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
             size="sm"
             className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shrink-0"
           >

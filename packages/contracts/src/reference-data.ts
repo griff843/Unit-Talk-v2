@@ -257,7 +257,7 @@ export const V1_REFERENCE_DATA: ReferenceDataCatalog = {
   ],
   ticketTypes: [
     { id: 'single', name: 'Single', enabled: true },
-    { id: 'parlay', name: 'Parlay', enabled: false },
+    { id: 'parlay', name: 'Parlay', enabled: true },
     { id: 'teaser', name: 'Teaser', enabled: false },
     { id: 'round-robin', name: 'Round Robin', enabled: false },
     { id: 'future', name: 'Future', enabled: false },

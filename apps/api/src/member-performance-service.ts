@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   readHumanCapperDeliveryAuthorization,
   readPinnedDeliveryDestination,
+  readSettledOdds,
   readSmartFormDistributionMode,
   isMemberVisibleDeliveryAudience,
 } from '@unit-talk/contracts';
@@ -315,7 +316,10 @@ async function readSnapshot(repositories: RepositoryBundle) {
         capperId: capper.id,
         capperName: capper.display_name,
         sport: pick.sport_id,
-        odds: pick.odds,
+        odds: readSettledOdds(
+          settlements.find((row) => row.id === settlement.id)?.payload,
+          pick.odds,
+        ),
         stakeUnits: pick.stake_units,
         settlement,
       };
@@ -426,7 +430,7 @@ export async function getCapperRecap(
           result,
           corrected: replaced.corrected,
           previousResult: recapResult(replaced.previousResult),
-          profitLossUnits: recapProfitLoss(result, pick.stake_units, pick.odds),
+          profitLossUnits: recapProfitLoss(result, pick.stake_units, performance.odds),
           clvPercent: null,
           stakeUnits: pick.stake_units,
           settledAt: settlement.settled_at,

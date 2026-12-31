@@ -95,6 +95,7 @@ export async function settlePick(
       settledBy: operatorActor,
       operatorGradingContext: resolved.context,
       ...(notes ? { notes } : {}),
+      ...(attestation.settledOdds === undefined ? {} : { settledOdds: attestation.settledOdds }),
     }),
   });
 

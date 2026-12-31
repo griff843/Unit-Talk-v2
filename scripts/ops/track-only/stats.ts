@@ -246,6 +246,8 @@ export interface StatsSourceReport {
     rows: number;
     result: string | null;
     stakeUnits: number | null;
+    /** Overrides the pick's odds: a parlay with a dropped leg pays a smaller price. */
+    paidOdds?: number | null;
     /**
      * Why `resolveEffectiveSettlement` refused, when it did. Non-null means the
      * rows exist but no single effective settlement can be named -- e.g. an
@@ -264,7 +266,7 @@ export function toStatsInput(report: StatsSourceReport): AttributedStatsInputPic
   return {
     pickId: report.pickId,
     capperId: report.capperId,
-    odds: report.odds,
+    odds: report.settlement.paidOdds ?? report.odds,
     stakeUnits: report.stakeUnits,
     // `rows === 0` is the pending test, NOT `result === null`. A settlement row that
     // exists with a null result is a settlement in progress; both land in `pending`,

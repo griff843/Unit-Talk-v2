@@ -130,6 +130,9 @@ import type {
   SettlementRepository,
   SettlePickAtomicInput,
   SettlePickAtomicResult,
+  ParlaySubmissionAtomicInput,
+  PickLegInput,
+  PickLegRepository,
   SubmissionAtomicInput,
   SubmissionAtomicResult,
   TransitionPickLifecycleAtomicInput,
@@ -174,6 +177,7 @@ import type {
   ParticipantRow,
   SystemRunRecord,
   OutboxRecord,
+  PickLegRecord,
   PickRecord,
   PickLifecycleRecord,
   HedgeOpportunityRecord,
@@ -463,7 +467,37 @@ async function resolvePickForeignKeys(
 /** Rows asked for per page when reading teams. The server may return fewer. */
 const TEAM_PAGE_SIZE = 1000;
 
+export class InMemoryPickLegRepository implements PickLegRepository {
+  private readonly legs = new Map<string, PickLegRecord[]>();
+
+  save(pickId: string, legs: readonly PickLegInput[], createdAt: string): void {
+    this.legs.set(
+      pickId,
+      legs.map((leg, index) => ({
+        ...leg,
+        metadata: toJsonObject(leg.metadata),
+        pick_id: pickId,
+        position: index + 1,
+        created_at: createdAt,
+      })),
+    );
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, PickLegRecord[]>> {
+    return new Map(
+      pickIds.flatMap((id) => {
+        const legs = this.legs.get(id);
+        return legs ? [[id, legs] as const] : [];
+      }),
+    );
+  }
+}
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
+  constructor(
+    private readonly parlayStore?: { picks: PickRepository; legs: InMemoryPickLegRepository },
+  ) {}
+
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
 
@@ -518,6 +552,24 @@ export class InMemorySubmissionRepository implements SubmissionRepository {
     throw new Error(
       'processSubmissionAtomic is not supported in InMemory mode. Use the sequential path.',
     );
+  }
+
+  async processParlaySubmissionAtomic(
+    input: ParlaySubmissionAtomicInput,
+  ): Promise<SubmissionAtomicResult | null> {
+    if (!this.parlayStore) throw new Error('This submission store cannot save parlays');
+    const { picks, legs } = this.parlayStore;
+    if (await picks.findPickByIdempotencyKey(input.idempotencyKey)) return null;
+    const pick = await picks.savePick(input.pick, input.idempotencyKey);
+    legs.save(pick.id, input.legs, input.pick.createdAt);
+    return {
+      submission: await this.saveSubmission(input.submission),
+      submissionEvent: await this.saveSubmissionEvent(input.event),
+      pick,
+      lifecycleEvent: input.lifecycleEvent
+        ? await picks.saveLifecycleEvent(input.lifecycleEvent)
+        : null,
+    };
   }
 }
 
@@ -3692,13 +3744,44 @@ export class DatabaseSubmissionRepository implements SubmissionRepository {
   async processSubmissionAtomic(
     input: SubmissionAtomicInput,
   ): Promise<SubmissionAtomicResult> {
+    const { data, error } = await this.client.rpc(
+      'process_submission_atomic',
+      await this.atomicArguments(input),
+    );
+
+    if (error) {
+      throw new Error(`process_submission_atomic failed: ${error.message}`);
+    }
+
+    return this.readAtomicResult(input, data);
+  }
+
+  async processParlaySubmissionAtomic(
+    input: ParlaySubmissionAtomicInput,
+  ): Promise<SubmissionAtomicResult | null> {
+    const { data, error } = await this.client.rpc('process_parlay_submission_atomic', {
+      ...(await this.atomicArguments(input)),
+      p_legs: input.legs.map((leg) => ({ ...leg, metadata: toJsonObject(leg.metadata) })),
+    });
+
+    // Nothing was saved. If it is the ticket's own key, another request saved it first, and
+    // the caller finds it. If it is anything else, the caller finds nothing and says so.
+    if (error?.code === '23505' || error?.code === '23503') return null;
+    if (error) {
+      throw new Error(`process_parlay_submission_atomic failed: ${error.message}`);
+    }
+
+    return this.readAtomicResult(input, data);
+  }
+
+  private async atomicArguments(input: SubmissionAtomicInput) {
     const pick = input.pick;
     const sub = input.submission;
     const evt = input.event;
     const lce = input.lifecycleEvent;
     const foreignKeys = await resolvePickForeignKeys(this.client, pick);
 
-    const { data, error } = await this.client.rpc('process_submission_atomic', {
+    return {
       p_submission: {
         id: sub.id,
         source: sub.payload.source,
@@ -3766,12 +3849,13 @@ export class DatabaseSubmissionRepository implements SubmissionRepository {
             created_at: lce.createdAt,
           }
         : null,
-    });
+    };
+  }
 
-    if (error) {
-      throw new Error(`process_submission_atomic failed: ${error.message}`);
-    }
-
+  private async readAtomicResult(
+    { submission: sub, event: evt }: SubmissionAtomicInput,
+    data: unknown,
+  ): Promise<SubmissionAtomicResult> {
     const { data: eventData, error: eventError } = await this.client
       .from('submission_events')
       .select('*')
@@ -3799,6 +3883,31 @@ export class DatabaseSubmissionRepository implements SubmissionRepository {
       pick: result.pick,
       lifecycleEvent: result.lifecycleEvent,
     };
+  }
+}
+
+export class DatabasePickLegRepository implements PickLegRepository {
+  private readonly client: UnitTalkSupabaseClient;
+
+  constructor(connection: DatabaseConnectionConfig) {
+    this.client = createDatabaseClientFromConnection(connection);
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, PickLegRecord[]>> {
+    const byPick = new Map<string, PickLegRecord[]>();
+    // A ticket has at most 12 legs, so a page of 50 tickets stays under one response's limit.
+    for (let from = 0; from < pickIds.length; from += 50) {
+      const { data, error } = await this.client
+        .from('pick_legs')
+        .select('*')
+        .in('pick_id', pickIds.slice(from, from + 50))
+        .order('position', { ascending: true });
+      if (error) throw new Error(`Failed to read parlay legs: ${error.message}`);
+      for (const leg of data ?? []) {
+        byPick.set(leg.pick_id, [...(byPick.get(leg.pick_id) ?? []), leg]);
+      }
+    }
+    return byPick;
   }
 }
 
@@ -8376,7 +8485,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     // ticketTypes are a UI concept — not stored in DB
     const ticketTypes: ReferenceDataCatalog['ticketTypes'] = [
       { id: 'single', name: 'Single', enabled: true },
-      { id: 'parlay', name: 'Parlay', enabled: false },
+      { id: 'parlay', name: 'Parlay', enabled: true },
       { id: 'teaser', name: 'Teaser', enabled: false },
       { id: 'round-robin', name: 'Round Robin', enabled: false },
       { id: 'future', name: 'Future', enabled: false },
@@ -11651,10 +11760,12 @@ export function createInMemoryRepositoryBundle(): RepositoryBundle {
   const events = new InMemoryEventRepository();
   const eventParticipants = new InMemoryEventParticipantRepository();
   const picks = new InMemoryPickRepository();
+  const pickLegs = new InMemoryPickLegRepository();
   const marketUniverse = new InMemoryMarketUniverseRepository();
   return {
-    submissions: new InMemorySubmissionRepository(),
+    submissions: new InMemorySubmissionRepository({ picks, legs: pickLegs }),
     picks,
+    pickLegs,
     outbox: new InMemoryOutboxRepository(async (pickId) => {
       const pick = await picks.findPickById(pickId);
       const metadata = pick?.metadata;
@@ -11698,6 +11809,7 @@ export function createDatabaseRepositoryBundle(
   return {
     submissions: new DatabaseSubmissionRepository(connection),
     picks: new DatabasePickRepository(connection),
+    pickLegs: new DatabasePickLegRepository(connection),
     outbox: new DatabaseOutboxRepository(connection),
     alertDetections: new DatabaseAlertDetectionRepository(connection),
     hedgeOpportunities: new DatabaseHedgeOpportunityRepository(connection),

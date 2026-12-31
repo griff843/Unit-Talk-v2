@@ -90,6 +90,9 @@ function toEntry(source: CapperRecapSource): ResultsRecordEntry {
     line: posted.line,
     odds: posted.odds,
     stakeUnits: posted.stakeUnits,
+    ...(performance.odds !== null && performance.odds !== pick.odds
+      ? { settledOdds: performance.odds }
+      : {}),
     postedAt: first.postedAt,
     settledAt: settlement.settled_at,
     result,

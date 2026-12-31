@@ -32,6 +32,16 @@ export function isValidPickUnits(value: unknown): value is number {
   );
 }
 
+/** One leg of a parlay as submitted. It carries what a single pick would, except a stake. */
+export interface SubmissionLeg {
+  market: string;
+  selection: string;
+  line?: number | undefined;
+  odds?: number | undefined;
+  eventName?: string | undefined;
+  metadata?: Record<string, unknown> | undefined;
+}
+
 export interface SubmissionPayload {
   source: PickSource;
   submittedBy?: string | undefined;
@@ -44,6 +54,11 @@ export interface SubmissionPayload {
   eventName?: string | undefined;
   thesis?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
+  /**
+   * Present for a parlay only. `stakeUnits` is then for the whole ticket, and `odds` is
+   * the sportsbook's combined price, or absent to work it out from the legs.
+   */
+  legs?: SubmissionLeg[] | undefined;
 }
 
 export interface ValidatedSubmission {

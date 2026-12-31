@@ -134,6 +134,38 @@ test('a result waits for every switch, then posts once in the pick\'s own channe
   assert.deepEqual(posts, [{ channel: CHANNEL, title: 'Win · Over 220.5' }]);
 });
 
+test('a parlay with a dropped leg announces the price it was paid at', { skip }, async () => {
+  const id = await pick();
+  const legs = [{ selection: 'Over 220.5', eventName: 'A @ B', odds: -110 }, { selection: 'C to win', eventName: 'C @ D', odds: 150 }];
+  await sql(`update picks set metadata = metadata || ${literal(JSON.stringify({ ticketType: 'parlay', legs }))}::jsonb where id='${id}'`);
+  const payload = { settledOdds: 120, gradingContext: { legs: [{ outcome: 'push', line: 220.5 }, { outcome: 'win' }] } };
+  await sql(`insert into settlement_records(pick_id,result,source,payload) values('${id}','win','grading',${literal(JSON.stringify(payload))})`);
+  const single = await pick();
+  await settle(single, 'win');
+  const saved = JSON.parse(await sql(`select jsonb_agg(jsonb_build_array(body->'legs', body->'legOutcomes') order by id) from pick_notice_facts`)) as unknown;
+  assert.deepEqual(saved, [[legs, ['push', 'win']], [null, null]]);
+  assert.equal(await sql(`select string_agg(body->>'odds', ',' order by id) from pick_notice_facts`), '120,150');
+});
+
+test('a win whose paid price is corrected is announced, and one that changes nothing is not', { skip }, async () => {
+  const id = await pick();
+  const again = (result: string, payload: object) => sql(`insert into settlement_records(pick_id,result,source,corrects_id,payload)
+    select '${id}', '${result}', 'operator', id, ${literal(JSON.stringify(payload))} from settlement_records where pick_id='${id}' order by created_at limit 1`);
+  await sql(`insert into settlement_records(pick_id,result,source,payload) values('${id}','win','operator','{"settledOdds":600}')`);
+  await again('win', { settledOdds: 300 });
+  await again('win', { settledOdds: 300 });
+  // The direct request announces this one, so the next is compared with it.
+  await own(false);
+  await again('win', { settledOdds: 200 });
+  await own(true);
+  await again('win', { settledOdds: 200 });
+  await again('win', { settledOdds: 300 });
+  await again('loss', { settledOdds: 300 });
+  await again('loss', { settledOdds: 200 });
+  const said = await sql(`select string_agg(concat_ws(' ', kind, body->>'was', body->>'wasOdds', body->>'result', body->>'odds'), ', ' order by id) from pick_notice_facts`);
+  assert.equal(said, 'result win 600, correction win 600 win 300, repeat, repeat, correction win 200 win 300, correction win loss 300, repeat');
+});
+
 test('a correction is compared with what members saw last, even if the module was off then', { skip }, async () => {
   const saved = await pick();
   await settle(saved, 'win');

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { americanToDecimal, isValidAmericanOdds } from '@unit-talk/contracts';
+import { americanToDecimal, isValidAmericanOdds, readSettledOdds } from '@unit-talk/contracts';
 import {
   resolveEffectiveSettlement,
   type SettlementInput,
@@ -281,7 +281,7 @@ export function computeStats(rows: Row[]): Stats {
     if (stake !== null) { stakeSum += stake; stakeCount++; }
 
     if (!decided) continue;
-    const profit = pickProfitUnits(result as 'win' | 'loss' | 'push', row['odds'], stake);
+    const profit = pickProfitUnits(result as 'win' | 'loss' | 'push', readSettledOdds(row['payload'], asNumber(row['odds'])), stake);
     if (profit === null || stake === null) {
       unpriced++;
       continue;

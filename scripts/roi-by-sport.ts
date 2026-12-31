@@ -7,6 +7,7 @@
  * Usage: tsx scripts/roi-by-sport.ts [--after=YYYY-MM-DD] [--real-edge-only] [--monitor-json] [--state-file=path]
  */
 import { loadEnvironment } from '@unit-talk/config';
+import { readSettledOdds } from '@unit-talk/contracts';
 import {
   createDatabaseClientFromConnection,
   createServiceRoleDatabaseConnectionConfig,
@@ -394,7 +395,7 @@ export async function fetchRoiRows(
           : typeof metadata?.['marketType'] === 'string'
             ? metadata['marketType']
             : null,
-      odds: readNumber(pick?.['odds']),
+      odds: readSettledOdds(payload, readNumber(pick?.['odds'])),
       stakeUnits: readNumber(pick?.['stake_units']),
       clvStatus:
         typeof payload?.['clvStatus'] === 'string'
@@ -565,7 +566,7 @@ export function printReport(
     '- Market type data may be sparse; marketTypeId is not consistently present in picks.metadata',
   );
   lines.push(
-    '- ROI uses persisted picks.stake_units and persisted pick odds; no flat -110 fallback is used',
+    '- ROI uses persisted picks.stake_units and the pick odds, or the odds a parlay was paid at; no flat -110 fallback is used',
   );
   lines.push(
     '- Observable model edge tier applies only measurable real-edge-backed N, ROI, and CLV coverage gates from MODEL_EDGE_ACCEPTANCE_STANDARD.md when --real-edge-only is used; statistical proof gates must be reviewed separately',

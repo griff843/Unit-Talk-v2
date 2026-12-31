@@ -17,6 +17,8 @@ export interface ResultsRecordEntry {
   line: number | null;
   odds: number | null;
   stakeUnits: number | null;
+  /** The price a parlay was paid at when a leg pushed or was void. Absent when nothing changed. */
+  settledOdds?: number;
   postedAt: string;
   settledAt: string;
   result: ResultsRecordResult;
@@ -49,10 +51,11 @@ export interface ResultsRecord {
 export function resultsRecordUnits(
   entry: Pick<
     ResultsRecordEntry,
-    'result' | 'stakeUnits' | 'odds' | 'changedAfterPosting'
+    'result' | 'stakeUnits' | 'odds' | 'settledOdds' | 'changedAfterPosting'
   >,
 ): { risked: number; net: number } | null {
-  const { result, stakeUnits, odds } = entry;
+  const { result, stakeUnits } = entry;
+  const odds = entry.settledOdds ?? entry.odds;
   if (result === 'void') return { risked: 0, net: 0 };
   if (
     entry.changedAfterPosting ||

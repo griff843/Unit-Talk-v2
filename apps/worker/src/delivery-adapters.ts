@@ -9,6 +9,7 @@ import {
   discordMessageNonce,
   isHumanDeliveryTarget,
   parseGovernedTargetFromDeliveryTarget,
+  readParlayLegDisplay,
   readPinnedDeliveryDestination,
 } from '@unit-talk/contracts';
 import { createLogger, serializeError } from '@unit-talk/observability';
@@ -752,6 +753,7 @@ export function buildDiscordMessagePayload(outbox: OutboxRecord) {
     eventName: knownText(metadata.eventName),
     eventTime: knownText(metadata.eventTime) ?? knownText(metadata.gameTime),
     notes: knownText(metadata.thesis),
+    legs: readParlayLegDisplay(metadata),
     // WORK-2026110302: only an identity-verified image is shown. Legacy or
     // caller-supplied thumbnails lack the flag and fall back to the text brand.
     thumbnailUrl:
