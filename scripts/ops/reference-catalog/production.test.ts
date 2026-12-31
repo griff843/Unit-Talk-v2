@@ -4,13 +4,17 @@ import test from 'node:test';
 import YAML from 'yaml';
 import type { UnitTalkSupabaseClient } from '../../../packages/db/src/client.js';
 import { hashOf, type CatalogPlan } from './planner.js';
-import { APPROVED_SPORTS, checkProductionPlan, exportProductionBaseline, journalFromPlan, PRODUCTION_URL, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
+import { checkProductionPlan as checkPlan, checkUndoLeagues, exportProductionBaseline, journalFromPlan, PRODUCTION_LOADS, PRODUCTION_URL, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
 import { ROSTER_RULES, type CatalogBaseline } from './types.js';
 
 const HOSTED = {
   GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
   SUPABASE_URL: PRODUCTION_URL, SUPABASE_SERVICE_ROLE_KEY: 'k',
 };
+
+const FOUR = 'NBA,NFL,NHL,MLB';
+const APPROVED_SPORTS = FOUR.split(',');
+const checkProductionPlan = (plan: CatalogPlan) => checkPlan(plan, FOUR);
 
 type Row = Record<string, unknown>;
 
@@ -92,7 +96,23 @@ test('only a full read of the four approved leagues, with nothing held, may be i
   assert.throws(() => checkProductionPlan(plan({ held: [{ transfers: [], reason: 'NBA: waits' }] })), /held: NBA: waits/);
   const older = APPROVED_SPORTS.map((sport) => ({ sport, read: 'complete' })) as unknown as CatalogPlan['coverage'];
   assert.throws(() => checkProductionPlan(plan({ coverage: older })), /NHL: 0 teams, expected 32/, 'a plan without team counts proves nothing');
-  assert.throws(() => checkProductionPlan(plan({ changes: [{ sport: 'WNBA' }] as unknown as CatalogPlan['changes'] })), /WNBA is not approved/);
+  assert.throws(() => checkProductionPlan(plan({ changes: [{ sport: 'WNBA' }] as unknown as CatalogPlan['changes'] })), /WNBA is not in this load/);
+});
+
+test('a college league loads on its own, only under its own name, and an undo keeps to the named leagues', () => {
+  const plan = (sport: 'NCAAF' | 'NCAAB', count = 1, players = ROSTER_RULES[sport]?.minPlayers) => ({
+    held: [], changes: Array.from({ length: count }, () => ({ sport })),
+    coverage: [{ sport, read: 'complete', teams: Array.from({ length: ROSTER_RULES[sport]?.teams ?? 0 }, (_, i) => ({ team: `T${i}`, providerTeam: `T${i}`, read: true, players, others: 0 })) }],
+  }) as unknown as CatalogPlan;
+  checkPlan(plan('NCAAF', 33_000), 'NCAAF');
+  checkPlan(plan('NCAAB'), 'NCAAB');
+  assert.throws(() => checkPlan(plan('NCAAF'), FOUR), /NCAAF is not in this load[\s\S]*NBA rosters were not all read \(missing\)/);
+  assert.throws(() => checkPlan(plan('NCAAF'), 'NCAAB'), /NCAAF is not in this load/);
+  assert.throws(() => checkPlan(plan('NCAAF', 45_001), 'NCAAF'), /45001 changes is more/);
+  assert.throws(() => checkPlan(plan('NCAAB', 1, 0), 'NCAAB'), /NCAAB: T0 lists 0 players/);
+  for (const other of ['NCAAF,NCAAB', 'WNBA', 'constructor', '']) assert.throws(() => checkPlan(plan('NCAAF'), other), /is not one of/);
+  checkUndoLeagues(plan('NCAAF'), 'NCAAF');
+  assert.throws(() => checkUndoLeagues(plan('NCAAF'), FOUR), /NCAAF is not in this load/);
 });
 
 test('an undo is rebuilt from the plan run, and only for the plan that was named', () => {
@@ -155,14 +175,20 @@ test('an undo does not overwrite a row that changes while it is being restored',
 test('the workflow starts only by hand, seals what it keeps, and never shares the SGO key with the database', () => {
   const text = fs.readFileSync(new URL('../../../.github/workflows/roster-load.yml', import.meta.url), 'utf8');
   const workflow = YAML.parse(text) as {
-    on: Record<string, unknown>;
+    on: { workflow_dispatch: { inputs: { leagues: { options: string[]; default: string } } } };
     concurrency: { group: string };
-    jobs: { roster: { environment: string; steps: Array<{ name?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, string> }> } };
+    jobs: { roster: { name: string; environment: string; steps: Array<{ name?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, string> }> } };
   };
   assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
   assert.equal(workflow.jobs.roster.environment, 'production');
   assert.notEqual(workflow.concurrency.group, 'production-deploy');
+  const { leagues } = workflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(leagues.options, Object.keys(PRODUCTION_LOADS));
+  assert.equal(leagues.default, FOUR);
+  assert.match(workflow.jobs.roster.name, /inputs\.leagues/, 'whoever approves a run sees its leagues');
   const { steps } = workflow.jobs.roster;
+  const pull = steps.find((step) => step.run?.includes(' pull '))?.run ?? '';
+  for (const load of leagues.options) assert.match(pull, new RegExp(`^ *${load}\\) MAX_OBJECTS=\\d+ ;;$`, 'm'));
   for (const step of steps) {
     const names = Object.keys(step.env ?? {});
     assert.ok(!(names.includes('SGO_API_KEY') && names.includes('SUPABASE_SERVICE_ROLE_KEY')), step.name);

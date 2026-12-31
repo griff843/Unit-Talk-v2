@@ -12184,6 +12184,7 @@ function normalizeSearchText(value: string): string {
  * Every string a team row can honestly be found by. `external_id` carries the
  * city ("MILWAUKEE_BUCKS_NBA") that `display_name` omits, and
  * `metadata.abbreviation` carries the three-letter code an operator may type.
+ * `metadata.institutionName` is a college's full name ("University of Connecticut" for "UConn").
  */
 function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   const values: string[] = [];
@@ -12191,8 +12192,10 @@ function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   if (typeof row.external_id === 'string') values.push(normalizeSearchText(row.external_id));
   const metadata = row.metadata;
   if (typeof metadata === 'object' && metadata !== null) {
-    const abbreviation = (metadata as Record<string, unknown>)['abbreviation'];
-    if (typeof abbreviation === 'string') values.push(normalizeSearchText(abbreviation));
+    for (const key of ['abbreviation', 'institutionName']) {
+      const value = (metadata as Record<string, unknown>)[key];
+      if (typeof value === 'string') values.push(normalizeSearchText(value));
+    }
   }
   return values.filter((value) => value.length > 0);
 }
