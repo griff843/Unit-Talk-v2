@@ -446,6 +446,49 @@ test('a score that changes back after a person corrected the parlay holds it aga
   assert.equal(await verdict(pickId), undefined);
 });
 
+test('a harmless change to one leg does not reopen a parlay a person corrected for another', async (t) => {
+  const w = await world(t);
+  const { a, b } = w.games;
+  const report = async (when: string, on: typeof a, reported: number) => {
+    clock(when);
+    await w.repos.runs.startRun({
+      runType: SCORE_CHANGED_RUN_TYPE, actor: 'results-resolver',
+      details: { eventId: on.id, changes: [{ marketKey: 'game_total_ou', participantId: null, stored: 212, reported }] },
+    });
+  };
+  const verdict = async (pickId: string) =>
+    (await openScoreReview(w.repos).forPick(pickId, await w.repos.settlements.listByPick(pickId)))()?.reason;
+
+  const legs = [w.over(a, 210), w.over(b, 210)];
+  const { pickId: lost } = await w.submit(legs);
+  const { pickId: kept } = await w.submit(legs, { stakeUnits: 1 });
+  await w.post(lost);
+  await w.post(kept);
+  await w.total(a, 212);
+  await w.total(b, 212);
+  assert.equal((await w.grade()).graded, 2);
+
+  await report('2026-12-21T04:10:00.000Z', a, 208);
+  assert.equal(await verdict(lost), 'score-disputed');
+  clock('2026-12-21T04:20:00.000Z');
+  await recordPickSettlement(lost, byHand('loss'), w.repos);
+  // On this one the person decided the reported score was wrong.
+  await recordPickSettlement(kept, byHand('win'), w.repos);
+
+  await report('2026-12-21T04:30:00.000Z', b, 213);
+  assert.equal(await verdict(lost), undefined);
+  assert.equal(await verdict(kept), undefined);
+
+  // The first leg is reported lost again, at another score.
+  await report('2026-12-21T04:40:00.000Z', a, 207);
+  assert.equal(await verdict(lost), undefined);
+  assert.equal(await verdict(kept), 'score-disputed');
+
+  // And now it did win after all.
+  await report('2026-12-21T04:50:00.000Z', a, 214);
+  assert.equal(await verdict(lost), 'score-disputed');
+});
+
 test('a leg that changes does not hold a parlay another leg lost', async (t) => {
   const w = await world(t);
   const { a, b } = w.games;
