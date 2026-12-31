@@ -190,8 +190,9 @@ test('WORK-2026122402, real database: a game import keeps a player\'s stored det
   });
 
   // `listed: false` is a player the feed names only in its odds, with no name and no team.
+  // Still to be played: a game that started before a player's last move can't move them again.
   const importGame = (teamId: string | null, { listed = true } = {}) => resolveSgoEntities([{
-    providerEventId: prefix, leagueKey: 'NBA', sportKey: 'NBA', eventName: prefix, startsAt: START, status: null, venue: null, broadcast: null,
+    providerEventId: prefix, leagueKey: 'NBA', sportKey: 'NBA', eventName: prefix, startsAt: new Date(Date.now() + 3_600_000).toISOString(), status: null, venue: null, broadcast: null,
     teams: { home: null, away: null },
     players: listed ? playerIds.map((playerId, index) => ({ playerId, teamId, displayName: `Work Player ${index}`, firstName: null, lastName: null })) : [],
     providerParticipantIds: playerIds,
@@ -210,7 +211,12 @@ test('WORK-2026122402, real database: a game import keeps a player\'s stored det
   const expectAll = async (metadata: Record<string, unknown>, message: string) => {
     const rows = await stored();
     assert.deepEqual(rows.map(({ id, display_name }) => [id, display_name]), created.map(({ id, display_name }) => [id, display_name]), message);
-    for (const row of rows) assert.deepEqual(row.metadata, metadata, message);
+    for (const row of rows) {
+      // The collector's own note on the team. It must always describe the stored one.
+      const { game_team: note, ...rest } = row.metadata as { game_team?: { team: string } } & Record<string, unknown>;
+      assert.deepEqual(rest, metadata, message);
+      assert.equal(note?.team ?? metadata['team_external_id'], metadata['team_external_id'], message);
+    }
   };
   await importGame('TEAM_A');
   await expectAll({ ...details, team_external_id: 'TEAM_A' }, 'the same team');

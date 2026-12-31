@@ -1121,7 +1121,7 @@ async function pollableGame() {
             providerEventId: 'GAME_1',
             teams: { home: null, away: null },
             players: [],
-          } as SGOEventResult['resolvedEvent'],
+          } as unknown as SGOEventResult['resolvedEvent'],
         },
       ],
       repositories,
