@@ -238,7 +238,12 @@ test('every leg wins: the parlay settles once and counts once in the recap and t
   await w.post(pickId);
   await w.winner(a, true);
   const waiting = await w.grade();
-  assert.match(waiting.details[0]!.reason!, /^parlay_leg_waiting: /);
+  // The leg's own reason, which the stale input alarm counts.
+  assert.equal(waiting.details[0]!.reason, 'event_not_completed');
+  await b.finish();
+  const stale = await w.grade('2026-12-29T00:00:00.000Z');
+  assert.equal(stale.details[0]!.reason, 'game_result_not_found');
+  assert.equal(stale.outcomeClass, 'degraded_stale_input');
   assert.equal(await w.settled(pickId), undefined);
 
   await w.total(b, 220);

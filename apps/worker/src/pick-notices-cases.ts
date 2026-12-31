@@ -104,6 +104,18 @@ test('a correction names both results; a cancelled bet reads as a void', () => {
   assert.ok(cancelled.ok && cancelled.embed.title.startsWith('Void'));
 });
 
+test('a parlay lists every leg, with how each ended when that is known', () => {
+  const legs = [{ selection: 'Over 220.5', eventName: 'A @ B', odds: -110 }, { selection: 'C to win', odds: 150 }];
+  const shown = (over: object) => {
+    const rendered = renderPickNotice('result', { ...body, market: 'parlay', legs, ...over });
+    assert.ok(rendered.ok);
+    return rendered.embed.fields.find((f) => f.name === 'Legs')?.value;
+  };
+  assert.equal(shown({ legOutcomes: ['win', 'push'] }), '1. Over 220.5 (-110) · A @ B · Won\n2. C to win (+150) · Push, dropped out');
+  assert.equal(shown({ legOutcomes: [] }), '1. Over 220.5 (-110) · A @ B\n2. C to win (+150)');
+  assert.equal(shown({ legs: undefined }), undefined);
+});
+
 test('a fact that cannot be shown truthfully is refused, not guessed', async () => {
   for (const bad of [{ stakeUnits: undefined }, { stakeUnits: 0 }, { result: 'maybe' }, { selection: ' ' }]) {
     assert.equal(renderPickNotice('result', { ...body, ...bad }).ok, false);

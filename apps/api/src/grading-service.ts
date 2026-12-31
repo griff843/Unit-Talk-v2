@@ -11,11 +11,11 @@ import {
 } from '@unit-talk/domain';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import { readReplacedResult } from './settlement-correction.js';
-import type { PresentationLeg, SettledPickResult, StakeUnitsResolution } from '@unit-talk/domain';
+import type { SettledPickResult, StakeUnitsResolution } from '@unit-talk/domain';
 import {
   isHumanCapperDeliveryAuthorized,
   isParlayTicket,
-  readParlayLegDisplay,
+  readSettledParlayLegs,
   readSettledOdds,
   type CanonicalPick,
 } from '@unit-talk/contracts';
@@ -867,7 +867,11 @@ async function executeGradingPass(
         return settlePick(pick, result, context, repositories, options);
       };
       if (isParlayTicket(pick.metadata)) {
-        details.push(await gradeParlay(pick, (await parlayLegs).get(pick.id) ?? [], gradeBet, settle));
+        details.push(await gradeParlay(pick, (await parlayLegs).get(pick.id) ?? [], gradeBet, settle, (reasons) =>
+          // Late results come first: they are what the stale input alarm counts.
+          reasons.find((reason) => DATA_DEPENDENT_SKIP_REASONS.has(normalizeSkipReason(reason))) ??
+          reasons.find((reason) => IDENTITY_SKIP_REASONS.has(normalizeSkipReason(reason))),
+        ));
       } else {
         await gradeBet(pick, details, settle);
       }
@@ -1855,12 +1859,12 @@ export async function postSettlementRecapIfPossible(
 }
 
 /** A parlay's legs with how each ended. A result a person entered names no outcome per leg. */
-function readSettledLegs(pick: PickRecord, settlement: SettlementRecord): PresentationLeg[] {
+function readSettledLegs(pick: PickRecord, settlement: SettlementRecord) {
   const graded = asRecord(asRecord(settlement.payload)?.gradingContext)?.legs;
-  return readParlayLegDisplay(pick.metadata).map((leg, index) => {
-    const outcome = Array.isArray(graded) ? asRecord(graded[index])?.outcome : undefined;
-    return { ...leg, ...(typeof outcome === 'string' ? { outcome } : {}) };
-  });
+  return readSettledParlayLegs(
+    pick.metadata,
+    Array.isArray(graded) ? graded.map((leg) => asRecord(leg)?.outcome) : null,
+  );
 }
 
 async function resolveRecapChannel(

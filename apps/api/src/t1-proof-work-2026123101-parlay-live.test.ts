@@ -113,7 +113,7 @@ test('WORK-2026123101 live: a parlay saves once with its legs, settles once, and
   await a.homeWon();
   await b.total(210);
   const waiting = await grade();
-  assert.match(waiting.details[0]?.reason ?? '', /^parlay_leg_waiting: /, JSON.stringify(waiting));
+  assert.match(waiting.details[0]?.reason ?? '', /^(event_not_completed|game_result_not_found)/, JSON.stringify(waiting));
 
   await c.total(230);
   const settled = await grade();

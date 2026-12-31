@@ -45,6 +45,8 @@ export async function gradeParlay(
     result: AutomaticSettlementResult,
     context: ParlayContext,
   ) => Promise<GradingPickResult>,
+  /** Which of the reasons legs are waiting for says most. The first one when it has no answer. */
+  chooseReason: (reasons: readonly string[]) => string | undefined,
 ): Promise<GradingPickResult> {
   const skip = (reason: string): GradingPickResult => ({
     pickId: ticket.id,
@@ -55,7 +57,7 @@ export async function gradeParlay(
 
   const graded: ParlayLegContext[] = [];
   const results: ParlayLegResult[] = [];
-  let waitingFor: string | undefined;
+  const waitingFor: string[] = [];
   for (const leg of legs) {
     const said: GradingPickResult[] = [];
     let outcome: ParlayLegResult['outcome'] = 'pending';
@@ -65,7 +67,7 @@ export async function gradeParlay(
       evidence = context;
       return { pickId: leg.id, outcome: 'graded', result };
     });
-    if (outcome === 'pending') waitingFor ??= said[0]?.reason;
+    if (outcome === 'pending') waitingFor.push(said[0]?.reason ?? 'unspecified');
     results.push({ legId: leg.id, outcome });
     graded.push({
       ...evidence,
@@ -81,7 +83,10 @@ export async function gradeParlay(
 
   const priced = legs.map(toLegInput);
   const resolution = resolveParlayTicketOutcome(priced, results);
-  if (resolution.outcome === null) return skip(`parlay_leg_waiting: ${waitingFor ?? 'unknown'}`);
+  if (resolution.outcome === null) {
+    // The leg's own reason, so a parlay counts in the health of grading as a single pick does.
+    return skip(chooseReason(waitingFor) ?? waitingFor[0] ?? 'unspecified');
+  }
 
   const context: ParlayContext = { ticketType: 'parlay', legs: graded };
   if (resolution.outcome === 'win' && resolution.survivingLegIds.length < legs.length) {

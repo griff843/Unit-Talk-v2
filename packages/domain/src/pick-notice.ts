@@ -1,3 +1,4 @@
+import { readSettledParlayLegs } from '@unit-talk/contracts';
 import { DISCORD_FAMILIES, buildPresentationEmbed, type PresentationEmbed } from './discord-presentation.js';
 import { buildRecapEmbedData } from './recap-embed.js';
 import { resolveStakeUnits } from './attribution/attribution-engine.js';
@@ -65,6 +66,8 @@ export function renderPickNotice(kind: string, body: Record<string, unknown>): P
       // Never shown until closing prices are marked trusted and the owner turns it on.
       clvPercent: null,
       submittedBy: text(body['capper']) ?? '',
+      // Saved only for a parlay.
+      legs: readSettledParlayLegs({ ticketType: 'parlay', legs: body['legs'] }, body['legOutcomes']),
     }),
   };
 }

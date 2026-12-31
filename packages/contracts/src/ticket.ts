@@ -51,6 +51,22 @@ export function readParlayLegDisplay(metadata: unknown): ParlayLegDisplay[] {
 }
 
 /**
+ * The legs of a settled parlay with how each ended, when `outcomes` names one for every leg.
+ * A result a person entered names none.
+ */
+export function readSettledParlayLegs(
+  metadata: unknown,
+  outcomes: unknown,
+): (ParlayLegDisplay & { outcome?: string })[] {
+  const legs = readParlayLegDisplay(metadata);
+  if (!Array.isArray(outcomes) || outcomes.length !== legs.length) return legs;
+  return legs.map((leg, index) => {
+    const outcome: unknown = outcomes[index];
+    return typeof outcome === 'string' ? { ...leg, outcome } : leg;
+  });
+}
+
+/**
  * The price a settled pick is paid at. A parlay with a pushed or void leg pays the
  * smaller parlay, and its settlement says so in `settledOdds`. Every other pick is
  * paid at its own price.

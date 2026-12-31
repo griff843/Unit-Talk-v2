@@ -136,9 +136,14 @@ test('a result waits for every switch, then posts once in the pick\'s own channe
 
 test('a parlay with a dropped leg announces the price it was paid at', { skip }, async () => {
   const id = await pick();
-  await sql(`insert into settlement_records(pick_id,result,source,payload) values('${id}','win','grading','{"settledOdds":120}')`);
+  const legs = [{ selection: 'Over 220.5', eventName: 'A @ B', odds: -110 }, { selection: 'C to win', eventName: 'C @ D', odds: 150 }];
+  await sql(`update picks set metadata = metadata || ${literal(JSON.stringify({ ticketType: 'parlay', legs }))}::jsonb where id='${id}'`);
+  const payload = { settledOdds: 120, gradingContext: { legs: [{ outcome: 'push', line: 220.5 }, { outcome: 'win' }] } };
+  await sql(`insert into settlement_records(pick_id,result,source,payload) values('${id}','win','grading',${literal(JSON.stringify(payload))})`);
   const single = await pick();
   await settle(single, 'win');
+  const saved = JSON.parse(await sql(`select jsonb_agg(jsonb_build_array(body->'legs', body->'legOutcomes') order by id) from pick_notice_facts`)) as unknown;
+  assert.deepEqual(saved, [[legs, ['push', 'win']], [null, null]]);
   assert.equal(await sql(`select string_agg(body->>'odds', ',' order by id) from pick_notice_facts`), '120,150');
 });
 

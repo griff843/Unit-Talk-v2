@@ -64,7 +64,8 @@ $$;
 
 -- A parlay with a pushed or void leg pays the price of the legs that are left. The settlement
 -- says so in settledOdds, and the result message must show that price. A win whose price is
--- corrected is a correction too. Nothing else differs from 20261229213000.
+-- corrected is a correction too. The message also lists the legs. Nothing else differs from
+-- 20261229213000.
 CREATE OR REPLACE FUNCTION public.pick_notice_on_settlement()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
@@ -77,6 +78,7 @@ DECLARE
   v_was_odds integer;
   v_at timestamptz;
   v_direct record;
+  v_parlay boolean;
 BEGIN
   IF NEW.status <> 'settled'
      OR NOT EXISTS (SELECT 1 FROM public.pick_notice_settings WHERE owns_results) THEN
@@ -86,6 +88,7 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('pick-notice:' || NEW.pick_id::text, 0));
 
   SELECT * INTO v_pick FROM public.picks WHERE id = NEW.pick_id;
+  v_parlay := v_pick.metadata ->> 'ticketType' = 'parlay';
   v_odds := coalesce((NEW.payload ->> 'settledOdds')::integer, v_pick.odds);
 
   SELECT f.body ->> 'result', (f.body ->> 'odds')::integer, s.created_at INTO v_was, v_was_odds, v_at
@@ -125,6 +128,10 @@ BEGIN
       'result', v_result, 'was', v_was, 'wasOdds', CASE WHEN v_was = v_result THEN v_was_odds END,
       'market', v_pick.market, 'selection', v_pick.selection,
       'odds', v_odds, 'stakeUnits', v_pick.stake_units,
+      'legs', CASE WHEN v_parlay THEN v_pick.metadata -> 'legs' END,
+      -- Empty for a result a person entered, which names no outcome for each leg.
+      'legOutcomes', CASE WHEN v_parlay
+        THEN jsonb_path_query_array(NEW.payload, '$.gradingContext.legs[*].outcome') END,
       'capper', coalesce(v_pick.metadata ->> 'capper', v_pick.metadata ->> 'submittedBy'))),
     NULL);
   RETURN NEW;
