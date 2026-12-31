@@ -303,11 +303,20 @@ test('full rosters in all four leagues may be loaded, and the report shows every
   assert.equal(renderReport(plan, 0).match(/^\| \w+ \| T\d+_\w+ \| yes \| \d+ \| 0 \|$/gm)?.length, 124);
 });
 
+test('the largest rosters SGO listed on 2026-12-30 are believed', () => {
+  const { baseline, teams, players } = fourLeagues();
+  const largest = Object.entries({ NBA: 29, NFL: 118, NHL: 36, MLB: 85 }).flatMap(([sport, count]) =>
+    Array.from({ length: count - (ROSTER_RULES[sport]?.minPlayers ?? 0) }, (_, i) => sgoPlayer(`X${i}_T0_${sport}`, `Extra ${i} ${sport}`, `T0_${sport}`)));
+  const plan = planCatalog(baseline, snapshotOf(teams, [...players, ...largest]));
+  checkProductionPlan(plan);
+  assert.equal(plan.held.length, 0);
+});
+
 test('an empty, missing, thin, swollen or unread team stops its league, and nobody in it is called gone', () => {
   const { baseline, teams, players } = fourLeagues();
   const not = (...ids: string[]) => players.filter((entry) => !ids.includes(entry.teamID as string));
   const inNfl = (entry: { leagueID: string | null }) => entry.leagueID === 'NFL';
-  const swollen = Array.from({ length: 90 }, (_, i) => sgoPlayer(`X${i}_T0_NFL`, `Extra ${i}`, 'T0_NFL'));
+  const swollen = Array.from({ length: 120 }, (_, i) => sgoPlayer(`X${i}_T0_NFL`, `Extra ${i}`, 'T0_NFL'));
   const cases: Array<[string, ProviderSnapshot, RegExp]> = [
     ['every NFL team empty', snapshotOf(teams, players.filter((entry) => !inNfl(entry))), /T0_NFL lists 0 players, fewer than 40.*and 27 more/],
     ['one NFL team empty', snapshotOf(teams, not('T0_NFL')), /T0_NFL lists 0 players/],
@@ -315,7 +324,7 @@ test('an empty, missing, thin, swollen or unread team stops its league, and nobo
     ['a team not returned', snapshotOf(teams.filter((entry) => entry.teamID !== 'T0_NFL'), not('T0_NFL')), /no SGO team matched T0_NFL/],
     ['no team returned', { ...snapshotOf(teams.filter((entry) => !inNfl(entry)), not()), scopes: snapshotOf(teams, []).scopes }, /no SGO team matched T0_NFL/],
     ['a team not read', snapshotOf(teams, players, ['players:T0_NFL']), /T0_NFL was not read/],
-    ['far too many players', snapshotOf(teams, [...players, ...swollen]), /T0_NFL lists 130 players, more than 120/],
+    ['far too many players', snapshotOf(teams, [...players, ...swollen]), /T0_NFL lists 160 players, more than 150/],
     ["another team's players", snapshotOf(teams, players.map((entry) => (entry.teamID === 'T0_NFL' ? { ...entry, teamID: 'T1_NFL' } : entry))), /T0_NFL lists 0 players/],
   ];
   for (const [name, snapshot, reason] of cases) {
