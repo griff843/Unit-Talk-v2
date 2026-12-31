@@ -1033,8 +1033,13 @@ test('recap cards: a losing prop is on its row but never behind the figures', as
 test('recap cards: a summary has the best play of all cappers behind it, and each card its own', async () => {
   const cappers = { a: 'Ann', b: 'Bob' };
   const daily = await withPhotos([...december16('a'), { ...wonProp(), capperId: 'b' }], { cappers });
-  assert.deepEqual(daily.svgs.map(playerBehind), [true, true, false]);
-  assert.deepEqual(daily.svgs.map(heads), [0, 1, 0]);
+  assert.deepEqual(daily.svgs.map(playerBehind), [true, false, false]);
+  assert.deepEqual(daily.svgs.map(heads), [0, 0, 0]);
+  // Bob's only pick fills Bob's card, with the player large.
+  assert.deepEqual(
+    daily.svgs.map((svg) => svg.includes('width="600" height="450"')),
+    [false, true, false],
+  );
   const weekly = await withPhotos([...december16(), wonProp()], { period: 'weekly' });
   assert.deepEqual(weekly.svgs.map(playerBehind), [true]);
 });

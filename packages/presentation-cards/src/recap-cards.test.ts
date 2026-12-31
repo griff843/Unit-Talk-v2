@@ -161,3 +161,41 @@ test('the background is the player, else the team logo, else the plain mark', as
   const plain = draw();
   assert.ok(!plain.includes('<image'));
 });
+
+test('a single pick fills the card in the pick card look, for every bet and result', async () => {
+  const photo = await fixturePhoto();
+  let drawn = 0;
+  for (const sample of [...DECEMBER_16, ...LAYOUT_SAMPLES]) {
+    const { view } = await buildSample(sample);
+    if (!view.away || !view.home) continue;
+    // As before, a team bet whose team isn't known by id gives no card.
+    if (!view.team && view.market !== 'player-prop' && view.market !== 'game-total') continue;
+    for (const result of [
+      { result: 'win', units: 12.35, stakeUnits: 10 },
+      { result: 'loss', units: -12.35, stakeUnits: 12.35 },
+      { result: 'push', units: 0, stakeUnits: 1 },
+    ] as const)
+      for (const shown of view.market === 'player-prop' && view.team ? [undefined, photo, { ...photo, framed: true }] : [undefined]) {
+        const only = { view, ...result, ...(shown ? { photo: shown } : {}) };
+        const card = recapCapperCard('Sample Capper A', [only], daily, { rightsPolicy: 'owner-accepted' });
+        const id = `${sample.id} ${result.result} ${shown ? `photo ${shown.framed}` : ''}`;
+        assert.ok(card, `${id}: drawn with no text cut short`);
+        checkBoxes(card, id);
+        for (const part of ['name0', 'meta0', 'result0', 'units0', 'game0', 'name'])
+          assert.ok(card.boxes.some((b) => b.id === part), `${id}: ${part}`);
+        assert.match(card.altText, new RegExp(`^DAILY RECAP, Wed, Dec 16\\. Sample Capper A: `, 'u'));
+        drawn += 1;
+      }
+  }
+  assert.ok(drawn > 60, String(drawn));
+});
+
+test('a single win has its player large behind it, and a single loss only small', async () => {
+  const photo = await fixturePhoto();
+  const draw = async (result: RecapCardResult) => {
+    const only = { ...(await row('prop-photo', result)), photo };
+    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === 'photo0')!;
+  };
+  assert.equal((await draw({ result: 'win', units: 1, stakeUnits: 1 })).width, 600);
+  assert.equal((await draw({ result: 'loss', units: -1, stakeUnits: 1 })).width, 280);
+});
