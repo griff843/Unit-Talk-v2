@@ -353,3 +353,67 @@ test('workflow runs the focused scratch tests and routes seed proof before the u
     workflow.includes('New migrations were detected but NONE were drilled'),
   );
 });
+
+test(
+  'real Postgres: the football rename covers seeded and earlier teams, repeats, rolls back and refuses',
+  { skip: !adminDsn },
+  () => {
+    const read = (file: string) =>
+      readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+    const rename = read(
+      'supabase/migrations/20261230220100_ncaaf_everyday_team_names.sql',
+    );
+    const db = `participant_catalog_drill_${randomUUID().replaceAll('-', '')}`;
+    const dsn = new URL(adminDsn!);
+    dsn.pathname = `/${db}`;
+    const admin = (value: string) =>
+      execFileSync('psql', [adminDsn!, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], {
+        input: value,
+      });
+    const sql = (value: string) => scratchSql(dsn.href, value);
+    const rows = (columns: string) =>
+      sql(`SELECT ${columns} FROM public.participants ORDER BY id;`);
+    admin(`CREATE DATABASE ${db};`);
+    try {
+      // The seed keeps a team that is already there, under its own id, external id and spelling.
+      sql(`CREATE TABLE public.participants(id uuid PRIMARY KEY,external_id text UNIQUE,participant_type text NOT NULL,sport text,league text,display_name text NOT NULL,metadata jsonb NOT NULL DEFAULT '{}',updated_at timestamptz DEFAULT now());
+        INSERT INTO public.participants(id,external_id,participant_type,sport,league,display_name) VALUES
+          ('00000000-0000-4000-8000-000000000001','OLD_OHIO_STATE','team','NCAAF','ncaaf','the Ohio State University'),
+          ('00000000-0000-4000-8000-000000000002','OTHER_SPORT','team','NBA','nba','Akron');`);
+      sql(read('supabase/migrations/20261010170000_ncaaf_participant_catalog.sql'));
+      const before = rows('id,external_id,display_name,metadata');
+      const identities = rows('id,external_id,participant_type,sport,league');
+
+      sql(rename);
+      const renamed = rows('*');
+      assert.equal(rows('id,external_id,participant_type,sport,league'), identities);
+      assert.match(
+        renamed,
+        /OLD_OHIO_STATE\|team\|NCAAF\|ncaaf\|Ohio State\|\{"institutionName": "the Ohio State University"\}/,
+      );
+      assert.equal(
+        sql(`SELECT count(*) FROM public.participants WHERE sport='NCAAF' AND metadata ? 'institutionName';`).trim(),
+        '266',
+      );
+      sql(rename);
+      assert.equal(rows('*'), renamed, 'a repeat writes nothing');
+      sql(read('db/migrations-rollback/20261230220100_ncaaf_everyday_team_names.down.sql'));
+      assert.equal(rows('id,external_id,display_name,metadata'), before);
+
+      for (const [change, message] of [
+        [`UPDATE public.participants SET display_name='Zed' WHERE external_id='unit-talk:ncaaf:ncaa:5'`, /missing, repeated or was changed/],
+        [`INSERT INTO public.participants(id,external_id,participant_type,sport,display_name) VALUES ('00000000-0000-4000-8000-000000000003','TAKEN','team','NCAAF','ohio state')`, /already taken/],
+        [`INSERT INTO public.participants(id,external_id,participant_type,sport,display_name) VALUES ('00000000-0000-4000-8000-000000000003','TWIN','team','NCAAF','University of Akron')`, /missing, repeated or was changed/],
+      ] as const) {
+        assert.throws(
+          () => sql(rename.replace('BEGIN;', () => `BEGIN;\n${change};`)),
+          (error: Error & { stderr?: unknown }) =>
+            message.test(`${error.message}${String(error.stderr ?? '')}`),
+        );
+        assert.equal(rows('id,external_id,display_name,metadata'), before);
+      }
+    } finally {
+      admin(`DROP DATABASE ${db} WITH (FORCE);`);
+    }
+  },
+);

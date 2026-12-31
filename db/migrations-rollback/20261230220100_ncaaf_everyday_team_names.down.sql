@@ -7,7 +7,6 @@ SET display_name = metadata->>'institutionName',
     updated_at = now()
 WHERE participant_type = 'team'
   AND sport = 'NCAAF'
-  AND metadata->>'seedIssue' = 'UTV2-1971'
   AND metadata ? 'institutionName';
 
 COMMIT;

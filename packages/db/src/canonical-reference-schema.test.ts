@@ -1329,7 +1329,6 @@ test('the football rename carries the roster and only changes names', () => {
   assert.deepEqual(
     JSON.parse(/\$names\$(\[.*\])\$names\$/.exec(migration)?.[1] ?? 'null'),
     ncaafRoster.participants.map((row) => ({
-      id: row.id,
       externalId: row.externalId,
       institutionName: row.displayName,
       commonName: row.commonName,
