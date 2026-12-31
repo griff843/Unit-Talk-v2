@@ -85,8 +85,10 @@ pull records a stop and sends nothing else. Correct the limits, then set
 ## Rules the plan follows
 
 - Existing participants keep their id, external id and name. Nothing is deleted.
-- Provider teams never create a catalog team. WNBA and NCAAF teams were seeded without SGO ids, so
-  the plan suggests matches; `--team-map` accepts a reviewed `{ "SGO_TEAM_ID": "our external_id" }`.
+- Provider teams never create a catalog team. WNBA and college teams have our own ids, so they are
+  matched through the collector's reviewed list, `apps/ingestor/src/sgo-team-ids.ts`, never by name.
+  In those leagues only the listed teams' rosters are read; any other SGO team is reported. To add a
+  school, add a reviewed line there; `--team-map` is only for a league without such a list.
 - SGO's `LA_CLIPPERS_NBA` is our `LOS_ANGELES_CLIPPERS_NBA` (`CATALOG_TEAM_BY_SGO_ID`). A production import
   is refused while any of the four leagues' teams has no SGO match. A player stored under SGO's id is
   relinked, not counted as a transfer. Load only once the live collector has that same translation, or it
@@ -97,10 +99,14 @@ pull records a stop and sends nothing else. Correct the limits, then set
   Otherwise it is **not verified**. Stale links are listed and left alone.
 - A transfer keeps the earlier team in `metadata.reference_catalog.previous_teams`.
 - More than 10 transfers in a league are held until `--approve-transfers` names it (policy section 7).
-- A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30) was matched,
+- A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30, NCAAF 266, NCAAB 365) was matched,
   read, and lists a believable number of players (`ROSTER_RULES`). An empty, missing, thin or swollen
   team makes the whole league wait: nothing in it changes and nobody in it is called stale. A finished
   request proves only that SGO answered. The limits are ours, set from the counts of the first plan run on 2026-12-30.
+- SGO lists no football team for four of our 266 schools (`notListed`). They may stay unmatched, and a
+  player linked to one is not verified, never stale.
+- A college league waits until all of its teams are in the catalog. NCAAB teams have to be loaded first.
+  The college size limits are estimates until a first plan shows real counts.
 - Data older than a stored link changes nothing.
 - Players count for the team they name. SGO does not say a team's answer holds only current players, so
   rows naming another team are kept and counted in the report. If they are more than half of a team's
@@ -113,6 +119,8 @@ pull records a stop and sends nothing else. Correct the limits, then set
 
 `.github/workflows/roster-load.yml`, started by hand from main. The owner approved one load of NBA,
 NFL, NHL and MLB on 2026-12-25. A recurring load, or another league, needs its own approval.
+College rosters can be read and planned by this tool, but the workflow and `APPROVED_SPORTS` do not
+include them, so a production import refuses them.
 
 1. `plan` reads every roster and our catalog, writes nothing, and prints the report and plan id.
 2. A person checks the report: all four leagues `complete`, a sensible player count for every team,

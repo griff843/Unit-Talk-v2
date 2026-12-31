@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ParticipantUpsertInput } from '../../../packages/db/src/repositories.js';
 import {
-  CATALOG_TEAM_BY_SGO_ID,
+  catalogTeamFor,
+  readsRoster,
   ROSTER_RULES,
   SGO_LEAGUE_BY_SPORT,
   type CatalogBaseline,
@@ -117,7 +118,7 @@ export function rosterProblems(teams: readonly TeamCoverage[], rule: RosterRule)
   return [
     ...(rule.teams !== null && known !== rule.teams ? [`${known} teams, expected ${rule.teams}`] : []),
     ...teams.flatMap((entry) => {
-      if (!entry.providerTeam) return rule.teams === null ? [] : [`no SGO team matched ${entry.team}`];
+      if (!entry.providerTeam) return rule.teams === null || rule.notListed?.includes(entry.team) ? [] : [`no SGO team matched ${entry.team}`];
       if (!entry.read) return [`${entry.team} was not read`];
       if (entry.players < rule.minPlayers) return [`${entry.team} lists ${entry.players} players, fewer than ${rule.minPlayers}`];
       if (entry.players > rule.maxPlayers) return [`${entry.team} lists ${entry.players} players, more than ${rule.maxPlayers}`];
@@ -246,7 +247,8 @@ export function planReferenceCatalog(
       ).values(),
     ];
     const teamToCatalog = matchTeams(providerTeams, catalogTeams, options, findings, note);
-    const rostersRead = providerTeams.filter((team) => complete.has(`players:${team.teamID}`));
+    const wantedTeams = providerTeams.filter((team) => readsRoster(providerLeague, team.teamID));
+    const rostersRead = wantedTeams.filter((team) => complete.has(`players:${team.teamID}`));
     const providerTeamOf = new Map([...teamToCatalog].map(([providerTeam, ours]) => [ours, providerTeam]));
     // Counted by the team each player names, so a filter the provider ignored cannot fill a roster.
     const listed = new Map<string, number>();
@@ -265,8 +267,9 @@ export function planReferenceCatalog(
         };
       })
       .sort((a, b) => a.team.localeCompare(b.team));
-    const problems = rosterProblems(row.teams, (options.rosterRules ?? ROSTER_RULES)[sport] ?? UNSIZED_LEAGUE);
-    const fullyRead = providerTeams.length > 0 && rostersRead.length === providerTeams.length && problems.length === 0;
+    const rule = (options.rosterRules ?? ROSTER_RULES)[sport] ?? UNSIZED_LEAGUE;
+    const problems = rosterProblems(row.teams, rule);
+    const fullyRead = wantedTeams.length > 0 && rostersRead.length === wantedTeams.length && problems.length === 0;
     row.read = fullyRead ? 'complete' : 'partial';
 
     const providerTeamIds = new Set(providerTeams.map((team) => team.teamID));
@@ -327,7 +330,7 @@ export function planReferenceCatalog(
       }
       // The collector used to save SGO's own team id, so that link names the same team.
       const link = teamLink(existing);
-      const stored = link && !teamByExternalId.has(link) ? (CATALOG_TEAM_BY_SGO_ID[link] ?? link) : link;
+      const stored = link && !teamByExternalId.has(link) ? (catalogTeamFor(providerLeague, link) ?? link) : link;
       const lastObserved = catalogBlock(existing)?.observed_at;
       if (typeof lastObserved === 'string' && Date.parse(lastObserved) > Date.parse(snapshot.observedAt)) {
         findings.conflicts.push(
@@ -383,7 +386,7 @@ export function planReferenceCatalog(
       const shown = problems.slice(0, 5).join('; ');
       held.push({
         transfers: transferFindings,
-        reason: `${sport}: ${rostersRead.length} of ${providerTeams.length} rosters were read, so ${count} changes wait${shown ? ` (${shown}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''})` : ''}`,
+        reason: `${sport}: ${rostersRead.length} of ${wantedTeams.length} rosters were read, so ${count} changes wait${shown ? ` (${shown}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''})` : ''}`,
       });
     } else if (
       transferChanges.length > BULK_TRANSFER_LIMIT &&
@@ -403,13 +406,15 @@ export function planReferenceCatalog(
     );
     for (const player of catalogPlayers) {
       if (observedIds.has(player.id)) continue;
-      if (matched.heldIds.has(player.id) || !fullyRead) {
+      const link = teamLink(player);
+      const unreadable = link !== null && rule.notListed?.includes(link) && !providerTeamOf.has(link);
+      if (matched.heldIds.has(player.id) || !fullyRead || unreadable) {
         row.linksUnverified += 1;
         continue;
       }
       row.staleLinks += 1;
       findings.staleLinks.push(
-        note(player.external_id ?? player.id, player.display_name, `stored team ${teamLink(player) ?? 'none'}; on no roster read ${snapshot.observedAt.slice(0, 10)}. Kept, not changed`),
+        note(player.external_id ?? player.id, player.display_name, `stored team ${link ?? 'none'}; on no roster read ${snapshot.observedAt.slice(0, 10)}. Kept, not changed`),
       );
     }
   }
@@ -483,7 +488,7 @@ function matchTeams(
   const claimedBy = new Map<string, string>();
   for (const team of [...providerTeams].sort((a, b) => a.teamID.localeCompare(b.teamID))) {
     const name = team.names.long ?? team.names.medium ?? team.teamID;
-    const approved = options.approvedTeamMap?.[team.teamID] ?? CATALOG_TEAM_BY_SGO_ID[team.teamID];
+    const approved = options.approvedTeamMap?.[team.teamID] ?? catalogTeamFor(team.leagueID, team.teamID);
     const target = catalog.has(team.teamID)
       ? [team.teamID]
       : approved && catalog.has(approved)

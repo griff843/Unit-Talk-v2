@@ -6,12 +6,13 @@ import {
   SgoBudgetError,
   type SgoUsageBudget,
 } from '../../../apps/ingestor/src/sgo-usage-budget.js';
-import type {
-  ProviderPlayer,
-  ProviderSnapshot,
-  ProviderTeam,
-  ScopeKey,
-  SnapshotScope,
+import {
+  readsRoster,
+  type ProviderPlayer,
+  type ProviderSnapshot,
+  type ProviderTeam,
+  type ScopeKey,
+  type SnapshotScope,
 } from './types.js';
 
 export const SGO_API_ORIGIN = 'https://api.sportsgameodds.com';
@@ -224,10 +225,11 @@ export async function pullReferenceSnapshot(options: PullOptions): Promise<Provi
         .sort((left, right) => left.teamID.localeCompare(right.teamID));
       // SGO's REST /players filters by team, event or player only, never by league, so it is read team by team.
       // SGO does not say it lists only current players, so a few who name another team are kept and counted.
-      for (const team of teams) {
+      const wanted = teams.filter((team) => readsRoster(league, team.teamID));
+      for (const team of wanted) {
         await readScope(`players:${team.teamID}`, 'players', { teamID: team.teamID }, { field: 'teamID', value: team.teamID, othersAllowed: 0.5 });
       }
-      log(`${league}: ${teams.length} teams read, ${spent} objects used in this run`);
+      log(`${league}: ${wanted.length} of ${teams.length} teams read, ${spent} objects used in this run`);
     }
   } catch (error) {
     log(`pull stopped: ${error instanceof Error ? error.message : String(error)}`);

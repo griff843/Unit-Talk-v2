@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { SGO_TEAM_IDS } from '../../../apps/ingestor/src/sgo-team-ids.js';
 import { createTempWorkspace } from '../temp-workspace.js';
 import { estimateLeague, estimatePull } from './estimate.js';
 import { ANY_ROSTER, baselineOf, player, startFakeSgo, team, type FakeSgoData } from './fixtures.js';
@@ -203,10 +204,10 @@ test('provider teams never create a catalog team, and an approved map links them
   const akron = team('NCAAF', 'unit-talk:ncaaf:ncaa:5', 'University of Akron', { abbreviation: 'Akron' });
   const snapshot = snapshotOf(
     [
-      sgoTeam('AKRON_NCAAF', 'Akron Zips', { names: { long: 'Akron Zips', medium: 'Zips' } }),
+      sgoTeam('AKRON_OLD_NCAAF', 'Akron Zips', { names: { long: 'Akron Zips', medium: 'Zips' } }),
       sgoTeam('NOWHERE_NCAAF', 'Nowhere State'),
     ],
-    [sgoPlayer('Q_B_1_NCAAF', 'Q B', 'AKRON_NCAAF')],
+    [sgoPlayer('Q_B_1_NCAAF', 'Q B', 'AKRON_OLD_NCAAF')],
   );
   const baseline = baselineOf([akron]);
   const unapproved = planReferenceCatalog(baseline, snapshot);
@@ -214,9 +215,15 @@ test('provider teams never create a catalog team, and an approved map links them
   assert.match(unapproved.findings.providerTeamsNotInCatalog[0]?.detail ?? '', /unit-talk:ncaaf:ncaa:5; needs approval/);
   assert.equal(unapproved.findings.noProviderTeam.length, 1);
 
-  const approved = planReferenceCatalog(baseline, snapshot, { approvedTeamMap: { AKRON_NCAAF: 'unit-talk:ncaaf:ncaa:5' } });
-  assert.equal(approved.changes[0]?.input.metadata.team_external_id, 'unit-talk:ncaaf:ncaa:5');
-  assert.ok(approved.changes.every((change) => change.input.participantType === 'player'));
+  // A league with the collector's reviewed list takes its matches from there alone.
+  const mapped = planReferenceCatalog(baseline, snapshot, { approvedTeamMap: { AKRON_OLD_NCAAF: 'unit-talk:ncaaf:ncaa:5' } });
+  assert.equal(mapped.changes.length, 0);
+
+  const hawks = planReferenceCatalog(baselineOf([team('NBA', 'our-hawks', 'Hawks')]), snapshotOf([sgoTeam(HAWKS, 'Atlanta Hawks')], [sgoPlayer('A_B_1_NBA', 'A B', HAWKS)]), {
+    approvedTeamMap: { [HAWKS]: 'our-hawks' },
+  });
+  assert.equal(hawks.changes[0]?.input.metadata.team_external_id, 'our-hawks');
+  assert.ok(hawks.changes.every((change) => change.input.participantType === 'player'));
 });
 
 test("SGO's Clippers id links players to our Clippers, and a similar unknown id links to nothing", () => {
@@ -310,6 +317,67 @@ test('the largest rosters SGO listed on 2026-12-30 are believed', () => {
   const plan = planCatalog(baseline, snapshotOf(teams, [...players, ...largest]));
   checkProductionPlan(plan);
   assert.equal(plan.held.length, 0);
+});
+
+/** One college league with every team SGO lists, each at the smallest size its rule accepts. */
+function collegeLeague(sport: 'NCAAF' | 'NCAAB') {
+  const ids = Object.entries(SGO_TEAM_IDS[sport] ?? {});
+  const rule = ROSTER_RULES[sport];
+  const ours = [...ids.map(([, externalId]) => externalId), ...(rule?.notListed ?? [])];
+  return {
+    ids,
+    catalog: ours.map((externalId) => team(sport, externalId, externalId)),
+    teams: ids.map(([sgoId]) => sgoTeam(sgoId, sgoId)),
+    players: ids.flatMap(([sgoId]) => Array.from({ length: rule?.minPlayers ?? 0 }, (_, i) => sgoPlayer(`P${i}_${sgoId}`, `Player ${i} ${sgoId}`, sgoId))),
+  };
+}
+
+test('college players link to our schools through the reviewed SGO ids, never through a name', () => {
+  for (const sport of ['NCAAF', 'NCAAB'] as const) {
+    const { ids, catalog, teams, players } = collegeLeague(sport);
+    const baseline = baselineOf(catalog);
+    // SGO also lists a team we left out on purpose. Its roster is not read and holds nothing up.
+    const extra = sgoTeam(`LEFT_OUT_${sport}`, catalog[0]?.display_name ?? '');
+    const snapshot = snapshotOf([...teams, extra], players, [`players:LEFT_OUT_${sport}`]);
+    const plan = planCatalog(baseline, snapshot);
+    const row = plan.coverage.find((entry) => entry.sport === sport);
+    assert.deepEqual([row?.read, row?.teams.length, row?.newPlayers], ['complete', ROSTER_RULES[sport]?.teams, players.length], plan.held[0]?.reason);
+    const byId = new Map(ids);
+    for (const change of plan.changes) {
+      assert.equal(change.input.metadata.team_external_id, byId.get(change.input.externalId.replace(/^P\d+_/, '')));
+      assert.deepEqual([change.input.sport, change.input.league], [sport, sport]);
+    }
+    assert.deepEqual(plan.findings.providerTeamsNotInCatalog.map((entry) => entry.key), [`LEFT_OUT_${sport}`]);
+    assert.equal(planCatalog(projectPlan(baseline, plan), snapshot).changes.length, 0);
+    assert.throws(() => checkProductionPlan(plan), new RegExp(`${sport} is not approved for production`));
+  }
+});
+
+test('a college league waits while its teams are not in our catalog, or one listed school was not read', () => {
+  const basketball = collegeLeague('NCAAB');
+  const none = planCatalog(baselineOf([]), snapshotOf(basketball.teams, basketball.players));
+  assert.equal(none.changes.length, 0);
+  assert.match(none.held[0]?.reason ?? '', /^NCAAB: .*\(0 teams, expected 365\)/);
+  const most = planCatalog(baselineOf(basketball.catalog.slice(1)), snapshotOf(basketball.teams, basketball.players));
+  assert.equal(most.changes.length, 0);
+  assert.match(most.held[0]?.reason ?? '', /364 teams, expected 365/);
+
+  const football = collegeLeague('NCAAF');
+  const unread = planCatalog(baselineOf(football.catalog), snapshotOf(football.teams, football.players, ['players:AKRON_NCAAF']));
+  assert.equal(unread.changes.length, 0);
+  assert.match(unread.held[0]?.reason ?? '', /261 of 262 rosters.*unit-talk:ncaaf:ncaa:5 was not read/);
+});
+
+test('only the football schools SGO is known not to list may go unmatched, and their players are not called gone', () => {
+  const { catalog, teams, players } = collegeLeague('NCAAF');
+  const chicagoState = 'unit-talk:ncaaf:ncaa:136';
+  const stored = [player('NCAAF', 'KEPT_1_NCAAF', 'Kept', chicagoState), player('NCAAF', 'LEFT_1_NCAAF', 'Left', 'unit-talk:ncaaf:ncaa:5'), player('NCAAF', 'P0_AKRON_NCAAF', 'Player 0 AKRON_NCAAF', 'AKRON_NCAAF')];
+  const plan = planCatalog(baselineOf([...catalog, ...stored]), snapshotOf(teams, players));
+  assert.equal(plan.held.length, 0);
+  assert.deepEqual(plan.findings.staleLinks.map((entry) => entry.key), ['LEFT_1_NCAAF']);
+  assert.equal(plan.changes.find((change) => change.input.externalId === 'P0_AKRON_NCAAF')?.kind, 'link-fix', "SGO's own id is the same school");
+  const gone = planCatalog(baselineOf(catalog), snapshotOf(teams.filter((entry) => entry.teamID !== 'AKRON_NCAAF'), players));
+  assert.match(gone.held[0]?.reason ?? '', /no SGO team matched unit-talk:ncaaf:ncaa:5/);
 });
 
 test('an empty, missing, thin, swollen or unread team stops its league, and nobody in it is called gone', () => {
@@ -409,6 +477,24 @@ test('a pull pages to the end, keeps the key out of URLs, and resumes without pa
     for (const entry of files) {
       assert.doesNotMatch(fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'), /fake-trial-key-value/);
     }
+  } finally {
+    await sgo.close();
+  }
+});
+
+test('a college pull reads only the schools on the reviewed list', async () => {
+  const names = ['AKRON_NCAAF', 'LEFT_OUT_NCAAF'];
+  const sgo = await startFakeSgo({
+    teams: names.map((teamID) => ({ teamID, leagueID: 'NCAAF', names: { long: teamID } })),
+    players: names.map((teamID) => ({ playerID: `ONE_${teamID}`, teamID, leagueID: 'NCAAF', names: { display: teamID } })),
+  });
+  try {
+    const out = path.join(tempDir(), 'pull');
+    const result = await cli(['pull', '--leagues', 'NCAAF', '--out', out, '--max-objects', '1000', '--origin', sgo.origin], { ...LIMITS, SGO_API_KEY: KEY });
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /NCAAF: 1 of 2 teams read/);
+    assert.deepEqual(sgo.requests.filter((request) => request.path.includes('/players')).map((request) => new URL(request.path, 'http://x').searchParams.get('teamID')), ['AKRON_NCAAF']);
+    assert.equal(loadSnapshot(out).teams.length, 2, 'the team left out is still reported');
   } finally {
     await sgo.close();
   }
