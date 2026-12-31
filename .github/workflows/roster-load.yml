@@ -1,7 +1,8 @@
 name: Roster load (production, by hand)
 
-# WORK-2026122405. One-time load of full NBA, NFL, NHL and MLB rosters, approved by the owner on
-# 2026-12-25. Three separate runs, each started by hand from main:
+# WORK-2026122405. Loads full rosters: NBA, NFL, NHL and MLB together, or one college league. The
+# owner approved the four-league load once. A college league is only offered here: every read or
+# load of one needs the owner's own yes first. Three separate runs, each started by hand from main:
 #   plan    reads SGO rosters and our catalog, writes nothing, and prints a plan id
 #   import  applies exactly that plan, from that run, within 24 hours
 #   undo    puts back the details that plan's import changed; it never deletes a player
@@ -16,6 +17,12 @@ on:
         type: choice
         options: [plan, import, undo]
         default: plan
+      leagues:
+        description: 'which rosters; import and undo need the same choice as their plan run'
+        required: true
+        type: choice
+        options: ['NBA,NFL,NHL,MLB', NCAAF, NCAAB]
+        default: 'NBA,NFL,NHL,MLB'
       source_run_id:
         description: 'import and undo: the number of the plan run'
         required: false
@@ -36,12 +43,13 @@ concurrency:
 
 jobs:
   roster:
-    name: Roster ${{ inputs.action }}
+    name: Roster ${{ inputs.action }} (${{ inputs.leagues }})
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 60
     env:
       WORK_DIR: ${{ github.workspace }}/.out/roster-load
+      LEAGUES: ${{ inputs.leagues }}
     steps:
       - name: Refuse unless started by hand from main, with the inputs the action needs
         env:
@@ -82,14 +90,20 @@ jobs:
           UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '60'
           UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: '1000'
           UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: '50000'
-          UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '50000'
+          UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '100000'
           UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY: '1000000'
           UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '5000000'
         # Logs here are public, so an account limit in a refusal is masked.
         run: |
           set -euo pipefail
-          pnpm exec tsx scripts/ops/reference-catalog/cli.ts pull --leagues NBA,NFL,NHL,MLB \
-            --out "$WORK_DIR/pull" --max-objects 20000 --live 2>&1 \
+          case "$LEAGUES" in
+            NBA,NFL,NHL,MLB) MAX_OBJECTS=20000 ;;
+            NCAAF) MAX_OBJECTS=45000 ;;
+            NCAAB) MAX_OBJECTS=15000 ;;
+            *) echo '::error::unknown leagues'; exit 1 ;;
+          esac
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts pull --leagues "$LEAGUES" \
+            --out "$WORK_DIR/pull" --max-objects "$MAX_OBJECTS" --live 2>&1 \
             | sed -uE '/the account allows|stop fraction/ s/[0-9]+/#/g'
 
       - name: Read our catalog and make the plan (writes nothing)
@@ -102,7 +116,7 @@ jobs:
           pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-export --out "$WORK_DIR/baseline.json"
           # Every league is listed because a person reviews the transfers before they start the import.
           pnpm exec tsx scripts/ops/reference-catalog/cli.ts plan --baseline "$WORK_DIR/baseline.json" --snapshot "$WORK_DIR/pull" \
-            --out "$WORK_DIR/plan" --approve-transfers NBA,NFL,NHL,MLB
+            --out "$WORK_DIR/plan" --approve-transfers "$LEAGUES"
           cat "$WORK_DIR/plan/report.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$WORK_DIR/plan/report.md"
 
@@ -131,7 +145,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PLAN_ID: ${{ inputs.plan_id }}
         run: >-
-          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-import --baseline "$WORK_DIR/baseline.json"
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-import --leagues "$LEAGUES" --baseline "$WORK_DIR/baseline.json"
           --plan "$WORK_DIR/plan/plan.json" --expect "$PLAN_ID" --journal "$WORK_DIR/journal"
 
       - name: Undo the import
@@ -141,7 +155,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PLAN_ID: ${{ inputs.plan_id }}
         run: >-
-          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-rollback --baseline "$WORK_DIR/baseline.json"
+          pnpm exec tsx scripts/ops/reference-catalog/cli.ts production-rollback --leagues "$LEAGUES" --baseline "$WORK_DIR/baseline.json"
           --plan "$WORK_DIR/plan/plan.json" --expect "$PLAN_ID"
 
       # Artifacts of a public repository can be downloaded by anyone, and these hold provider data.

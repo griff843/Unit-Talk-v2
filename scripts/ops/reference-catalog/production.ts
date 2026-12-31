@@ -5,8 +5,16 @@ import { ROSTER_RULES, type CatalogBaseline } from './types.js';
 
 /** The one project a production load may reach. */
 export const PRODUCTION_URL = 'https://zfzdnfwdarxucxtaojxm.supabase.co';
-/** The leagues the owner approved for a one-time load on 2026-12-25. Adding one is a reviewed change. */
-export const APPROVED_SPORTS: readonly string[] = ['NBA', 'NFL', 'NHL', 'MLB'];
+/**
+ * What one production load may cover, exactly as the workflow offers it, and the most changes it
+ * should need. Being listed here starts nothing: every load, and every college read, still needs
+ * the owner's own yes. Adding one is a reviewed change.
+ */
+export const PRODUCTION_LOADS: Readonly<Record<string, number>> = {
+  'NBA,NFL,NHL,MLB': 10_000,
+  NCAAF: 45_000,
+  NCAAB: 15_000,
+};
 const PAGE = 1000;
 const READ_GROUP = 100;
 const WRITE_GROUP = 20;
@@ -57,9 +65,15 @@ export async function exportProductionBaseline(client: UnitTalkSupabaseClient, n
   };
 }
 
+function loadOf(leagues: string): { sports: string[]; maxChanges: number } {
+  const maxChanges = Object.hasOwn(PRODUCTION_LOADS, leagues) ? PRODUCTION_LOADS[leagues] : undefined;
+  if (maxChanges === undefined) throw new Error(`refused for production: ${leagues} is not one of ${Object.keys(PRODUCTION_LOADS).join(' | ')}`);
+  return { sports: leagues.split(','), maxChanges };
+}
+
 /** Checks every team again from the plan's own counts, rather than trusting its word "complete". */
-const unreadRosters = (plan: CatalogPlan): string[] =>
-  APPROVED_SPORTS.flatMap((sport) => {
+const unreadRosters = (plan: CatalogPlan, sports: string[]): string[] =>
+  sports.flatMap((sport) => {
     const row = plan.coverage.find((entry) => entry.sport === sport);
     const rule = ROSTER_RULES[sport];
     if (!row || !rule) return [`${sport} rosters were not all read (missing)`];
@@ -69,14 +83,25 @@ const unreadRosters = (plan: CatalogPlan): string[] =>
     ];
   });
 
-/** Refuses a plan that is not a full read of exactly the approved leagues, or that is unexpectedly large. */
-export function checkProductionPlan(plan: CatalogPlan): void {
+const otherSports = (plan: CatalogPlan, sports: string[]): string[] => [
+  ...new Set(plan.changes.filter((change) => !sports.includes(change.sport)).map((change) => `${change.sport} is not in this load`)),
+];
+
+/** Refuses a plan that is not a full read of exactly the leagues this load names, or that is unexpectedly large. */
+export function checkProductionPlan(plan: CatalogPlan, leagues: string): void {
+  const { sports, maxChanges } = loadOf(leagues);
   const problems = [
-    ...new Set(plan.changes.filter((change) => !APPROVED_SPORTS.includes(change.sport)).map((change) => `${change.sport} is not approved for production`)),
-    ...unreadRosters(plan),
+    ...otherSports(plan, sports),
+    ...unreadRosters(plan, sports),
     ...plan.held.map((entry) => `held: ${entry.reason}`),
-    ...(plan.changes.length > 10_000 ? [`${plan.changes.length} changes is more than a one-time load should need`] : []),
+    ...(plan.changes.length > maxChanges ? [`${plan.changes.length} changes is more than a one-time load should need`] : []),
   ];
+  if (problems.length > 0) throw new Error(`refused for production:\n- ${problems.join('\n- ')}`);
+}
+
+/** An undo may only touch the leagues the run is named after, because that name is what gets approved. */
+export function checkUndoLeagues(plan: CatalogPlan, leagues: string): void {
+  const problems = otherSports(plan, loadOf(leagues).sports);
   if (problems.length > 0) throw new Error(`refused for production:\n- ${problems.join('\n- ')}`);
 }
 
