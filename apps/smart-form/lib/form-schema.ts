@@ -16,6 +16,11 @@ import {
 export { MARKET_TYPE_IDS, MARKET_TYPE_LABELS };
 export type { MarketTypeId };
 
+/** A yes/no bet the form takes as over or under 0.5, the way sportsbooks also list it. */
+export function isYesNoStat(statType: string | undefined): boolean {
+  return /^(double-double|triple-double)$/iu.test(statType?.trim() ?? '');
+}
+
 /**
  * Operator numeric guardrails for the units field, declared once so the schema and every
  * control that edits the field derive their bounds from the same place. Before UTV2-1855 the
@@ -106,6 +111,8 @@ export const betFormSchema = z
     if (marketFamily === 'player-prop') {
       if (!data.playerName?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Player name is required', path: ['playerName'] });
+      } else if (isYesNoStat(data.statType) && data.line !== 0.5) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use 0.5: over is Yes, under is No', path: ['line'] });
       }
       if (!data.statType?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Stat type is required', path: ['statType'] });

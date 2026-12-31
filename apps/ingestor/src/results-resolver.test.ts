@@ -443,6 +443,55 @@ test('WORK-2026121512: scores that disagree write no total, moneyline or margin'
   }
 });
 
+test("each team's points are saved with the team, and a team total that disagrees is held", async () => {
+  const teamTotal = (side: 'home' | 'away', score: number): Market => ({
+    ...teamScore('sp', side, score),
+    oddId: `points-${side}-game-ou-over`,
+    baseMarketKey: 'points-all-game-ou',
+  });
+  const right = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamTotal('home', 107), teamTotal('away', 106)])],
+    right.repositories,
+  );
+  assert.equal(await right.value('game_total_ou', 'team-home'), 107);
+  assert.equal(await right.value('game_total_ou', 'team-away'), 106);
+  assert.equal(await right.value('game_total_ou', null), 213);
+
+  const wrong = await storedGame();
+  const summary = await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamTotal('home', 101)])],
+    wrong.repositories,
+  );
+  assert.equal(summary.eventsWithConflictingScores, 1);
+  assert.equal(await wrong.value('game_total_ou', 'team-home'), undefined);
+});
+
+test("a pitcher's outs are also saved as innings", async () => {
+  const { repositories, value } = await storedGame('MLB');
+  const pitcher = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_PITCHER',
+    displayName: 'Invented Pitcher',
+    participantType: 'player',
+    sport: 'MLB',
+    league: 'MLB',
+    metadata: {},
+  });
+  await resolveAndInsertResults(
+    [finalResult([{
+      oddId: 'pitching_outs-INVENTED_PITCHER-game-ou-over',
+      baseMarketKey: 'pitching_outs-all-game-ou',
+      providerParticipantId: 'INVENTED_PITCHER',
+      providerSide: null,
+      score: 17,
+      scoringSupported: true,
+    }])],
+    repositories,
+  );
+  assert.equal(await value('player_pitching_outs_ou', pitcher.id), 17);
+  assert.equal(await value('player_pitching_innings_ou', pitcher.id), 5.67);
+});
+
 test('WORK-2026121512: period scores are never read as full-game scores', () => {
   const period = { ...teamScore('sp', 'home', 67), baseMarketKey: 'points-all-reg-sp' };
   assert.deepEqual(resolveFullGameTeamScores([period, ...fullGame(105, 104)]), {
