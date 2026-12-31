@@ -92,6 +92,7 @@ import {
   handleCapperRecap,
   handleMemberPerformance,
 } from './routes/member-performance.js';
+import { handlePublicResults, publicResultsEnabled } from './routes/public-results.js';
 import { handleTracePickRoute } from './routes/picks.js';
 import { handleScoreDisputes } from './routes/score-disputes.js';
 import { handleParticipantMediaRoute } from './routes/participant-media.js';
@@ -546,6 +547,10 @@ export async function routeRequest(
       runtime,
       promotionPreviewMatch[1] ?? '',
     );
+  }
+
+  if (method === 'GET' && url.pathname === '/api/public/results' && publicResultsEnabled()) {
+    return handlePublicResults(response, runtime);
   }
 
   if (method === 'GET' && url.pathname === '/api/shadow-models/summary') {

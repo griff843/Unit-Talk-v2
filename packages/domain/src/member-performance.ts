@@ -147,7 +147,10 @@ function summarize(records: readonly PublicPerformanceRecord[]) {
   let priced = true;
   let net = 0;
   let stake = 0;
-  for (const record of records.filter(decided)) {
+  // RECAP_CONTRACT.md section 6: a push is risked and wins nothing. A void is not risked.
+  for (const record of records.filter(
+    (r) => decided(r) || r.settlement.result === 'push',
+  )) {
     const units = record.stakeUnits;
     const odds = record.odds;
     if (
@@ -165,13 +168,15 @@ function summarize(records: readonly PublicPerformanceRecord[]) {
     }
     stake += units;
     net +=
-      record.settlement.result === 'loss'
-        ? -units
-        : units * (odds > 0 ? odds / 100 : 100 / Math.abs(odds));
+      record.settlement.result === 'push'
+        ? 0
+        : record.settlement.result === 'loss'
+          ? -units
+          : units * (odds > 0 ? odds / 100 : 100 / Math.abs(odds));
   }
   if (!Number.isFinite(net) || !Number.isFinite(stake))
     throw new Error('Performance arithmetic overflow');
-  const roiPct = priced && stake > 0 ? (net / stake) * 100 : null;
+  const roiPct = priced && wins + losses > 0 && stake > 0 ? (net / stake) * 100 : null;
   if (roiPct !== null && !Number.isFinite(roiPct))
     throw new Error('Performance arithmetic overflow');
   return {

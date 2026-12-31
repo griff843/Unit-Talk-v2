@@ -16,6 +16,7 @@ import { handleSubmitPick } from './handlers/submit-pick.js';
 import { transitionPickLifecycle } from './lifecycle-service.js';
 import { getCapperRecap } from './member-performance-service.js';
 import { computeRecapSummary } from './recap-service.js';
+import { getResultsRecord } from './results-record-service.js';
 import { recordPickSettlement } from './settlement-service.js';
 
 const environment = loadEnvironment();
@@ -240,4 +241,13 @@ test('WORK-2026121579 live staging: a void and a correction in a recap and in /r
     picks.map((pick) => [pick.result, pick.corrected, pick.previousResult, pick.clvPercent]).sort(),
     [['loss', true, 'win', null], ['void', false, null, null]],
   );
+
+  // The website's record, from the same saved rows: the queue row must hold the price as posted.
+  const record = await getResultsRecord(readers, now);
+  assert.deepEqual(
+    record.rows.map((row) => [row.result, row.corrected, row.changedAfterPosting, row.odds, row.stakeUnits,
+      row.profitLossUnits, row.riskedUnits]).sort(),
+    [['loss', true, false, -110, 1, -1, 1], ['void', false, false, -110, 1, 0, 0]],
+  );
+  assert.deepEqual([record.heldForReview, record.awaitingResult], [0, 0]);
 });
