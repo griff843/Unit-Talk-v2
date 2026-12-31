@@ -165,6 +165,76 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
   }
 });
 
+test('an import finishes while a collector keeps writing older teams, and finishes again after an undo', { skip }, async () => {
+  const db = await openDisposableDatabase(process.env);
+  const dir = tempDir('import-busy');
+  const refresh = await startRefresh(db, dir);
+  try {
+    assert.equal((await refresh.pull()).code, 0);
+    const plan = await refresh.plan('plan');
+    const { participants } = JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof importPlan>[0]['baseline'];
+    const teamBefore = new Map(participants.map((row) => [row.external_id, row.metadata?.team_external_id]));
+    const transfers = plan.changes.filter((change) => change.kind === 'transfer').map((change) => change.input);
+    const created = plan.changes.filter((change) => change.kind === 'new-player').map((change) => change.input);
+    const moved = plan.changes.find((change) => change.kind === 'detail-fill')?.input as (typeof created)[number];
+    const seen = (input: (typeof created)[number], team: unknown) => ({ externalId: input.externalId, displayName: input.displayName, participantType: 'player' as const, sport: input.sport, league: input.league, metadata: { team_external_id: team as string } });
+    const elsewhere = (input: (typeof created)[number]) => transfers.map((entry) => entry.metadata.team_external_id).find((team) => team !== input.metadata.team_external_id);
+    // What the live collector does: SGO's game feed names the old team, and new players turn up in games.
+    const kept = transfers.slice(0, 2);
+    const arrived = [created[0], created.at(-1)].map((input) => input as (typeof created)[number]);
+    const games = [
+      ...kept.map((input) => seen(input, teamBefore.get(input.externalId))),
+      ...arrived.map((input) => seen(input, elsewhere(input))),
+      seen(moved, elsewhere(moved)),
+    ];
+    let running = true;
+    let rounds = 0;
+    const collector = (async () => {
+      while (running) {
+        await refresh.participants.upsertManyByExternalId(games);
+        rounds += 1;
+      }
+    })();
+    const report = async (name: string) => {
+      const result = await refresh.import(name);
+      assert.equal(result.code, 0, result.output);
+      return JSON.parse(result.output) as { written: number; alreadyApplied: number; skipped: Array<{ externalId: string }>; overwritten: string[] };
+    };
+    const named = new Set(games.map((game) => game.externalId));
+    let first: Awaited<ReturnType<typeof report>>;
+    try {
+      first = await report('plan');
+    } finally {
+      running = false;
+      await collector;
+    }
+    assert.ok(rounds > 5, `the collector wrote ${rounds} times during the import`);
+    const others = [...first.skipped.map((entry) => entry.externalId), ...first.overwritten];
+    assert.ok(others.length > 0 && others.every((id) => named.has(id)), JSON.stringify(others));
+    const check = () => {
+      const now = new Map(db.exportBaseline().participants.map((row) => [row.external_id, row.metadata ?? {}]));
+      for (const game of games) assert.equal(now.get(game.externalId)?.team_external_id, game.metadata.team_external_id, `${game.externalId} keeps the collector's team`);
+      for (const { input } of plan.changes) {
+        if (named.has(input.externalId)) continue;
+        for (const [key, value] of Object.entries(input.metadata)) assert.deepEqual(now.get(input.externalId)?.[key], value, `${input.externalId} ${key}`);
+      }
+    };
+    check();
+
+    // A production undo leaves the new players. The same plan then finishes without the first journal.
+    const client = createDatabaseClientFromConnection(db.connection);
+    const undone = await rollbackProduction(client, journalFromPlan(JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof journalFromPlan>[0], plan, plan.planId));
+    assert.ok(undone.restored > 0 && undone.kept.every((id) => named.has(id)), JSON.stringify(undone.kept));
+    fs.rmSync(path.join(dir, 'journal'), { recursive: true });
+    const second = await report('plan');
+    assert.equal(second.written, undone.restored);
+    assert.ok(second.skipped.every((entry) => named.has(entry.externalId)));
+    check();
+  } finally {
+    await refresh.close();
+  }
+});
+
 test('the production read matches the SQL export, and its undo restores changes and keeps new players', { skip }, async () => {
   const db = await openDisposableDatabase(process.env);
   const dir = tempDir('import-production');
