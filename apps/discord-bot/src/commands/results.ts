@@ -112,18 +112,32 @@ function formatSettlementLine(
     settlement.result,
     pick && { ...pick, odds: readSettledOdds(settlement.payload, pick.odds) },
   );
-  const market = pick ? marketLabel(pick.market) : '';
+  const market = pick ? resultMarket(pick) : '';
 
   return [
     mark,
     units === null ? '' : `\`${formatUnits(units)}\``,
     `**${pick?.selection ?? 'Settled pick'}**`,
-    // A prop's selection already names its stat.
-    market && market !== 'player prop' ? `· ${market}` : '',
+    market ? `· ${market}` : '',
     formatCorrection(settlement),
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+/**
+ * A capper's prop names its stat in the selection. A generated one is only a side, like
+ * `over`, so its stat has to come from the market.
+ */
+function resultMarket(pick: QueriedPick): string {
+  const label = marketLabel(pick.market);
+  if (label !== 'player prop') return label;
+  if (!/^(over|under|o|u)?[\s\d.]*$/iu.test(pick.selection)) return '';
+  return pick.market
+    .trim()
+    .toLowerCase()
+    .replace(/(-all-game)?[._-]ou$/u, '')
+    .replace(/[._-]+/gu, ' ');
 }
 
 function resultLabel(result: string | null | undefined) {

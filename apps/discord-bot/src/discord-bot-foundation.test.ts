@@ -791,6 +791,25 @@ test('/results leads with a mark and the units, and never shows an internal mark
   );
 });
 
+test('/results keeps the stat of a prop whose selection is only a side', () => {
+  const text = buildResultsEmbeds(
+    ['a', 'b', 'c'].map((id) => makeRecentSettlement({ id: `s-${id}`, pick_id: id })),
+    [
+      makeQueriedPick({ id: 'a', selection: 'over', market: 'player_points_ou', odds: -110, stake_units: 1 }),
+      makeQueriedPick({ id: 'b', selection: 'Under 7.5', market: 'assists-all-game-ou', odds: -110, stake_units: 1 }),
+      makeQueriedPick({ id: 'c', selection: 'Oso Ighodaro Points O 7.5', market: 'player_points_ou', odds: -110, stake_units: 1 }),
+    ],
+  )[0]!.toJSON().description;
+  assert.equal(
+    text,
+    [
+      '✅ `+0.91u` **over** · player points',
+      '✅ `+0.91u` **Under 7.5** · assists',
+      '✅ `+0.91u` **Oso Ighodaro Points O 7.5**',
+    ].join('\n'),
+  );
+});
+
 test('buildResultsEmbeds paginates after 10 settlements', () => {
   const picks = Array.from({ length: 11 }, (_, index) =>
     makeQueriedPick({ id: `pick-${index}`, selection: `Selection ${index}` }),
