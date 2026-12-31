@@ -108,9 +108,12 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
       const parlay = findParlayRow(history);
       if (parlay) {
         const { byEvent, readBackTo } = await readLog();
+        const ticket =
+          typeof pickOrId === 'string' ? await repositories.picks?.findPickById(pickOrId) : pickOrId;
+        const ticketOdds = ticket?.odds ?? null;
         const changesBefore = await readParlayChanges(parlay, byEvent, readResults);
         return (asOf = Infinity) =>
-          judge(history, parlay.row, changesBefore(asOf), readBackTo, asOf);
+          judge(history, parlay.row, changesBefore(asOf), readBackTo, asOf, ticketOdds);
       }
       const graded = findGradedRow(history);
       if (!graded) return () => null;
@@ -171,13 +174,16 @@ function judge(
   changes: readonly DisputingChange[],
   readBackTo: number,
   asOf: number,
+  /** What a settlement that names no other price was paid at. */
+  ticketOdds: number | null = null,
 ): ScoreDispute | null {
   // A change that agrees with the grading contradicts a person who has since settled the
   // pick another way, or at another price.
   const contradicts = (change: DisputingChange, current: SettlementRecord) =>
     change.outcome !== current.result ||
     (change.asGraded === true &&
-      readSettledOdds(current.payload, null) !== readSettledOdds(gradedRow.payload, null));
+      readSettledOdds(current.payload, ticketOdds) !==
+        readSettledOdds(gradedRow.payload, ticketOdds));
   const settled = history
     .filter((row) => row.status === 'settled' && Date.parse(row.created_at) < asOf)
     .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));

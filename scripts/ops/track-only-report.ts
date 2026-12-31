@@ -26,6 +26,7 @@
  */
 import { pathToFileURL } from 'node:url';
 
+import { readSettledOdds } from '@unit-talk/contracts';
 import {
   resolveEffectiveSettlement,
   type SettlementInput,
@@ -128,6 +129,8 @@ export interface TrackOnlyPickReport {
      * settlement and the stake from another would be a silent mismatch.
      */
     stakeUnits: number | null;
+    /** The price it was paid at, when a parlay's dropped leg changed it. Off the same row. */
+    paidOdds: number | null;
     /** The row `resolveEffectiveSettlement` named, so the choice is auditable. */
     effectiveRecordId: string | null;
     /** 0 = original, 1+ = how many corrections deep the effective row sits. */
@@ -340,6 +343,7 @@ export function resolveSettlement(
       result: null,
       settledAt: null,
       stakeUnits: null,
+      paidOdds: null,
       effectiveRecordId: null,
       correctionDepth: null,
       unresolvableReason: null,
@@ -355,6 +359,7 @@ export function resolveSettlement(
       result: null,
       settledAt: null,
       stakeUnits: null,
+      paidOdds: null,
       effectiveRecordId: null,
       correctionDepth: null,
       unresolvableReason: resolved.reason,
@@ -374,6 +379,7 @@ export function resolveSettlement(
     result: resolved.settlement.result,
     settledAt: resolved.settlement.settled_at,
     stakeUnits: row?.stake_units ?? null,
+    paidOdds: readSettledOdds(row?.payload, null),
     effectiveRecordId: resolved.settlement.effective_record_id,
     correctionDepth: resolved.settlement.correction_depth,
     unresolvableReason: null,

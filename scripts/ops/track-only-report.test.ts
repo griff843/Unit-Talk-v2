@@ -833,6 +833,12 @@ test("a second capper's picks cannot contaminate the first's cohort", () => {
   assert.equal(griff.stats.units.measuredOver, 1);
 });
 
+test('a parlay that lost a leg is counted at the price it was paid', () => {
+  const settlement = resolveSettlement([settlementRow({ payload: { settledOdds: 450 } })]);
+  const input = toStatsInput({ pickId: 'p1', capperId: 'griff843', odds: 950, stakeUnits: 2, settlement });
+  assert.equal(computeTrackOnlyStats([input]).units.net, 9);
+});
+
 test('a correction chain resolves to the tip, not to the newest settled_at', () => {
   // The tip is DELIBERATELY older than the root by `settled_at`, so the previous
   // `settlements[0]` behaviour would have read the root's `win`.

@@ -423,8 +423,11 @@ test('a score that changes back after a person corrected the parlay holds it aga
   await w.winner(a, true);
   await w.total(b, 212);
   assert.equal((await w.grade()).graded, 2);
+  // Confirmed at the price it was graded at, so nothing about it is different.
+  await recordPickSettlement(repriced, { ...byHand('win'), settledOdds: (await w.repos.picks.findPickById(repriced))!.odds! }, w.repos);
   await report('2026-12-21T04:00:00.000Z', 213);
   assert.equal(await verdict(pickId), undefined);
+  assert.equal(await verdict(repriced), undefined);
 
   await report('2026-12-21T04:10:00.000Z', 208);
   assert.equal(await verdict(pickId), 'score-disputed');

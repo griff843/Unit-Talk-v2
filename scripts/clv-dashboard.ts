@@ -11,6 +11,7 @@
  *   npx tsx scripts/clv-dashboard.ts --window-days=7 --out=.out/clv-dashboard.md
  *   npx tsx scripts/clv-dashboard.ts --sample-data --format=json
  */
+import { readSettledOdds } from '@unit-talk/contracts';
 import { loadEnvironment } from '@unit-talk/config';
 import {
   createDatabaseClientFromConnection,
@@ -251,7 +252,7 @@ function toDashboardRow(row: RawSettlementRow): ClvDashboardRow {
   const metadata = asRecord(pick.metadata);
   const nestedClv = asRecord(payload['clv']);
   const stakeUnits = readNumber(pick.stake_units) ?? readNumber(row.stake_units);
-  const odds = readNumber(pick.odds);
+  const odds = readSettledOdds(payload, readNumber(pick.odds));
   const result = readString(row.result);
   const profitUnits = computeProfitUnits(result, odds, stakeUnits);
   const clvPercent = readNumber(payload['clvPercent']) ?? readNumber(nestedClv['clvPercent']);
