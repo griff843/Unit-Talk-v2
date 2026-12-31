@@ -29,12 +29,29 @@ import {
 export interface ObjectHead {
   key: string;
   size: number;
+  /** Changes whenever the stored bytes change. */
+  etag: string;
+}
+
+/** What has to be stored at a key for a write to go ahead: nothing, or exactly the object with this etag. */
+export type PutCondition = { etag: string | null };
+
+/** The object at the key isn't the one the write was allowed to replace. Nothing was written. */
+export class ObjectChangedError extends Error {
+  constructor(key: string) {
+    super(`${key} was written by someone else; nothing was replaced`);
+    this.name = 'ObjectChangedError';
+  }
 }
 
 export interface ObjectStore {
   readonly bucket: string;
   describe(): { kind: 's3' | 'local'; bucket: string; endpoint: string | null };
-  put(key: string, body: Buffer, contentType: string): Promise<void>;
+  /**
+   * Returns the new object's etag. With a condition, the check and the write are one step in the store,
+   * so another writer can't get in between.
+   */
+  put(key: string, body: Buffer, contentType: string, condition?: PutCondition): Promise<string>;
   head(key: string): Promise<ObjectHead | null>;
   get(key: string): Promise<Buffer | null>;
   list(prefix: string): Promise<string[]>;
@@ -64,6 +81,10 @@ function assertSafeKey(key: string): string {
   return key;
 }
 
+function localEtag(body: Buffer): string {
+  return `"${sha256Hex(body)}"`;
+}
+
 export class LocalObjectStore implements ObjectStore {
   readonly bucket: string;
   private readonly root: string;
@@ -85,14 +106,20 @@ export class LocalObjectStore implements ObjectStore {
   // directory has nowhere to record it. Accepting it keeps every caller's call
   // shape identical across the local and S3 stores, so a test written against
   // one is a test of the other.
-  async put(key: string, body: Buffer, _contentType?: string): Promise<void> {
+  async put(key: string, body: Buffer, _contentType?: string, condition?: PutCondition): Promise<string> {
     const target = this.pathFor(key);
+    // Nothing below awaits, so the check and the write are one step within this process.
+    if (condition) {
+      const stored = fs.existsSync(target) ? localEtag(fs.readFileSync(target)) : null;
+      if (stored !== condition.etag) throw new ObjectChangedError(key);
+    }
     fs.mkdirSync(path.dirname(target), { recursive: true });
     // Write-then-rename so a local run has the same atomicity story as a
     // single-part S3 PUT; a partially written file is never observable at the key.
     const tmp = `${target}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, body);
     fs.renameSync(tmp, target);
+    return localEtag(body);
   }
 
   async head(key: string): Promise<ObjectHead | null> {
@@ -100,7 +127,8 @@ export class LocalObjectStore implements ObjectStore {
     if (!fs.existsSync(target)) {
       return null;
     }
-    return { key, size: fs.statSync(target).size };
+    const body = fs.readFileSync(target);
+    return { key, size: body.byteLength, etag: localEtag(body) };
   }
 
   async get(key: string): Promise<Buffer | null> {
@@ -182,20 +210,27 @@ export class S3ObjectStore implements ObjectStore {
     return { client: this.client, commands: this.commands };
   }
 
-  async put(key: string, body: Buffer, contentType: string): Promise<void> {
+  async put(key: string, body: Buffer, contentType: string, condition?: PutCondition): Promise<string> {
     assertSafeKey(key);
     const { client, commands } = await this.ensureClient();
-    await client.send(
-      new commands.PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: body,
-        ContentType: contentType,
-        // Let the service reject a corrupted transfer rather than discovering
-        // it later during checksum verification.
-        ChecksumSHA256: createHash('sha256').update(body).digest('base64'),
-      }),
-    );
+    try {
+      const response = (await client.send(
+        new commands.PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          // Let the service reject a corrupted transfer rather than discovering
+          // it later during checksum verification.
+          ChecksumSHA256: createHash('sha256').update(body).digest('base64'),
+          ...(condition && (condition.etag === null ? { IfNoneMatch: '*' } : { IfMatch: bareEtag(condition.etag) })),
+        }),
+      )) as { ETag?: string };
+      return requireEtag(response.ETag, key);
+    } catch (error) {
+      if (condition && isConditionFailure(error)) throw new ObjectChangedError(key);
+      throw error;
+    }
   }
 
   async head(key: string): Promise<ObjectHead | null> {
@@ -204,8 +239,8 @@ export class S3ObjectStore implements ObjectStore {
     try {
       const response = (await client.send(
         new commands.HeadObjectCommand({ Bucket: this.bucket, Key: key }),
-      )) as { ContentLength?: number };
-      return { key, size: Number(response.ContentLength ?? 0) };
+      )) as { ContentLength?: number; ETag?: string };
+      return { key, size: Number(response.ContentLength ?? 0), etag: requireEtag(response.ETag, key) };
     } catch (error) {
       if (isNotFound(error)) return null;
       throw error;
@@ -258,6 +293,25 @@ export class S3ObjectStore implements ObjectStore {
   baseUri(): string {
     return `s3://${this.bucket}`;
   }
+}
+
+function requireEtag(etag: string | undefined, key: string): string {
+  if (!etag) throw new Error(`the object store returned no etag for ${key}`);
+  return etag;
+}
+
+/**
+ * Hetzner (Ceph) compares a PUT's If-Match with the etag without its quotes, so the quoted form it returns itself never
+ * matches. A store that wants the quotes refuses the write: the conveyor's check then stops the run, nothing is replaced.
+ */
+function bareEtag(etag: string): string {
+  return etag.replace(/^"(.*)"$/, '$1');
+}
+
+/** 412: the stored object differs. 409: another write is in progress. 404: the object to replace is gone. */
+function isConditionFailure(error: unknown): boolean {
+  const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+  return status === 412 || status === 409 || status === 404;
 }
 
 function isNotFound(error: unknown): boolean {

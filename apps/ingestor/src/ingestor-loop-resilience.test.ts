@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
-import { runIngestorCycles } from './ingestor-runner.js';
+import {
+  runIngestorCycles,
+} from './ingestor-runner.js';
 import { RawPayloadCollector } from './raw-payload-collector.js';
 import { shouldWatchdogForceExit, type IngestorLoopProgress } from './heartbeat.js';
 
@@ -306,7 +308,7 @@ test('WORK-2026121527: a results retry that times out holds its league until it 
     leagueTimeoutMs: 1_000,
     sleep: async () => {},
     fetchImpl: ((url: string | URL | Request) => {
-      if (!new URL(String(url)).searchParams.has('eventID')) return Promise.resolve(emptyOdds());
+      if (!new URL(String(url)).searchParams.has('eventIDs')) return Promise.resolve(emptyOdds());
       retries += 1;
       return new Promise<Response>(() => {});
     }) as typeof fetch,
@@ -415,6 +417,7 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     ['evt-in-progress', 'in_progress', started],
     ['evt-postponed', 'postponed', started],
     ['evt-postponed-old', 'postponed', beforeLookback],
+    ['evt-postponed-ancient', 'postponed', new Date(Date.now() - 31 * 24 * 3_600_000).toISOString()],
     ['evt-cancelled', 'cancelled', started],
     ['evt-completed', 'completed', started],
   ] as const) {
@@ -431,11 +434,12 @@ test('finalized repoll: started games not yet final are retried, postponed ones 
     maxCycles: 1,
     sleep: async () => undefined,
     fetchImpl: (async (input: string) => {
-      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? new URL(input).searchParams.get('eventID') ?? '').split(',').filter(Boolean));
+      retried.push(...(new URL(input).searchParams.get('eventIDs') ?? '').split(',').filter(Boolean));
       return new Response(JSON.stringify({ data: [] }));
     }) as unknown as typeof fetch,
   });
-  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-scheduled']);
+  assert.deepEqual([...new Set(retried)].sort(), ['evt-in-progress', 'evt-postponed', 'evt-postponed-old', 'evt-scheduled']);
+  assert.equal(retried.at(-1), 'evt-postponed-old', 'games past the 48 hours come after the recent ones (WORK-2026122722)');
 });
 
 // The missing-odds monitor (WORK-2026121524) reads these fields from the `ingestor.cycle` rows.

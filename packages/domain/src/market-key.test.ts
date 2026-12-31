@@ -1,3 +1,4 @@
+import { parsePeriodMarket, periodResultKey } from './period-markets.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MARKET_KEY_MAP, normalizeMarketKey } from './market-key.js';
@@ -49,6 +50,15 @@ test('MARKET_KEY_MAP includes legacy labels plus smart-form market ids', () => {
   assert.equal(MARKET_KEY_MAP['totals'], 'game_total_ou');
 });
 
+test('normalizeMarketKey maps football props to the names SGO results use, and leaves tackles open', () => {
+  assert.equal(normalizeMarketKey('player.rush_rec_yards'), 'rushing+receiving_yards-all-game-ou');
+  assert.equal(normalizeMarketKey('player.touchdowns'), 'touchdowns-all-game-ou');
+  assert.equal(normalizeMarketKey('player.interceptions'), 'passing_interceptions-all-game-ou');
+  assert.equal(normalizeMarketKey('player_rush_rec_yards_ou'), 'rushing+receiving_yards-all-game-ou');
+  assert.equal(normalizeMarketKey('player_sacks_ou'), 'defense_sacks-all-game-ou');
+  assert.equal(normalizeMarketKey('player.tackles'), 'player.tackles');
+});
+
 // ── UTV2-615: NHL + MLB strikeout entries ─────────────────────────────────────
 
 test('normalizeMarketKey maps NHL player prop keys to canonical grading keys', () => {
@@ -76,4 +86,19 @@ test('normalizeMarketKey passes through already-canonical SGO-format keys unchan
   assert.equal(normalizeMarketKey('goals-all-game-ou'), 'goals-all-game-ou');
   assert.equal(normalizeMarketKey('saves-all-game-ou'), 'saves-all-game-ou');
   assert.equal(normalizeMarketKey('batting-strikeouts-all-game-ou'), 'batting-strikeouts-all-game-ou');
+});
+
+test('a market names its part of the game, and nothing else does', () => {
+  assert.deepEqual(parsePeriodMarket('1h_moneyline'), { period: '1h', bet: 'moneyline' });
+  assert.deepEqual(parsePeriodMarket('f5_spread'), { period: 'f5', bet: 'spread' });
+  assert.deepEqual(parsePeriodMarket('4q_total_ou'), { period: '4q', bet: 'total' });
+  for (const other of ['spread', 'moneyline', 'game_total_ou', 'team_total_ou', '1i_spread', '1h', '1h_toString', 'points-all-1h-sp', '']) {
+    assert.equal(parsePeriodMarket(other), null, other);
+  }
+});
+
+test('result keys never match a market or an SGO name', () => {
+  assert.equal(periodResultKey('1h', 'moneyline'), '1h_moneyline_win');
+  assert.equal(periodResultKey('f5', 'spread'), 'f5_spread_margin');
+  assert.equal(periodResultKey('4q', 'total'), '4q_total_points');
 });

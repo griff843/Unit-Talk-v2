@@ -1,6 +1,11 @@
 import type { CatalogData } from './catalog';
-import type { EventOfferBrowseResult, EventOffersState } from './api-client';
+import type { BrowseSearchResult, EventOffersState } from './api-client';
+export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+import { formatTimeInEST } from './betting-utils';
+import { exactPlayerStat } from './offer-market';
+import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
+import { resolveGoodDownTo } from './good-down-to';
 import type { SubmitPickPayload } from './api-client';
 import type {
   CanonicalParticipantResolution,
@@ -38,16 +43,35 @@ export function easternDateIso(now: Date): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+/**
+ * Who a search result belongs to: a player's team, or a team's opponent. The game and its start
+ * time are shown once, on their own line. The API's `contextLabel` is not used here because it
+ * formats the game's date as a time, so every game read "12:00 AM".
+ */
+export function describeSearchResultContext(result: BrowseSearchResult): string | null {
+  if (result.resultType === 'player') return result.teamName ?? 'Team not listed';
+  if (result.resultType !== 'team') return null;
+  const isTeam = (team: BrowseSearchResult['matchup']['teams'][number]) =>
+    team.teamId === result.participantId || team.participantId === result.participantId;
+  const opponent = result.matchup.teams.some(isTeam)
+    ? result.matchup.teams.find((team) => !isTeam(team))
+    : undefined;
+  return opponent ? `vs ${opponent.displayName}` : null;
+}
+
 export interface SubmissionContext {
   submissionMode?: 'live-offer' | 'manual';
   eventId?: string | null;
   leagueId?: string | null;
   teamId?: string | null;
   playerId?: string | null;
+  /** The picked side is a person: `values.team` and `teamId` are saved as the player. */
+  pickedSideIsPlayer?: boolean;
   canonicalMarketTypeId?: string | null;
   sportsbookId?: string | null;
   manualOverrideFields?: string[];
-  selectedOffer?: Pick<EventOfferBrowseResult, 'providerKey' | 'providerMarketKey' | 'providerParticipantId' | 'snapshotAt'> | null;
+  /** The price the ticket was filled from, as quoted. Edits to the ticket never change it. */
+  selectedOffer?: OfferQuote | null;
   distributionMode?: SmartFormDistributionMode;
   participantResolution?: SmartFormParticipantResolution;
   /**
@@ -71,7 +95,8 @@ export function getStatTypesForSport(
   sportId: string,
 ): string[] {
   const sport = catalog.sports.find((s) => s.id === sportId);
-  return sport?.statTypes ?? [];
+  // The database still lists plain "Tackles" for the NFL, which doesn't say solo or combined.
+  return (sport?.statTypes ?? []).filter((stat) => sportId !== 'NFL' || stat !== 'Tackles');
 }
 
 /**
@@ -118,36 +143,12 @@ export function buildSelectionString(values: BetFormValues): string {
   return '';
 }
 
-export function mapOfferToFormMarketType(offer: Pick<EventOfferBrowseResult, 'marketTypeId' | 'participantId' | 'providerParticipantId'>): MarketTypeId {
-  const marketTypeId = offer.marketTypeId?.toLowerCase() ?? '';
-  if (isMarketTypeId(marketTypeId)) {
-    return marketTypeId;
-  }
-  if (marketTypeId === 'moneyline') {
-    return 'moneyline';
-  }
-  if (marketTypeId.includes('spread')) {
-    return 'spread';
-  }
-  if (marketTypeId.includes('team-total') || marketTypeId.includes('team_total')) {
-    return 'team-total';
-  }
-  // Market type IDs starting with "player_" or "player." are player props regardless
-  // of whether a canonical entity alias exists (providerParticipantId may be set but
-  // participantId is null when provider_entity_aliases has no row for the player).
-  if (marketTypeId.startsWith('player_') || marketTypeId.startsWith('player.')) {
-    return 'player-prop';
-  }
-  if (offer.participantId || offer.providerParticipantId) {
-    return 'player-prop';
-  }
-  return 'total';
-}
-
 export function inferStatTypeFromMarketTypeId(
   marketTypeId: string | null | undefined,
   marketDisplayName?: string | null,
 ): string | undefined {
+  const exact = exactPlayerStat(marketTypeId);
+  if (exact) return exact;
   const marketKey = marketTypeId?.toLowerCase() ?? marketDisplayName?.toLowerCase() ?? '';
   if (
     marketKey.includes('points + assists') ||
@@ -200,6 +201,8 @@ export function inferStatTypeFromMarketTypeId(
   if (marketKey.includes('hits allowed') || marketKey.includes('hits_allowed')) {
     return 'Hits Allowed';
   }
+  if (marketKey.includes('double_double')) return 'Double-Double';
+  if (marketKey.includes('triple_double')) return 'Triple-Double';
   if (
     marketKey.includes('singles') ||
     marketKey.includes('batter_singles') ||
@@ -354,8 +357,13 @@ export function buildSubmissionPayload(
     ...new Set([
       ...(context.manualOverrideFields ?? []).filter((field) => field !== 'player'),
       ...(context.playerProvenance ? ['player'] : []),
+      ...(context.selectedOffer
+        ? editedQuoteFields(context.selectedOffer, { line: values.line, odds: values.odds })
+        : []),
     ]),
   ];
+  const goodDownTo = resolveGoodDownTo(values);
+  const playerId = (context.pickedSideIsPlayer ? context.teamId : context.playerId) ?? null;
   return {
     source: 'smart-form',
     submittedBy: values.capper,
@@ -374,13 +382,13 @@ export function buildSubmissionPayload(
       capper: values.capper,
       sportsbook: values.sportsbook,
       sportsbookId: context.sportsbookId ?? null,
-      player: values.playerName,
-      playerId: context.playerId ?? null,
-      participantId: context.playerId ?? null,
+      player: context.pickedSideIsPlayer ? values.team : values.playerName,
+      playerId,
+      participantId: playerId,
       statType: values.statType,
       overUnder: values.direction,
-      team: values.team,
-      teamId: context.teamId ?? null,
+      team: context.pickedSideIsPlayer ? undefined : values.team,
+      teamId: context.pickedSideIsPlayer ? null : (context.teamId ?? null),
       eventName: values.eventName,
       eventId: context.eventId ?? null,
       leagueId: context.leagueId ?? null,
@@ -402,14 +410,8 @@ export function buildSubmissionPayload(
       ...(context.playerProvenance ? { playerProvenance: context.playerProvenance } : {}),
       manualEntry: manualOverrideFields.length > 0,
       manualOverrideFields,
-      selectedOffer: context.selectedOffer
-        ? {
-            providerKey: context.selectedOffer.providerKey,
-            providerMarketKey: context.selectedOffer.providerMarketKey,
-            providerParticipantId: context.selectedOffer.providerParticipantId,
-            snapshotAt: context.selectedOffer.snapshotAt,
-          }
-        : null,
+      selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
+      ...(goodDownTo ? { goodDownTo } : {}),
       capperConviction: values.capperConviction,
       // UTV2-1379: explicit provenance — this confidence value is a linear
       // mapping of the capper's self-reported conviction (1-10), not a
@@ -535,6 +537,9 @@ const NBA_WNBA_BASKETBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   'minutes played': 'player_minutes_ou',
   'plus minus': 'player_plus_minus_ou',
   'plus/minus': 'player_plus_minus_ou',
+  // Over 0.5 is Yes, under 0.5 is No.
+  'double-double': 'player_double_double',
+  'triple-double': 'player_triple_double',
 };
 
 const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
@@ -550,11 +555,14 @@ const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   interceptions: 'player.interceptions',
 };
 
-// Tackles and Sacks exist as stat_types for NFL only; player_sacks_ou is available
-// for NFL only.
+// player_sacks_ou is available for NFL only. Plain "Tackles" is still read from forms already
+// open, but no longer offered: it doesn't say solo or combined, so it settles by hand.
 const NFL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   ...COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS,
   tackles: 'player.tackles',
+  'solo tackles': 'player.solo_tackles',
+  'assisted tackles': 'player.assisted_tackles',
+  'tackles + assists': 'player.tackles_assists',
   sacks: 'player_sacks_ou',
 };
 
@@ -652,6 +660,29 @@ export const CLIENT_TEAM_SPORT_IDS: ReadonlySet<string> = new Set([
 
 export function isTeamSportId(sportId: string | null | undefined): boolean {
   return CLIENT_TEAM_SPORT_IDS.has((sportId ?? '').trim().toUpperCase());
+}
+
+/** Mirror of `ONE_PERSON_SIDE_SPORTS` in the same server file, pinned by the same kind of test. */
+export const CLIENT_ONE_PERSON_SIDE_SPORT_IDS: ReadonlySet<string> = new Set(['MMA']);
+
+export function hasOnePersonSides(sportId: string | null | undefined): boolean {
+  return CLIENT_ONE_PERSON_SIDE_SPORT_IDS.has((sportId ?? '').trim().toUpperCase());
+}
+
+/**
+ * The form keeps the picked side as `team` in every sport. In a fight the sides are people, so
+ * the resolution names them as players and carries no team.
+ */
+export function withPlayerSides(resolution: CanonicalParticipantResolution): CanonicalParticipantResolution {
+  const asPlayer = (side: CanonicalParticipantResolution['away']) =>
+    side ? { ...side, participantType: 'player' as const, teamId: null } : null;
+  return {
+    ...resolution,
+    away: asPlayer(resolution.away),
+    home: asPlayer(resolution.home),
+    team: null,
+    player: asPlayer(resolution.team),
+  };
 }
 
 /**
@@ -862,6 +893,7 @@ export interface SubmissionGuardFailure {
     | 'canonical-requires-event'
     | 'canonical-without-event-requires-team-sport'
     | 'player-requires-selection'
+    | 'fighter-requires-selection'
     | 'manual-player-requires-structured-teams'
     | 'manual-player-with-canonical-player'
     | 'manual-player-requires-definitive-not-found'
@@ -882,6 +914,8 @@ export interface SubmissionGuardInput {
   playerName?: string | null;
   /** The canonical event backing this submission, or null when none is selected. */
   canonicalEventId?: string | null;
+  /** The picked side's participant id, set only when one was chosen from search or a listed event. */
+  selectedSideId?: string | null;
   /** A canonical player participant id, set only when one was chosen from search. */
   selectedPlayerId?: string | null;
   /** WORK-2026110802: the market is a player prop, so a player must be identified. */
@@ -988,6 +1022,16 @@ export function evaluateSubmissionGuards(
     return null;
   }
 
+  const onePersonSides = hasOnePersonSides(input.sportId);
+  if (onePersonSides && !input.selectedSideId) {
+    // SERVER-RULE: canonical participant resolution without an event is not verifiable
+    return {
+      code: 'fighter-requires-selection',
+      title: 'Choose the fighter to win',
+      description: 'Select one of the two fighters in this matchup.',
+    };
+  }
+
   if (input.identityMode === 'canonical') {
     if (input.canonicalEventId) {
       return null;
@@ -1015,9 +1059,9 @@ export function evaluateSubmissionGuards(
   // explicit and reaches the operator as a submission error, so the honest client
   // behaviour is to send the request and let the authority answer.
 
-  // Outside team sports there is no structured fallback at all.
+  // Outside team sports and fights there is no structured fallback at all.
   // SERVER-RULE: canonical participant resolution without an event is not verifiable
-  if (!teamSport) {
+  if (!teamSport && !onePersonSides) {
     return {
       code: 'canonical-without-event-requires-team-sport',
       title: 'Select a canonical matchup',
@@ -1037,6 +1081,21 @@ export interface OffersStateNotice {
   lastObservedAt: string | null;
 }
 
+/** When a price was seen, in Eastern time like the form's dates. The day is left out when it is today. */
+export function formatObservedAt(isoString: string, now = new Date()): string {
+  const observedAt = new Date(isoString);
+  const time = `${formatTimeInEST(observedAt)} ET`;
+  if (easternDateIso(observedAt) === easternDateIso(now)) return time;
+  const day = observedAt.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+  return `${day}, ${time}`;
+}
+
+/** The status badge while a game's prices have not been read, which is not the same as having none. */
+export function describeUnreadOffers(gameChosen: boolean, failed: boolean): string {
+  if (!gameChosen) return 'Choose a game for live offers';
+  return failed ? 'Offers didn’t load' : 'Loading offers';
+}
+
 /**
  * WORK-2026110705: turn the API's offers freshness state into something the user
  * can see. Stale and empty are different facts and must not collapse into the
@@ -1053,7 +1112,7 @@ export function describeOffersState(state: EventOffersState | null | undefined):
       : null;
   if (state.status === 'stale') {
     const when = lastObservedAt
-      ? new Date(lastObservedAt).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+      ? formatObservedAt(lastObservedAt)
       : 'unknown time';
     return { tone: 'stale', label: `Stale offers — last observed ${when}`, lastObservedAt };
   }
@@ -1068,4 +1127,35 @@ export function describeOffersState(state: EventOffersState | null | undefined):
     };
   }
   return null;
+}
+
+/** Every form field by the name the capper sees, in the order the form shows them. */
+const FIELD_LABELS: ReadonlyArray<readonly [keyof BetFormValues, string]> = [
+  ['sport', 'Sport'],
+  ['gameDate', 'Date'],
+  ['sportsbook', 'Sportsbook'],
+  ['marketType', 'Market'],
+  ['eventName', 'Matchup'],
+  ['awayParticipantName', 'Away Team'],
+  ['homeParticipantName', 'Home Team'],
+  ['team', 'Team'],
+  ['playerName', 'Player'],
+  ['statType', 'Stat Type'],
+  ['direction', 'Over / Under'],
+  ['line', 'Line'],
+  ['odds', 'Odds'],
+  ['goodDownToLine', 'Worst number'],
+  ['goodDownToOdds', 'Worst price'],
+  ['units', 'Units'],
+  ['capperConviction', 'Conviction'],
+  ['capper', 'Capper'],
+  ['trackOnly', 'Delivery choice'],
+];
+
+/** What a capper is told when the form itself stops a pick, so nothing was sent. */
+export function describeInvalidFields(errors: Partial<Record<keyof BetFormValues, unknown>>): string {
+  const labels = FIELD_LABELS.filter(([field]) => errors[field]).map(([, label]) => label);
+  return labels.length > 0
+    ? `Missing or not valid: ${labels.join(', ')}.`
+    : 'Check the highlighted fields and submit again.';
 }

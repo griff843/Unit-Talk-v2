@@ -93,6 +93,7 @@ import {
   handleMemberPerformance,
 } from './routes/member-performance.js';
 import { handleTracePickRoute } from './routes/picks.js';
+import { handleScoreDisputes } from './routes/score-disputes.js';
 import { handleParticipantMediaRoute } from './routes/participant-media.js';
 import {
   handleModelHealthAlerts,
@@ -519,10 +520,6 @@ export async function routeRequest(
     return handleAlertSignalQuality(request, response, runtime);
   }
 
-  if (method === 'GET' && url.pathname === '/api/picks') {
-    return handlePicksQuery(request, response, runtime);
-  }
-
   const routingPreviewMatch =
     method === 'GET'
       ? /^\/api\/picks\/([^/]+)\/routing-preview$/.exec(url.pathname)
@@ -549,10 +546,6 @@ export async function routeRequest(
       runtime,
       promotionPreviewMatch[1] ?? '',
     );
-  }
-
-  if (method === 'GET' && url.pathname === '/api/settlements/recent') {
-    return handleSettlementsRecent(request, response, runtime);
   }
 
   if (method === 'GET' && url.pathname === '/api/shadow-models/summary') {
@@ -632,13 +625,23 @@ export async function routeRequest(
   // the trace GET is, and its role policy is stated here for the same reason:
   // auth.ts is outside this lane. Only an operator or the Discord bot's own
   // service key may read it (`canReadMemberPicks`).
+  // WORK-2026122715: the pick list and the recent results follow the same policy.
+  // Their only production caller is the bot's `/results`.
   const memberPicksRoute =
-    method === 'GET' && url.pathname === '/api/member/picks';
+    method === 'GET' &&
+    (url.pathname === '/api/member/picks' ||
+      url.pathname === '/api/picks' ||
+      url.pathname === '/api/settlements/recent');
   const memberPerformanceRoute =
     method === 'GET' &&
     (url.pathname === '/api/operator/stats' ||
       url.pathname === '/api/operator/leaderboard' ||
       url.pathname === '/api/operator/capper-recap');
+
+  // WORK-2026122611: picks a corrected score has put in doubt. Staff-only operational
+  // state, so it takes the trace GET's policy: operator only.
+  const scoreDisputesRoute =
+    method === 'GET' && url.pathname === '/api/operator/score-disputes';
 
   // WORK-2026101104: the Discord bot syncs tier roles through
   // `POST /api/member-tiers`, but ROUTE_ROLES (auth.ts, Tier C) admits only an
@@ -654,6 +657,7 @@ export async function routeRequest(
     method === 'POST' ||
     url.pathname === '/api/discord/kill-switch' ||
     traceMatch ||
+    scoreDisputesRoute ||
     memberPicksRoute ||
     memberPerformanceRoute
   ) {
@@ -685,7 +689,7 @@ export async function routeRequest(
     // kill-switch GET requires for the same class of operational state. It
     // belongs in ROUTE_ROLES and should move there when a lane is authorized
     // to touch auth.ts.
-    const routeAuthorized = traceMatch
+    const routeAuthorized = traceMatch || scoreDisputesRoute
       ? auth.role === 'operator'
       : memberPerformanceRoute
         ? canReadMemberPerformance(auth)
@@ -730,6 +734,14 @@ export async function routeRequest(
     return handleMemberPerformance(request, response, runtime);
   }
 
+  if (memberPicksRoute && url.pathname === '/api/picks') {
+    return handlePicksQuery(request, response, runtime);
+  }
+
+  if (memberPicksRoute && url.pathname === '/api/settlements/recent') {
+    return handleSettlementsRecent(request, response, runtime);
+  }
+
   if (memberPicksRoute) {
     return handleMemberPicksQuery(request, response, runtime);
   }
@@ -744,6 +756,10 @@ export async function routeRequest(
 
   if (method === 'GET' && url.pathname === '/api/discord/kill-switch') {
     return handleKillSwitchList(request, response, runtime);
+  }
+
+  if (scoreDisputesRoute) {
+    return handleScoreDisputes(request, response, runtime);
   }
 
   if (traceMatch) {

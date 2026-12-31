@@ -69,7 +69,7 @@ test('WORK-2026103005: release pins staff audience on its own outbox, never the 
   await repositories.picks.savePick({ id, submissionId: randomUUID(), market: 'moneyline', selection: 'test-pick',
     odds: 100, stakeUnits: 1, source: 'smart-form', approvalStatus: 'approved', promotionStatus: 'not_eligible',
     lifecycleState: 'validated', createdAt: '2026-10-30T12:00:00.000Z',
-    metadata: { distributionMode: 'delivery-eligible', deliveryAuthorization: authorization } });
+    metadata: { sport: 'NBA', distributionMode: 'delivery-eligible', deliveryAuthorization: authorization } });
   const changes = { UNIT_TALK_ENABLED_TARGETS: 'official-picks', UNIT_TALK_APP_ENV: 'production',
     DISCORD_GUILD_ID: '100000000000000001', DISCORD_CAPPER_CHANNEL_ID: '100000000000000004' };
   const previous = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]]));
@@ -417,7 +417,7 @@ async function savePickFor(repositories: Bundle, capper: CapperFixture) {
     promotionStatus: 'not_eligible',
     lifecycleState: 'validated',
     createdAt: '2026-12-21T12:00:00.000Z',
-    metadata: { distributionMode: 'delivery-eligible', deliveryAuthorization: authorization },
+    metadata: { sport: 'NBA', distributionMode: 'delivery-eligible', deliveryAuthorization: authorization },
   });
   return id;
 }

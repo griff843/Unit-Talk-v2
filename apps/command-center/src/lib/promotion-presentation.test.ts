@@ -128,3 +128,87 @@ test('UTV2-1902: a non-human pick with no target reports its own status', () => 
   assert.equal(view.boardLabel, 'No board target (not_eligible)');
   assert.equal(view.humanCapperDelivery, false);
 });
+
+// ── WORK-2026122106: Track Only picks ────────────────────────────────────────
+
+const trackOnlyPick = {
+  promotionStatus: 'suppressed',
+  promotionTarget: null,
+  promotionScore: 32.75,
+  promotionReason: 'score 32.75 below minimum 70',
+  metadata: { distributionMode: 'track-only' },
+  promotionHistory: [{ overrideAction: null }],
+};
+
+test('WORK-2026122106 F06: a Track Only pick offers no board override and says why', () => {
+  for (const promotionStatus of ['suppressed', 'not_eligible', '']) {
+    const view = buildPromotionPresentation({ ...trackOnlyPick, promotionStatus });
+    assert.equal(view.boardOverrideAvailable, false);
+    assert.equal(view.qualificationBasis, 'none');
+    assert.match(view.qualificationNote, /Track Only/);
+    assert.match(view.qualificationNote, /Board promotion does not apply/);
+    assert.equal(view.humanCapperDelivery, false);
+  }
+});
+
+test('WORK-2026122106 F06: Track Only is the reason shown when the pick also carries a delivery authorization', () => {
+  const view = buildPromotionPresentation({
+    ...trackOnlyPick,
+    metadata: { ...authorized, distributionMode: 'track-only' },
+  });
+  assert.equal(view.boardOverrideAvailable, false);
+  assert.match(view.qualificationNote, /Track Only/);
+});
+
+test('WORK-2026122106 F07: an earlier force promote on a Track Only pick still reads as an override', () => {
+  const view = buildPromotionPresentation({
+    ...trackOnlyPick,
+    promotionStatus: 'qualified',
+    promotionTarget: 'best-bets',
+    promotionHistory: [{ target: 'best-bets', overrideAction: 'force_promote' }],
+  });
+  assert.equal(view.boardOverrideAvailable, false);
+  assert.equal(view.boardLabel, 'best-bets');
+  assert.equal(view.qualificationBasis, 'override');
+  assert.match(view.qualificationNote, /force_promote override, not by score/);
+});
+
+test('WORK-2026122106 F07: an earlier score qualification on a Track Only pick stays visible', () => {
+  const view = buildPromotionPresentation({
+    ...trackOnlyPick,
+    promotionStatus: 'qualified',
+    promotionTarget: 'best-bets',
+    promotionScore: 76.2,
+    promotionHistory: [{ target: 'best-bets', overrideAction: null }],
+  });
+  assert.equal(view.boardOverrideAvailable, false);
+  assert.equal(view.qualificationBasis, 'score');
+  assert.equal(view.qualificationNote, 'Qualified for best-bets by score 76.2.');
+});
+
+test('WORK-2026122106 F08: ordinary and human capper picks present exactly as before', () => {
+  for (const metadata of [{}, { distributionMode: 'delivery-eligible' }, { distributionMode: 'TRACK-ONLY' }]) {
+    assert.deepEqual(buildPromotionPresentation({ ...trackOnlyPick, metadata }), {
+      boardLabel: 'No board target (suppressed)',
+      qualificationBasis: 'none',
+      qualificationNote: 'Not qualified for any board lane. Score 32.8.',
+      band: null,
+      reason: 'score 32.75 below minimum 70',
+      humanCapperDelivery: false,
+      boardOverrideAvailable: true,
+    });
+  }
+  assert.deepEqual(
+    buildPromotionPresentation({ ...trackOnlyPick, metadata: { ...authorized, distributionMode: 'delivery-eligible' } }),
+    {
+      boardLabel: 'No board target (human capper delivery)',
+      qualificationBasis: 'none',
+      qualificationNote:
+        'Scored 32.8 for information only. Board promotion does not apply to a human capper delivery pick.',
+      band: null,
+      reason: 'score 32.75 below minimum 70',
+      humanCapperDelivery: true,
+      boardOverrideAvailable: false,
+    },
+  );
+});

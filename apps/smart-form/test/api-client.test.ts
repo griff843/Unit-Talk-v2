@@ -15,6 +15,7 @@ import {
   buildManualEnteredParticipants,
   evaluateSubmissionGuards,
   participantAliasKey,
+  CLIENT_ONE_PERSON_SIDE_SPORT_IDS,
   CLIENT_TEAM_SPORT_IDS,
 } from '../lib/form-utils.ts';
 import { resolveDeliveryDisposition } from '../lib/delivery-disposition.ts';
@@ -582,6 +583,12 @@ test('the client team-sport list matches the API contract it mirrors', async () 
   const serverSports = [...declaration[1].matchAll(/'([^']+)'/gu)].map((match) => match[1]);
   assert.ok(serverSports.length > 0, 'TEAM_SPORTS parsed as empty');
   assert.deepEqual([...CLIENT_TEAM_SPORT_IDS].sort(), [...serverSports].sort());
+  const fights = /const ONE_PERSON_SIDE_SPORTS = new Set\(\[([^\]]*)\]\)/u.exec(source);
+  assert.ok(fights, 'ONE_PERSON_SIDE_SPORTS declaration not found in smart-form-validation.ts');
+  assert.deepEqual(
+    [...CLIENT_ONE_PERSON_SIDE_SPORT_IDS],
+    [...fights[1].matchAll(/'([^']+)'/gu)].map((match) => match[1]),
+  );
 });
 
 test('submitPick prefers the authoritative session bearer over a stored recovery token', () => {
@@ -841,4 +848,20 @@ test('the UI never claims a containment property it was not told', async () => {
       `${file} must not state "No member delivery." — the server determines delivery, and the receipt reports what it did`,
     );
   }
+});
+
+test('describeSubmitFailure says a moved player in words, never by ids', async () => {
+  const { describeSubmitFailure, SubmitPickError } = await import('../lib/api-client.ts');
+  const moved = new SubmitPickError(
+    'player 0eb85b72-6b3b-4e00-959c-6fdf5a45b410 is not assigned to team ae17a8c7-7555-4410-8a44-cff733edae17',
+    422, 'SMART_FORM_RELATIONSHIP_INVALID', undefined);
+  const text = describeSubmitFailure(moved, { player: 'River Tradewell', team: 'Celtics' });
+  assert.match(text, /^River Tradewell is no longer on the Celtics in the current roster\./);
+  assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}/);
+  assert.match(describeSubmitFailure(moved), /^This player is no longer on that team/);
+  // Other refusals, including other relationship ones, keep the API's own words.
+  const other = new SubmitPickError('event is not in sport NBA', 422, 'SMART_FORM_RELATIONSHIP_INVALID', undefined);
+  assert.equal(describeSubmitFailure(other, { player: 'X', team: 'Y' }), 'event is not in sport NBA');
+  assert.equal(describeSubmitFailure(new Error('Submit failed: 500')), 'Submit failed: 500');
+  assert.equal(describeSubmitFailure('nope'), 'Unknown error');
 });

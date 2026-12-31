@@ -3,10 +3,12 @@ import { StatCard, InternalLabelBadge, Table, TableHead, TableBody, Th, Td, Empt
 import { getResultsOpsSnapshot, type ResultsOpsSnapshot, type SettlementOpsRow, type DeliveredAwaitingSettlementRow, type TrackOnlyAwaitingSettlementRow, type SettlementPage } from '@/lib/data/results-ops';
 import { formatRelativeAge } from '@/lib/fire-board-model';
 import { renderClvSummary, isClvUnresolved } from '@/lib/clv-summary';
+import { renderCloseRecord } from '@/lib/close-comparison';
 import { SettlementWorkbench } from '@/components/SettlementWorkbench';
 import { getPickDetail } from '@/lib/data';
 import { getDeliveryKillSwitchStatuses } from '@/lib/data/discord-ops';
 import { predictRecapDelivery } from '@/lib/human-capper-recap';
+import { readSavesResultMessages } from '@/lib/data/recap';
 import { getPickIdentity, type PickIdentityRead } from '@/lib/data/pick-identity';
 import { isPickAlreadySettled, settlementFormContext } from '@/lib/settlement-state';
 
@@ -51,7 +53,11 @@ function HistoryPages({
   );
 }
 
-function SettlementTable({ rows, nowMs }: { rows: SettlementOpsRow[]; nowMs: number }) {
+function SettlementTable({ rows, comparisons, nowMs }: {
+  rows: SettlementOpsRow[];
+  comparisons: ResultsOpsSnapshot['closeComparisons'];
+  nowMs: number;
+}) {
   return (
     <div className="overflow-x-auto">
       <Table>
@@ -87,12 +93,13 @@ function SettlementTable({ rows, nowMs }: { rows: SettlementOpsRow[]; nowMs: num
               <Td>{row.result ?? <span className="cc-text-muted">unsettled</span>}</Td>
               <Td>
                 {isClvUnresolved(row) ? (
-                  <span className="cc-text-muted text-xs" title="Closing-line capture requires a live provider, which is deliberately off.">
+                  <span className="cc-text-muted text-xs" title="A percentage is made only at the pick's own line.">
                     {renderClvSummary(row)}
                   </span>
                 ) : (
                   <span className="cc-num text-xs text-gray-200">{renderClvSummary(row)}</span>
                 )}
+                {comparisons[row.id] ? <p className="mt-1 text-xs text-gray-300">{comparisons[row.id]!.text}</p> : null}
               </Td>
               <Td>{row.source}</Td>
               <Td>{row.confidence}</Td>
@@ -251,6 +258,8 @@ export default async function SettlementPage({
     officialPicksKilled = null;
   }
 
+  const savesResultMessages = await readSavesResultMessages().catch(() => null);
+
   let target: PickIdentityRead | null = null;
   let context: ReturnType<typeof settlementFormContext> | null = null;
   let isAlreadySettled: boolean | null = null;
@@ -357,6 +366,7 @@ export default async function SettlementPage({
               const prediction = predictRecapDelivery({
                 isHumanCapperDelivery: true,
                 officialPicksKilled,
+                savesResultMessages,
                 hasSentDelivery: true,
               });
               return (
@@ -385,7 +395,7 @@ export default async function SettlementPage({
             {snapshot.manualReview.length === 0 ? (
               <EmptyState message="No settlements pending manual review." />
             ) : (
-              <SettlementTable rows={snapshot.manualReview} nowMs={nowMs} />
+              <SettlementTable rows={snapshot.manualReview} comparisons={snapshot.closeComparisons} nowMs={nowMs} />
             )}
             <HistoryPages
               label="Manual review pages"
@@ -455,7 +465,7 @@ export default async function SettlementPage({
             {snapshot.corrections.length === 0 ? (
               <EmptyState message="No correction records." />
             ) : (
-              <SettlementTable rows={snapshot.corrections} nowMs={nowMs} />
+              <SettlementTable rows={snapshot.corrections} comparisons={snapshot.closeComparisons} nowMs={nowMs} />
             )}
             <HistoryPages
               label="Correction pages"
@@ -472,10 +482,14 @@ export default async function SettlementPage({
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide cc-text-secondary">
               Current Effective Settlements ({snapshot.recentSettlements.length} shown of {snapshot.pagination.settlements.total.toLocaleString('en-US')})
             </h2>
+            <p className="mb-3 text-sm text-gray-200">
+              Settled in the last 30 days, Track Only included. {renderCloseRecord(snapshot.closeRecord)}
+              {' '}A small sample does not establish an edge.
+            </p>
             {snapshot.recentSettlements.length === 0 ? (
               <EmptyState message="No settlement records yet." />
             ) : (
-              <SettlementTable rows={snapshot.recentSettlements} nowMs={nowMs} />
+              <SettlementTable rows={snapshot.recentSettlements} comparisons={snapshot.closeComparisons} nowMs={nowMs} />
             )}
             <HistoryPages
               label="Settlement pages"

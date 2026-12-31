@@ -1,0 +1,162 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122612",
+  "tier": "T2",
+  "lane_type": "delivery-ui",
+  "proof_profile": "static",
+  "status": "ready_for_review",
+  "pr_number": 2058,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2058",
+  "sha_binding": {
+    "merge_sha": "33fbf363726b490239bb3462050106fa5c04f5ed",
+    "verified_source_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-26T23:35:32.624Z"
+  },
+  "generated_at": "2026-12-26T22:59:07Z",
+  "source_sha256": {
+    ".ops/work/WORK-2026122612.md": "d253b6299d09cf47064802e2f607667cda941ee5eee2f9b9f97230aca429a0e7",
+    "apps/smart-form/app/submit/components/BetForm.tsx": "12511d172844bea953efb0263c804601717fbad91356759ccadf93bdcc04807b",
+    "apps/smart-form/lib/form-utils.ts": "3f594d812db8adeb0b46cc4e8d22f7310a892f234a267aaee42772e94589ba0b",
+    "apps/smart-form/lib/offer-market.ts": "6c72686162fc67bae04c9901d01549b7c83bf00d08a06d19f2d1acc60a97bec8",
+    "apps/smart-form/test/form-utils.test.ts": "2f6756903cb00d8ff752f17a3b06a6571f6e5665c553be95d1a2181b84538f1e",
+    "apps/smart-form/test/offer-market.test.ts": "1deea91d55b4a175909ca52e9c200f198f439bba819c4fd49e755a8f7e06b3a9"
+  },
+  "static_proof": {
+    "command": "CI pr-static: pnpm verify static chain",
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "ci_run": 52020405294,
+    "result": "PASS",
+    "static_chain": {
+      "tests": 10790,
+      "pass": 10770,
+      "fail": 0,
+      "skipped": 19,
+      "todo": 1
+    }
+  },
+  "smart_form_unit": {
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "tests": 271,
+    "pass": 271,
+    "fail": 0,
+    "detail": "Run on the same Smart Form files, before they were committed."
+  },
+  "browser": {
+    "head_sha": "d23c917604fc8b63f02b0779aa4a536bea8682c2",
+    "tests": 23,
+    "pass": 23,
+    "fail": 0,
+    "detail": "17 existing tests in four spec files, and 6 throwaway tests that are not in the PR. Fixture data, local in-memory API; see verification.md."
+  },
+  "db_smoke": {
+    "command": "CI disposable database jobs",
+    "result": "PASS",
+    "detail": "Four jobs on fresh and upgraded disposable databases. Staging was not used."
+  },
+  "summary": "Each live NBA player price is listed and saved under its own stat, and prices the form has no market for are not listed.",
+  "runtime_proof": {
+    "command": "pnpm test:db",
+    "supabase_project": "xskgrzbteyqdufktjrjx",
+    "test_file": "apps/api/src/database-smoke.test.ts",
+    "tests": 9,
+    "pass": 9,
+    "fail": 0,
+    "queries": [
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor health check canonical freshness SELECT executes against staging (ok 1, 903.02ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "ingestor supervisor canonical freshness SELECT executes against staging (ok 2, 806.91ms)"
+      },
+      {
+        "table": "picks,submissions",
+        "description": "database repository bundle persists a submission and settlement when Supabase is configured (ok 3, 4113.76ms)"
+      },
+      {
+        "table": "pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic enqueue writes no lifecycle event or outbox row (ok 4, 3188.60ms)"
+      },
+      {
+        "table": "audit_log,distribution_outbox,distribution_receipts,pick_lifecycle,picks,submissions",
+        "description": "UTV2-920: invalid atomic delivery confirmation rolls back outbox status, receipt, lifecycle, and audit writes (ok 5, 3513.00ms)"
+      },
+      {
+        "table": "audit_log,pick_lifecycle,picks,settlement_records,submissions",
+        "description": "UTV2-920: invalid atomic settlement writes no settlement, lifecycle event, or audit row (ok 6, 3361.31ms)"
+      },
+      {
+        "table": "unknown (no literal .from() table reference found in test source)",
+        "description": "UTV2-883: no duplicate participants for the same external_id and sport (ok 7, 325.82ms)"
+      },
+      {
+        "table": "picks,settlement_records,submissions",
+        "description": "UTV2-996: re-settling a settled pick creates correction — no true duplicate base rows (ok 8, 4668.02ms)"
+      },
+      {
+        "table": "audit_log,picks,settlement_records,submissions",
+        "description": "UTV2-996: correction chain is additive — original settlement row is not mutated (ok 9, 4779.60ms)"
+      }
+    ],
+    "row_counts": [
+      {
+        "table": "distribution_receipts",
+        "count": 5,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "distribution_outbox",
+        "count": 18,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "system_runs",
+        "count": 56,
+        "status": "reset (rows deleted)"
+      },
+      {
+        "table": "sports",
+        "count": 9,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "cappers",
+        "count": 1,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_families",
+        "count": 6,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "selection_types",
+        "count": 3,
+        "status": "upserted (synthetic reference rows)"
+      },
+      {
+        "table": "market_types",
+        "count": 133,
+        "status": "upserted (synthetic reference rows)"
+      }
+    ],
+    "row_counts_captured_at": "2026-12-26T23:11:14.307Z",
+    "row_counts_note": "Harvested automatically by ops:proof-generate's CI-DB-proof auto-harvest (UTV2-1641) from the \"Seed synthetic staging fixtures\" step's log of CI job \"Writable DB proof (staging only)\" (run 52022828027, job 160851127901), which ran immediately before the smoke-test step in the same job, on head 33fbf363726b490239bb3462050106fa5c04f5ed. Not re-run locally -- this host has no credential to staging xskgrzbteyqdufktjrjx.",
+    "ci_run": {
+      "workflow": "CI",
+      "job": "Writable DB proof (staging only)",
+      "run_id": 52022828027,
+      "run_attempt": 1,
+      "job_id": 160851127901,
+      "job_url": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52022828027/job/160851127901",
+      "target_head_sha": "33fbf363726b490239bb3462050106fa5c04f5ed",
+      "target_merge_sha": "33fbf363726b490239bb3462050106fa5c04f5ed",
+      "conclusion": "failure",
+      "identity_source": "merge_sha_run"
+    }
+  }
+}

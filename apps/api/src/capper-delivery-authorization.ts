@@ -35,12 +35,15 @@
 
 import {
   isMemberVisibleDeliveryAudience,
+  isMemberVisibleOfficialPickStatus,
   capperDiscordRoutingRefusalReasons,
   humanCapperDeliveryAuthorizationVersion,
   readCapperDiscordRouting,
   type HumanCapperDeliveryAuthorization,
   type HumanCapperDeliveryRefusalReason,
 } from '@unit-talk/contracts';
+import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
+import type { AuthContext } from './auth.js';
 
 /** Shared bounded pin reads for member projections; never changes pick rows. */
 export async function filterMemberVisibleDeliveryPicks<
@@ -394,4 +397,33 @@ export function recordTrackOnlyRequest(
     allowlistSource: CAPPER_DELIVERY_ALLOWLIST_ENV,
     decidedAt: (input.now ?? new Date()).toISOString(),
   };
+}
+
+/**
+ * Whether this caller reads every pick outside a private audience, or official
+ * member-visible picks only. Any admitted caller other than an operator is the
+ * Discord bot, which shows what it gets to members: a settled Track Only pick
+ * is not a member result.
+ */
+export function readsOfficialPicksOnly(auth: AuthContext | undefined): boolean {
+  return auth?.role !== 'operator';
+}
+
+/**
+ * The newest official picks in these states, chosen by the repository before
+ * its limit, so other picks can't use up the page. Undefined when the
+ * repository can't answer; a caller must then refuse, never read more broadly.
+ */
+export async function readNewestOfficialPicks(
+  repositories: Pick<RepositoryBundle, 'picks' | 'outbox'>,
+  statuses: readonly string[],
+  limit: number,
+): Promise<PickRecord[] | undefined> {
+  if (!repositories.picks.listMemberVisibleOfficialPicks) return undefined;
+  const official = statuses.filter(isMemberVisibleOfficialPickStatus);
+  if (official.length === 0) return [];
+  return filterMemberVisibleDeliveryPicks(
+    await repositories.picks.listMemberVisibleOfficialPicks(official, limit),
+    repositories.outbox,
+  );
 }

@@ -37,6 +37,7 @@ import {
   type CapperDeliveryDestination,
   type CapperRoutingReader,
 } from './capper-delivery-authorization.js';
+import { findUntestedOfficialSport } from './official-pick-sports.js';
 import { ensurePickLifecycleState } from './lifecycle-service.js';
 import { evaluateAndPersistPromotion } from './promotion-service.js';
 
@@ -421,7 +422,8 @@ const HUMAN_DELIVERY_RELEASE_ENTRIES: Readonly<
  *   3. the pick must actually be in `awaiting_approval` (key two is being
  *      turned right now, and cannot be turned twice);
  *   4. the registry must have the target enabled;
- *   5. the worker's own DB kill switch still gates the actual send.
+ *   5. the pick's sport must be open for official picks (`official-pick-sports.ts`);
+ *   6. the worker's own DB kill switch still gates the actual send.
  */
 export async function releaseHumanCapperDeliveryWithRunTracking(
   pickId: string,
@@ -474,11 +476,19 @@ export async function releaseHumanCapperDeliveryWithRunTracking(
   });
 
   const targetGate = evaluateDistributionTargetGate(target);
-  if (!targetGate.ok) {
+  // Smart Form refuses an untested sport before the pick is saved. This stops every other way here,
+  // such as an operator approving a pick saved earlier.
+  const untestedSport = findUntestedOfficialSport(persistedMetadata);
+  const refusedBecause = !targetGate.ok
+    ? targetGate.reason
+    : untestedSport !== null
+      ? `sport-not-tested:${untestedSport}`
+      : null;
+  if (refusedBecause !== null) {
     const completedRun = await systemRunRepository.completeRun({
       runId: run.id,
       status: 'succeeded',
-      details: { target: resolvedTarget, reason: targetGate.reason },
+      details: { target: resolvedTarget, reason: refusedBecause },
     });
     const audit = await auditLogRepository.record({
       entityType: 'distribution_outbox',
@@ -492,7 +502,7 @@ export async function releaseHumanCapperDeliveryWithRunTracking(
         lane: 'human-capper-delivery',
         entry,
         skipped: true,
-        reason: targetGate.reason,
+        reason: refusedBecause,
       },
     });
     return {
@@ -501,7 +511,7 @@ export async function releaseHumanCapperDeliveryWithRunTracking(
       target: resolvedTarget,
       pickId,
       enqueued: false,
-      reason: targetGate.reason,
+      reason: refusedBecause,
     };
   }
 

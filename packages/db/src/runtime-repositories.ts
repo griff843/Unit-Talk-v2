@@ -1,3 +1,5 @@
+import { DatabasePickNoticeRepository } from './pick-notice-repository.js';
+import { isDeepStrictEqual } from 'node:util';
 import {
   chunkForUrl,
   urlChunkNote,
@@ -55,6 +57,7 @@ import type {
   DeliveryKillSwitchSetInput,
   EventParticipantRepository,
   EventParticipantUpsertInput,
+  EventNameBounds,
   EventRepository,
   EventSearchResult,
   EventUpsertInput,
@@ -457,6 +460,9 @@ async function resolvePickForeignKeys(
   };
 }
 
+/** Rows asked for per page when reading teams. The server may return fewer. */
+const TEAM_PAGE_SIZE = 1000;
+
 export class InMemorySubmissionRepository implements SubmissionRepository {
   private readonly submissions = new Map<string, SubmissionRecord>();
   private readonly submissionEvents: SubmissionEventRecord[] = [];
@@ -537,6 +543,9 @@ function comparePerformanceReaderRows(
 /** PostgREST `max-rows` on this project: the most rows any single response carries. */
 export const POSTGREST_MAX_ROWS = 1000;
 
+/** Pick ids per `in (...)` read. */
+const PICK_ID_CHUNK = 100;
+
 type OrderedPageCursor = { created_at: string; id: string };
 
 export function orderedPageFilter(cursor: OrderedPageCursor, ascending = true): string {
@@ -582,6 +591,76 @@ export async function readAllOrderedPages<T extends OrderedPageCursor>(
     if (page.length < pageSize) return rows;
     cursor = page[page.length - 1]!;
   }
+}
+
+/** Reads rows by id in requests that each fit one URL; a longer list is refused as a Bad Request. */
+async function readByIdChunks<T>(
+  ids: string[],
+  read: (chunk: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const chunks = chunkForUrl(ids, urlListBytes, ids.length);
+  return (await Promise.all(chunks.map(read))).flat();
+}
+
+/** Requests one batch read of child rows keeps in flight. */
+const CHILD_READ_CONCURRENCY = 8;
+/** The most child rows one batch read returns. */
+const CHILD_READ_MAX_ROWS = 100_000;
+
+type ChildRow = { id: string };
+type ChildPage = PromiseLike<{
+  data: unknown[] | null;
+  error: { message: string } | null;
+  count: number | null;
+}>;
+
+/**
+ * Reads every child row of many parents, in requests that each fit one URL. The parents'
+ * entries keep the order the query asked for. A page that is short, repeated or about another
+ * parent fails the whole read, because a missing row would look like a missing fact.
+ */
+async function readChildRows<T extends ChildRow>(
+  label: string,
+  parentIds: readonly string[],
+  parentOf: (row: T) => string,
+  fetchPage: (chunk: string[], from: number, to: number) => ChildPage,
+): Promise<Map<string, T[]>> {
+  const byParent = new Map<string, T[]>(parentIds.map((id) => [id, []]));
+  const chunks = chunkForUrl([...byParent.keys()], urlListBytes, PICK_ID_CHUNK);
+  const fail = (reason: string): never => {
+    throw new Error(`Failed to ${label}: ${reason}`);
+  };
+  let rows = 0;
+
+  const readChunk = async (chunk: string[]) => {
+    const asked = new Set(chunk);
+    const seen = new Set<string>();
+    let total: number | undefined;
+    do {
+      const from = seen.size;
+      const { data, error, count } = await fetchPage(chunk, from, from + POSTGREST_MAX_ROWS - 1);
+      if (error) fail(error.message);
+      if (!Number.isSafeInteger(count) || count! < 0) fail('missing row count');
+      if (total !== undefined && total !== count) fail('row count changed while paging');
+      total = count!;
+      const page = (data ?? []) as T[];
+      if (page.length !== Math.min(POSTGREST_MAX_ROWS, total - from)) fail('truncated page');
+      rows += page.length;
+      if (rows > CHILD_READ_MAX_ROWS) fail(`read exceeds ${CHILD_READ_MAX_ROWS} rows`);
+      for (const row of page) {
+        const parent = parentOf(row);
+        if (!asked.has(parent)) fail('row does not match requested filter');
+        if (!row.id || seen.has(row.id)) fail('missing or repeated row id');
+        seen.add(row.id);
+        byParent.get(parent)!.push(row);
+      }
+    } while (seen.size < total);
+  };
+
+  for (let start = 0; start < chunks.length; start += CHILD_READ_CONCURRENCY) {
+    await Promise.all(chunks.slice(start, start + CHILD_READ_CONCURRENCY).map(readChunk));
+  }
+  return byParent;
 }
 
 export class InMemoryPickRepository implements PickRepository {
@@ -765,6 +844,9 @@ export class InMemoryPickRepository implements PickRepository {
     if (!existing) {
       throw new Error(`Pick not found: ${input.pickId}`);
     }
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
+    }
 
     const nextMetadata = {
       ...asJsonObjectRecord(existing.metadata),
@@ -908,6 +990,127 @@ export class InMemoryPickRepository implements PickRepository {
     }
     return null;
   }
+}
+
+/**
+ * What a failed promotion write left behind.
+ * - `unchanged`: this attempt wrote nothing.
+ * - `restored`: the pick was updated, then put back to its earlier values.
+ * - `not_restored`: the pick was updated and could not be put back.
+ * - `unknown`: a reply was lost, so the write may or may not have happened.
+ */
+export type PromotionPersistenceRecovery =
+  | 'unchanged'
+  | 'restored'
+  | 'not_restored'
+  | 'unknown';
+
+export type PromotionPersistenceStage = 'pick_read' | 'pick_update' | 'history_insert';
+
+export class PromotionPersistenceError extends Error {
+  readonly code: 'PROMOTION_CONFLICT' | 'PROMOTION_PERSISTENCE_FAILED';
+  readonly stage: PromotionPersistenceStage;
+  readonly recovery: PromotionPersistenceRecovery;
+  /** Database or PostgREST error code of the failure, when it reported one. */
+  readonly causeCode: string | null;
+  /** Error code of a failed undo, when there was one. */
+  readonly undoCauseCode: string | null;
+
+  constructor(
+    message: string,
+    detail: {
+      code?: PromotionPersistenceError['code'];
+      stage: PromotionPersistenceStage;
+      recovery: PromotionPersistenceRecovery;
+      causeCode?: string | undefined;
+      undoCauseCode?: string | undefined;
+    },
+  ) {
+    super(message);
+    this.name = 'PromotionPersistenceError';
+    this.code = detail.code ?? 'PROMOTION_PERSISTENCE_FAILED';
+    this.stage = detail.stage;
+    this.recovery = detail.recovery;
+    this.causeCode = detail.causeCode || null;
+    this.undoCauseCode = detail.undoCauseCode || null;
+  }
+}
+
+function promotionConflict(pickId: string): PromotionPersistenceError {
+  return new PromotionPersistenceError(
+    `Failed to persist promotion state: pick ${pickId} changed while the decision was being saved`,
+    { code: 'PROMOTION_CONFLICT', stage: 'pick_update', recovery: 'unchanged' },
+  );
+}
+
+type VersionedPick = PickRecord & { xmin: string };
+
+/**
+ * True when two reads of a pick hold the same values in every column.
+ * `updated_at` alone cannot show this: it is the writer's transaction start, so
+ * two writes can carry the same one. The row version is ignored because plain
+ * reads do not select it.
+ */
+export function isSamePickRow(left: PickRecord, right: PickRecord): boolean {
+  const columns = (row: PickRecord) =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => column !== 'xmin'));
+  return isDeepStrictEqual(columns(left), columns(right));
+}
+
+interface QueryError {
+  message: string;
+  code?: string | undefined;
+}
+
+/** Runs a query so that thrown and returned errors look the same. */
+async function settleQuery<T>(
+  run: () => PromiseLike<{ data: unknown; error: QueryError | null }>,
+): Promise<{ data: T | null; error: QueryError | null }> {
+  try {
+    const { data, error } = await run();
+    return { data: error ? null : (data as T | null), error };
+  } catch (error: unknown) {
+    return {
+      data: null,
+      error: { message: error instanceof Error ? error.message : String(error) },
+    };
+  }
+}
+
+/**
+ * True only when the reply proves the statement did not take effect: a Postgres
+ * SQLSTATE raised by the statement, or a PostgREST request error. Transport
+ * errors, gateway replies, lost connections and shutdowns prove nothing.
+ */
+function isDefiniteRejection(error: QueryError | null): boolean {
+  const code = error?.code ?? '';
+  if (/^PGRST[1-9]/.test(code)) return true;
+  return /^[0-9A-Z]{5}$/.test(code) && !/^(08|57P|58|XX|40003)/.test(code);
+}
+
+function isSamePromotionHistory(
+  found: PromotionHistoryRecord,
+  sent: {
+    pick_id: string;
+    target: string;
+    status: string;
+    version: string;
+    decided_at: string;
+    decided_by: string;
+    override_action: string | null;
+    payload: unknown;
+  },
+): boolean {
+  return (
+    found.pick_id === sent.pick_id &&
+    found.target === sent.target &&
+    found.status === sent.status &&
+    found.version === sent.version &&
+    Date.parse(found.decided_at) === Date.parse(sent.decided_at) &&
+    found.decided_by === sent.decided_by &&
+    found.override_action === sent.override_action &&
+    isDeepStrictEqual(found.payload, JSON.parse(JSON.stringify(sent.payload)))
+  );
 }
 
 /**
@@ -1086,6 +1289,31 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     return next;
   }
 
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const existing = this.entries.find((entry) => entry.id === outboxId);
+    if (
+      !existing ||
+      existing.status !== 'pending' ||
+      existing.attempt_count !== expectedAttemptCount ||
+      existing.claimed_at !== null ||
+      existing.claimed_by !== null
+    ) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    existing.status = 'processing';
+    existing.last_error = null;
+    existing.claimed_at = now;
+    existing.claimed_by = claimedBy;
+    existing.updated_at = now;
+    return existing;
+  }
+
   async touchClaim(
     outboxId: string,
     workerId: string,
@@ -1194,6 +1422,12 @@ export class InMemoryOutboxRepository implements OutboxRepository {
     if (result.length > 100_000)
       throw new Error('listByPickId exceeds 100000-row safety budget');
     return result;
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>> {
+    const byPick = new Map<string, OutboxRecord[]>();
+    for (const id of pickIds) byPick.set(id, await this.listByPickId(id));
+    return byPick;
   }
 
   async resetForRetry(outboxId: string): Promise<OutboxRecord> {
@@ -1580,6 +1814,18 @@ export class InMemoryReceiptRepository implements ReceiptRepository {
 
     return matching[0] ?? null;
   }
+
+  async findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>> {
+    const latest = new Map<string, ReceiptRecord>();
+    for (const id of outboxIds) {
+      const receipt = await this.findLatestByOutboxId(id, receiptType);
+      if (receipt) latest.set(id, receipt);
+    }
+    return latest;
+  }
 }
 
 export class InMemoryGradeResultRepository implements GradeResultRepository {
@@ -1741,6 +1987,12 @@ export class InMemorySettlementRepository implements SettlementRepository {
     if (result.length > 100_000)
       throw new Error('listByPick exceeds 100000-row safety budget');
     return result;
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>> {
+    const byPick = new Map<string, SettlementRecord[]>();
+    for (const id of pickIds) byPick.set(id, await this.listByPick(id));
+    return byPick;
   }
 
   async listRecent(limit = 12, since?: string): Promise<SettlementRecord[]> {
@@ -1994,6 +2246,23 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       );
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    return Array.from(this.currentOffers.values()).filter(
+      (offer) =>
+        offer.provider_key === criteria.providerKey &&
+        offer.provider_event_id === criteria.providerEventId &&
+        offer.provider_market_key === criteria.providerMarketKey &&
+        (offer.provider_participant_id ?? null) === criteria.providerParticipantId &&
+        criteria.bookmakerKeys.includes(offer.bookmaker_key ?? ''),
+    );
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -2004,6 +2273,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
           (o.sport_key ?? null) === criteria.sportKey &&
           o.provider_event_id === criteria.providerEventId &&
           (o.provider_participant_id ?? null) === criteria.providerParticipantId &&
+          (o.line ?? null) === criteria.line &&
+          o.over_odds !== null &&
+          o.under_odds !== null &&
           (criteria.providerKey ? o.provider_key === criteria.providerKey : true),
       )
       .sort((left, right) =>
@@ -2293,22 +2565,29 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
       (row) => row.external_id === input.externalId,
     );
     const now = new Date().toISOString();
+    if (!existing || !holdsParticipantValues(existing, participantUpsertRow(input, existing))) {
+      assertParticipantAsExpected(input, existing ?? null);
+    }
 
     // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
     // enrichment service. The ingestor passes null for these — do not overwrite
     // a previously enriched value with null.
     const incomingMeta = input.metadata as Record<string, unknown>;
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-    const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+    // Keep keys the caller did not send. Other writers own other keys (the availability
+    // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+    // A key the caller does send still replaces the stored value.
+    const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
     for (const field of ['headshot_url', 'logo_url']) {
       if (mergedMeta[field] == null && existingMeta[field] != null) {
         mergedMeta[field] = existingMeta[field];
       }
     }
+    applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
 
     const record: ParticipantRow = {
       id: existing?.id ?? crypto.randomUUID(),
-      display_name: input.displayName,
+      display_name: participantDisplayName(input, existing),
       external_id: input.externalId,
       league: input.league ?? null,
       metadata: toJsonObject(mergedMeta),
@@ -2415,6 +2694,44 @@ function resolveEventUpsertStatus(
   return incomingStatus;
 }
 
+/**
+ * A live reply collected before the one already saved (WORK-2026122844). Its start, name and
+ * details are out of date. A backfill asks again about past games, so it is never refused.
+ */
+function isOlderLiveReply(
+  stored: unknown,
+  incoming: Record<string, unknown>,
+): boolean {
+  const saved = (stored ?? {}) as Record<string, unknown>;
+  return (
+    saved['ingestionMode'] === 'live' &&
+    incoming['ingestionMode'] === 'live' &&
+    saved['providerKey'] === incoming['providerKey'] &&
+    Date.parse(String(incoming['ingestedAt'])) <
+      Date.parse(String(saved['ingestedAt']))
+  );
+}
+
+/**
+ * What an upsert saves over a game's row, or null to leave the row alone. An older live reply
+ * can still report the final, which no later reply takes back.
+ */
+function eventUpdateFor(existing: EventRow, input: EventUpsertInput) {
+  const status = resolveEventUpsertStatus(existing.status, input.status);
+  if (isOlderLiveReply(existing.metadata, input.metadata)) {
+    return status === 'completed' && existing.status !== 'completed'
+      ? { status }
+      : null;
+  }
+  return {
+    sport_id: input.sportId,
+    event_name: input.eventName,
+    event_date: input.eventDate,
+    metadata: toJsonObject(input.metadata),
+    status,
+  };
+}
+
 export class InMemoryEventRepository implements EventRepository {
   private readonly events = new Map<string, EventRow>();
 
@@ -2434,18 +2751,25 @@ export class InMemoryEventRepository implements EventRepository {
       (row) => row.external_id === input.externalId,
     );
     const now = new Date().toISOString();
+    if (existing) {
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      const updated = { ...existing, ...changes, updated_at: now } as EventRow;
+      this.events.set(updated.id, updated);
+      return updated;
+    }
     const record: EventRow = {
-      id: existing?.id ?? crypto.randomUUID(),
+      id: crypto.randomUUID(),
       sport_id: input.sportId,
       event_name: input.eventName,
       event_date: input.eventDate,
       external_id: input.externalId,
-      status: resolveEventUpsertStatus(existing?.status, input.status),
+      status: input.status,
       metadata: JSON.parse(JSON.stringify(input.metadata)) as Record<
         string,
         unknown
       >,
-      created_at: existing?.created_at ?? now,
+      created_at: now,
       updated_at: now,
     };
 
@@ -2486,17 +2810,23 @@ export class InMemoryEventRepository implements EventRepository {
       .sort((left, right) => left.event_date.localeCompare(right.event_date));
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
     const normalized = eventName.trim().toLowerCase();
     return Array.from(this.events.values()).filter(
-      (row) => row.event_name.trim().toLowerCase() === normalized,
+      (row) =>
+        row.event_name.trim().toLowerCase() === normalized &&
+        (!within.sportId || row.sport_id === within.sportId) &&
+        (!within.from || row.event_date >= within.from) &&
+        (!within.to || row.event_date <= within.to),
     );
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
     return Array.from(this.events.values()).filter(
-      (row) => row.event_date <= snapshotDate,
+      (row) =>
+        row.event_date <= snapshotDate &&
+        (sinceDate === undefined || row.event_date >= sinceDate),
     );
   }
 }
@@ -3637,17 +3967,20 @@ export class DatabasePickRepository implements PickRepository {
       return result;
     }
 
-    const { data, error } = await this.client
-      .from('picks')
-      .select()
-      .in('id', pickIds);
+    // The ids travel in the request URL, which is refused past about 200 of them.
+    for (let start = 0; start < pickIds.length; start += PICK_ID_CHUNK) {
+      const { data, error } = await this.client
+        .from('picks')
+        .select()
+        .in('id', pickIds.slice(start, start + PICK_ID_CHUNK));
 
-    if (error) {
-      throw new Error(`Failed to find picks by ids: ${error.message}`);
-    }
+      if (error) {
+        throw new Error(`Failed to find picks by ids: ${error.message}`);
+      }
 
-    for (const pick of data ?? []) {
-      result.set(pick.id, pick);
+      for (const pick of data ?? []) {
+        result.set(pick.id, pick);
+      }
     }
 
     return result;
@@ -3952,87 +4285,165 @@ export class DatabasePickRepository implements PickRepository {
     return data ?? [];
   }
 
+  /**
+   * Saves a promotion decision: updates the pick, then inserts its history row.
+   *
+   * The two writes are not one transaction, so each is guarded by the pick's row
+   * version (Postgres `xmin`, which changes on every update; `updated_at` can
+   * collide). A pick that changed since it was read is never overwritten, and a
+   * failure throws PromotionPersistenceError saying what state the pick is in.
+   */
   async persistPromotionDecision(
     input: PromotionDecisionPersistenceInput,
   ): Promise<PromotionPersistenceResult> {
-    const existingPick = await this.findPickById(input.pickId);
-    if (!existingPick) {
-      throw new Error(
+    const read = await settleQuery<VersionedPick[]>(() =>
+      this.client.from('picks').select('*,xmin').eq('id', input.pickId),
+    );
+    if (read.error) {
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: could not read pick: ${read.error.message}`,
+        { stage: 'pick_read', recovery: 'unchanged', causeCode: read.error.code },
+      );
+    }
+    const existing = read.data?.[0];
+    if (!existing) {
+      throw new PromotionPersistenceError(
         `Failed to persist promotion state: pick not found (${input.pickId})`,
+        { stage: 'pick_read', recovery: 'unchanged' },
       );
     }
-
-    const mergedMetadata = {
-      ...asJsonObjectRecord(existingPick.metadata),
-      ...(input.metadataPatch ?? {}),
-    };
-
-    const { data: pick, error: pickError } = await this.client
-      .from('picks')
-      .update({
-        approval_status: input.approvalStatus,
-        promotion_status: input.promotionStatus,
-        promotion_target: input.promotionTarget ?? null,
-        promotion_score: input.promotionScore ?? null,
-        promotion_reason: input.promotionReason ?? null,
-        promotion_version: input.promotionVersion,
-        promotion_decided_at: input.promotionDecidedAt,
-        promotion_decided_by: input.promotionDecidedBy,
-        metadata: toJsonObject(mergedMetadata),
-      })
-      .eq('id', input.pickId)
-      .select()
-      .single();
-
-    if (pickError || !pick) {
-      throw new Error(
-        `Failed to persist promotion state: ${pickError?.message ?? 'unknown error'}`,
-      );
+    // No caller changes approval through a promotion decision. A difference means
+    // approval moved after the decision was made, and writing would revert it.
+    if (existing.approval_status !== input.approvalStatus) {
+      throw promotionConflict(input.pickId);
+    }
+    // The caller decided on an earlier read; any write since then (board,
+    // status, metadata) makes that decision stale. The update below is held to
+    // the version read here, so together the two checks leave no gap.
+    if (input.expectedPick && !isSamePickRow(existing, input.expectedPick)) {
+      throw promotionConflict(input.pickId);
     }
 
-    const { data: history, error: historyError } = await this.client
-      .from('pick_promotion_history')
-      .insert({
-        pick_id: input.pickId,
-        target: input.target,
-        status: input.promotionStatus,
-        score: input.promotionScore ?? null,
-        reason: input.promotionReason ?? null,
-        version: input.promotionVersion,
-        decided_at: input.promotionDecidedAt,
-        decided_by: input.promotionDecidedBy,
-        override_action: input.overrideAction ?? null,
-        payload: toJsonObject(input.payload),
-      })
-      .select()
-      .single();
-
-    if (historyError || !history) {
-      // Compensating rollback: undo the picks update to prevent state-without-history.
-      // The UPDATE and INSERT are sequential non-atomic calls, so on INSERT failure we
-      // must reset promotion fields so the pick can be re-evaluated cleanly on retry.
-      await this.client
+    // PostgREST returns xmin from an update only when columns are named explicitly.
+    const columns = Object.keys(existing).join(',');
+    const update = await settleQuery<VersionedPick[]>(() =>
+      this.client
         .from('picks')
         .update({
-          metadata: existingPick.metadata,
-          promotion_status: null,
-          promotion_target: null,
-          promotion_score: null,
-          promotion_reason: null,
-          promotion_version: null,
-          promotion_decided_at: null,
-          promotion_decided_by: null,
+          approval_status: input.approvalStatus,
+          promotion_status: input.promotionStatus,
+          promotion_target: input.promotionTarget ?? null,
+          promotion_score: input.promotionScore ?? null,
+          promotion_reason: input.promotionReason ?? null,
+          promotion_version: input.promotionVersion,
+          promotion_decided_at: input.promotionDecidedAt,
+          promotion_decided_by: input.promotionDecidedBy,
+          metadata: toJsonObject({
+            ...asJsonObjectRecord(existing.metadata),
+            ...(input.metadataPatch ?? {}),
+          }),
         })
-        .eq('id', input.pickId);
-      throw new Error(
-        `Failed to persist promotion history: ${historyError?.message ?? 'unknown error'}`,
+        .eq('id', input.pickId)
+        .eq('xmin', existing.xmin)
+        .select(columns),
+    );
+    if (update.error || !update.data) {
+      const rejected = isDefiniteRejection(update.error);
+      throw new PromotionPersistenceError(
+        `Failed to persist promotion state: ${update.error?.message ?? 'no reply'}`,
+        {
+          stage: 'pick_update',
+          recovery: rejected ? 'unchanged' : 'unknown',
+          causeCode: update.error?.code,
+        },
+      );
+    }
+    const updated = update.data[0];
+    if (!updated) {
+      throw promotionConflict(input.pickId);
+    }
+    const { xmin: updatedVersion, ...pick } = updated;
+
+    // The ID is chosen here so that a lost reply can be looked up.
+    const historyId = crypto.randomUUID();
+    const row = {
+      id: historyId,
+      pick_id: input.pickId,
+      target: input.target,
+      status: input.promotionStatus,
+      score: input.promotionScore ?? null,
+      reason: input.promotionReason ?? null,
+      version: input.promotionVersion,
+      decided_at: input.promotionDecidedAt,
+      decided_by: input.promotionDecidedBy,
+      override_action: input.overrideAction ?? null,
+      payload: toJsonObject(input.payload),
+    };
+    const insert = await settleQuery<PromotionHistoryRecord[]>(() =>
+      this.client.from('pick_promotion_history').insert(row).select(),
+    );
+    const inserted = insert.data?.[0];
+    if (!insert.error && inserted) {
+      return { pick, history: inserted };
+    }
+
+    const insertFailure = `Failed to persist promotion history: ${insert.error?.message ?? 'no reply'}`;
+    // A duplicate of an ID generated a moment ago can only be our own row.
+    if (!isDefiniteRejection(insert.error) || insert.error?.code === '23505') {
+      const lookup = await settleQuery<PromotionHistoryRecord[]>(() =>
+        this.client.from('pick_promotion_history').select('*').eq('id', historyId),
+      );
+      const found = lookup.data?.[0];
+      if (!lookup.error && found && isSamePromotionHistory(found, row)) {
+        return { pick, history: found };
+      }
+      // A missing row may still commit later, so the pick is left as it is.
+      throw new PromotionPersistenceError(
+        `${insertFailure}; the history write could not be confirmed` +
+          (lookup.error ? ` (lookup failed: ${lookup.error.message})` : ''),
+        { stage: 'history_insert', recovery: 'unknown', causeCode: insert.error?.code },
       );
     }
 
-    return {
-      pick,
-      history,
-    };
+    // The database refused the history row: put back exactly what was replaced,
+    // unless something else has changed the pick since our update.
+    const undo = await settleQuery<Array<{ id: string }>>(() =>
+      this.client
+        .from('picks')
+        .update({
+          approval_status: existing.approval_status,
+          promotion_status: existing.promotion_status,
+          promotion_target: existing.promotion_target,
+          promotion_score: existing.promotion_score,
+          promotion_reason: existing.promotion_reason,
+          promotion_version: existing.promotion_version,
+          promotion_decided_at: existing.promotion_decided_at,
+          promotion_decided_by: existing.promotion_decided_by,
+          metadata: existing.metadata,
+        })
+        .eq('id', input.pickId)
+        .eq('xmin', updatedVersion)
+        .select('id'),
+    );
+    if (!undo.error && undo.data?.length === 1) {
+      throw new PromotionPersistenceError(insertFailure, {
+        stage: 'history_insert',
+        recovery: 'restored',
+        causeCode: insert.error?.code,
+      });
+    }
+    const changedSince = !undo.error && undo.data?.length === 0;
+    throw new PromotionPersistenceError(
+      `${insertFailure}; the pick was not restored: ${
+        changedSince ? 'it changed after this attempt' : (undo.error?.message ?? 'no reply')
+      }`,
+      {
+        stage: 'history_insert',
+        recovery: changedSince || isDefiniteRejection(undo.error) ? 'not_restored' : 'unknown',
+        causeCode: insert.error?.code,
+        undoCauseCode: undo.error?.code,
+      },
+    );
   }
 
   async insertPromotionHistoryRow(
@@ -4503,6 +4914,34 @@ export class DatabaseOutboxRepository implements OutboxRepository {
     return (data as OutboxRecord | null) ?? null;
   }
 
+  async claimForSend(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null> {
+    const { data, error } = await this.client
+      .from('distribution_outbox')
+      .update({
+        status: 'processing',
+        last_error: null,
+        claimed_at: new Date().toISOString(),
+        claimed_by: claimedBy,
+      })
+      .eq('id', outboxId)
+      .eq('status', 'pending')
+      .eq('attempt_count', expectedAttemptCount)
+      .is('claimed_at', null)
+      .is('claimed_by', null)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to claim outbox row for send: ${error.message}`);
+    }
+
+    return (data as OutboxRecord | null) ?? null;
+  }
+
   async touchClaim(
     outboxId: string,
     workerId: string,
@@ -4668,6 +5107,22 @@ export class DatabaseOutboxRepository implements OutboxRepository {
     }
 
     return data as OutboxRecord;
+  }
+
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>> {
+    return readChildRows<OutboxRecord>(
+      'list outbox rows by pick ids',
+      pickIds,
+      (row) => row.pick_id,
+      (chunk, from, to) =>
+        this.client
+          .from('distribution_outbox')
+          .select('*', { count: 'exact' })
+          .in('pick_id', chunk)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+    );
   }
 
   async listByPickId(pickId: string): Promise<OutboxRecord[]> {
@@ -5276,6 +5731,29 @@ export class DatabaseReceiptRepository implements ReceiptRepository {
 
     return (data as ReceiptRecord | null) ?? null;
   }
+
+  async findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>> {
+    const byOutbox = await readChildRows<ReceiptRecord>(
+      'find latest receipts by outbox ids',
+      outboxIds,
+      (row) => row.outbox_id,
+      (chunk, from, to) =>
+        this.client
+          .from('distribution_receipts')
+          .select('*', { count: 'exact' })
+          .in('outbox_id', chunk)
+          .eq('receipt_type', receiptType)
+          .order('recorded_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+    );
+    return new Map(
+      [...byOutbox].flatMap(([id, receipts]) => (receipts[0] ? [[id, receipts[0]] as const] : [])),
+    );
+  }
 }
 
 export class DatabaseSettlementRepository implements SettlementRepository {
@@ -5402,6 +5880,22 @@ export class DatabaseSettlementRepository implements SettlementRepository {
     );
   }
 
+  async listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>> {
+    return readChildRows<SettlementRecord>(
+      'list settlements by pick ids',
+      pickIds,
+      (row) => row.pick_id,
+      (chunk, from, to) =>
+        this.client
+          .from('settlement_records')
+          .select('*', { count: 'exact' })
+          .in('pick_id', chunk)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+    );
+  }
+
   async listByPick(pickId: string): Promise<SettlementRecord[]> {
     const start = 0;
     const limit: number | undefined = undefined;
@@ -5480,23 +5974,26 @@ export class DatabaseSettlementRepository implements SettlementRepository {
   }
 
   async listRecent(limit = 12, since?: string): Promise<SettlementRecord[]> {
-    let query = this.client
-      .from('settlement_records')
-      .select()
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    // One response carries at most POSTGREST_MAX_ROWS rows whatever `limit` asks
+    // for, so a larger limit is read page by page.
+    return readAllOrderedPages<SettlementRecord>(async (from, to, cursor) => {
+      const width = Math.min(to - from + 1, limit - from);
+      if (width <= 0) return { data: [], error: null };
+      let query = this.client
+        .from('settlement_records')
+        .select()
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(width);
+      if (since !== undefined) query = query.gte('created_at', since);
+      if (cursor) query = applyOrderedPageCursor(query, cursor, false);
 
-    if (since !== undefined) {
-      query = query.gte('created_at', since);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to list settlements: ${error.message}`);
-    }
-
-    return data ?? [];
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(`Failed to list settlements: ${error.message}`);
+      }
+      return { data, error: null };
+    });
   }
 }
 
@@ -5795,7 +6292,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     const rows = deduped.map((offer) =>
       mapProviderOfferInsertToHistoryRow(offer),
     );
-    const currentRows = buildProviderOfferCurrentRows(rows);
+    const builtCurrentRows = buildProviderOfferCurrentRows(rows);
     const historyRows = rows.filter((row) => savedKeys.has(row.idempotency_key));
 
     // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
@@ -5826,6 +6323,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       insertedCount += count;
     }
 
+    const currentRows = await this.withoutOlderThanCurrent(builtCurrentRows);
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = currentRows.slice(i, i + UPSERT_CHUNK_SIZE);
       const { error } = await (fromUntyped(
@@ -5851,6 +6349,51 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       totalProcessed: rows.length,
       historyCount: historyRows.length,
     };
+  }
+
+  /**
+   * Leaves out rows older than the current price they would replace, such as those of a late
+   * reply. It asks only for current prices newer than the batch, so a normal poll gets an empty
+   * answer. This is a check before the write, not a lock: two writers saving the same game at
+   * the same moment can still pass each other. (WORK-2026122845)
+   */
+  private async withoutOlderThanCurrent(
+    rows: ReturnType<typeof buildProviderOfferCurrentRows>,
+  ): Promise<ReturnType<typeof buildProviderOfferCurrentRows>> {
+    const newerThan = new Map<string, number>();
+    for (const providerKey of new Set(rows.map((row) => row.provider_key))) {
+      const own = rows.filter((row) => row.provider_key === providerKey);
+      const oldest = new Date(
+        own.reduce((least, row) => Math.min(least, Date.parse(row.snapshot_at)), Infinity),
+      ).toISOString();
+      const events = [...new Set(own.map((row) => row.provider_event_id))];
+      for (let i = 0; i < events.length; i += 100) {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+            .select('identity_key, snapshot_at')
+            .eq('provider_key', providerKey)
+            .in('provider_event_id', events.slice(i, i + 100))
+            .gt('snapshot_at', oldest)
+            // Newest first, so the snapshot index answers it. By identity_key alone, Postgres
+            // reads the whole table (10 s on production's size).
+            .order('snapshot_at', { ascending: false })
+            .order('identity_key', { ascending: true })
+            .range(from, from + 999) as unknown as Promise<{
+            data: Array<{ identity_key: string; snapshot_at: string }> | null;
+            error: { message: string } | null;
+          }>);
+          if (error) {
+            throw new Error(`Failed to check for newer current offers: ${error.message}`);
+          }
+          const page = data ?? [];
+          for (const row of page) newerThan.set(row.identity_key, Date.parse(row.snapshot_at));
+          if (page.length < 1000) break;
+        }
+      }
+    }
+    return rows.filter(
+      (row) => Date.parse(row.snapshot_at) >= (newerThan.get(row.identity_key) ?? -Infinity),
+    );
   }
 
   async getLatestMergedCycleStatus(
@@ -6170,6 +6713,25 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     return data ?? [];
   }
 
+  async listCurrentMarketOffers(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]> {
+    const { bookmakerKeys, ...market } = criteria;
+    const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+      .select('*')
+      .in('identity_key', bookmakerKeys.map((bookmakerKey) =>
+        buildProviderOfferCurrentIdentityKey({ ...market, bookmakerKey }))) as unknown as Promise<{
+      data: ProviderOfferRecord[] | null;
+      error: { message: string } | null;
+    }>);
+    if (error) throw new Error(`Failed to list current market offers: ${error.message}`);
+    return data ?? [];
+  }
+
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
@@ -6181,6 +6743,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       .eq('provider_market_key', criteria.providerMarketKey)
       .eq('sport_key', criteria.sportKey)
       .eq('provider_event_id', criteria.providerEventId)
+      // A collection stores every book at one instant, and some quote one side
+      // only. Without both sides there is no fair price to work out.
+      .not('over_odds', 'is', null)
+      .not('under_odds', 'is', null)
       .order('snapshot_at', { ascending: false })
       .limit(1);
 
@@ -6188,6 +6754,11 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       criteria.providerParticipantId === null
         ? query.is('provider_participant_id', null)
         : query.eq('provider_participant_id', criteria.providerParticipantId);
+
+    query =
+      criteria.line === null
+        ? query.is('line', null)
+        : query.eq('line', criteria.line);
 
     if (criteria.providerKey) {
       query = query.eq('provider_key', criteria.providerKey);
@@ -7014,30 +7585,113 @@ export class DatabaseDeliveryKillSwitchRepository implements DeliveryKillSwitchR
   }
 }
 
+/**
+ * WORK-2026122402 coordinator default (2026-12-24, not an owner decision): when an upsert
+ * moves a player to a different team and does not send `jersey_number`, the old number is
+ * cleared, because it belonged to the old team. Set to false to keep the old number instead.
+ */
+const CLEAR_JERSEY_ON_TEAM_CHANGE = true;
+
+function applyTransferJerseyRule(
+  mergedMeta: Record<string, unknown>,
+  incomingMeta: Record<string, unknown>,
+  existingMeta: Record<string, unknown>,
+) {
+  if (!CLEAR_JERSEY_ON_TEAM_CHANGE) return;
+  const incomingTeam = incomingMeta['team_external_id'];
+  const storedTeam = existingMeta['team_external_id'];
+  const teamChanged =
+    'team_external_id' in incomingMeta && incomingTeam != null && storedTeam != null && incomingTeam !== storedTeam;
+  if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
+    mergedMeta['jersey_number'] = null;
+  }
+}
+
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
 // service. The ingestor passes null for these — do not overwrite a previously enriched
 // value with null.
+// A placeholder name (made up by the caller because its source gave none) never
+// replaces a stored name. WORK-2026122402 v5.
+function participantDisplayName(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'display_name'> | null | undefined,
+): string {
+  if (input.displayNameIsPlaceholder && existing?.display_name) return existing.display_name;
+  return input.displayName;
+}
+
 function participantUpsertRow(
   input: ParticipantUpsertInput,
   existing: ParticipantRow | null,
 ) {
   const incomingMeta = input.metadata as Record<string, unknown>;
   const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
-  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
+  // Keep keys the caller did not send. Other writers own other keys (the availability
+  // feed writes `availability`), and an ordinary ingest upsert must not erase them.
+  // A key the caller does send still replaces the stored value.
+  const mergedMeta: Record<string, unknown> = { ...existingMeta, ...incomingMeta };
   for (const field of ['headshot_url', 'logo_url']) {
     if (mergedMeta[field] == null && existingMeta[field] != null) {
       mergedMeta[field] = existingMeta[field];
     }
   }
+  applyTransferJerseyRule(mergedMeta, incomingMeta, existingMeta);
   return {
     external_id: input.externalId,
-    display_name: input.displayName,
+    display_name: participantDisplayName(input, existing),
     participant_type: input.participantType,
     sport: input.sport ?? null,
     league: input.league ?? null,
     metadata: toJsonObject(mergedMeta),
     updated_at: new Date().toISOString(),
   };
+}
+
+type VersionedParticipant = ParticipantRow & { xmin: string };
+
+const PARTICIPANT_WRITE_ATTEMPTS = 5;
+const PARTICIPANT_WRITE_CONCURRENCY = 8;
+
+function withoutVersion({ xmin: _version, ...row }: VersionedParticipant): ParticipantRow {
+  return row;
+}
+
+function holdsParticipantValues(
+  existing: ParticipantRow,
+  row: ReturnType<typeof participantUpsertRow>,
+): boolean {
+  return (
+    existing.display_name === row.display_name &&
+    existing.participant_type === row.participant_type &&
+    existing.sport === row.sport &&
+    existing.league === row.league &&
+    isDeepStrictEqual(existing.metadata, row.metadata)
+  );
+}
+
+/** Throws when a write planned from an earlier read would replace something newer. */
+function assertParticipantAsExpected(
+  input: ParticipantUpsertInput,
+  existing: ParticipantRow | null,
+): void {
+  const expected = input.expectedMetadata;
+  if (expected === undefined) return;
+  const stored = (existing?.metadata as Record<string, unknown> | null) ?? {};
+  const keys = new Set([...Object.keys(input.metadata), ...Object.keys(expected ?? {})]);
+  const checkedKeysOf = (values: Record<string, unknown>) =>
+    Object.fromEntries([...keys].flatMap((key) => (key in values ? [[key, values[key]]] : [])));
+  const unchanged =
+    existing === null || expected === null
+      ? existing === null && expected === null
+      : existing.display_name === input.displayName &&
+        existing.participant_type === input.participantType &&
+        existing.sport === (input.sport ?? null) &&
+        isDeepStrictEqual(checkedKeysOf(stored), checkedKeysOf(expected));
+  if (!unchanged) {
+    throw new Error(
+      `Participant ${input.externalId} was not written: it changed after this write was planned`,
+    );
+  }
 }
 
 export class DatabaseParticipantRepository implements ParticipantRepository {
@@ -7050,55 +7704,114 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   async upsertByExternalId(
     input: ParticipantUpsertInput,
   ): Promise<ParticipantRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    const row = participantUpsertRow(input, existing);
-
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(row, { onConflict: 'external_id' })
-      .select()
-      .single();
-
-    if (error || !data) {
-      throw new Error(
-        `Failed to upsert participant: ${error?.message ?? 'unknown error'}`,
-      );
-    }
-
-    return data;
+    const [row] = await this.upsertManyByExternalId([input]);
+    return row!;
   }
 
+  /**
+   * Several processes write these rows (the ingestor, the API's enrichment passes, the
+   * roster import) and each owns different `metadata` keys, but the column is saved whole.
+   * So a changed row is saved only at the version it was merged from (Postgres `xmin`),
+   * and is read and merged again if another writer got there first. A row that already
+   * holds everything sent is not written.
+   */
   async upsertManyByExternalId(
     inputs: ParticipantUpsertInput[],
   ): Promise<ParticipantRow[]> {
-    const unique = [
-      ...new Map(inputs.map((input) => [input.externalId, input])).values(),
-    ];
-    const existing = new Map(
-      (await this.listByExternalIds(unique.map((input) => input.externalId))).map(
-        (row) => [row.external_id, row],
-      ),
-    );
-    if (unique.length === 0) {
-      return [];
-    }
-    const { data, error } = await this.client
-      .from('participants')
-      .upsert(
-        unique.map((input) =>
-          participantUpsertRow(input, existing.get(input.externalId) ?? null),
+    const unique = new Map(inputs.map((input) => [input.externalId, input]));
+    const saved = new Map<string, ParticipantRow>();
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const pending = [...unique.values()].filter((input) => !saved.has(input.externalId));
+      if (pending.length === 0) break;
+      const stored = new Map(
+        (await this.listVersionedByExternalIds(pending.map((input) => input.externalId))).map(
+          (row) => [row.external_id, row],
         ),
-        { onConflict: 'external_id' },
-      )
-      .select();
+      );
 
-    if (error || data?.length !== unique.length) {
+      const created = pending.filter((input) => !stored.has(input.externalId));
+      for (const input of created) assertParticipantAsExpected(input, null);
+      const changed: Array<{ existing: VersionedParticipant; row: ReturnType<typeof participantUpsertRow> }> = [];
+      for (const input of pending) {
+        const existing = stored.get(input.externalId);
+        if (!existing) continue;
+        const row = participantUpsertRow(input, existing);
+        if (holdsParticipantValues(existing, row)) {
+          saved.set(input.externalId, withoutVersion(existing));
+        } else {
+          // Checked on the version the update below requires, so nothing can slip in between.
+          assertParticipantAsExpected(input, existing);
+          changed.push({ existing, row });
+        }
+      }
+      if (created.length > 0) {
+        // A row another writer creates first is skipped here and merged on the next attempt.
+        const { data, error } = await this.client
+          .from('participants')
+          .upsert(
+            created.map((input) => participantUpsertRow(input, null)),
+            { onConflict: 'external_id', ignoreDuplicates: true },
+          )
+          .select();
+        if (error) {
+          throw new Error(`Failed to upsert participants: ${error.message}`);
+        }
+        for (const row of data ?? []) saved.set(row.external_id as string, row);
+      }
+
+      for (let i = 0; i < changed.length; i += PARTICIPANT_WRITE_CONCURRENCY) {
+        // Every write finishes before a failure is reported. A caller that then undoes its work
+        // would otherwise race the ones still in flight.
+        const results = await Promise.allSettled(
+          changed
+            .slice(i, i + PARTICIPANT_WRITE_CONCURRENCY)
+            .map(({ existing, row }) => this.updateAtVersion(existing, row)),
+        );
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
+          if (result.value) saved.set(result.value.external_id as string, result.value);
+        }
+      }
+    }
+    if (saved.size !== unique.size) {
       throw new Error(
-        `Failed to upsert participants: ${error?.message ?? `${data?.length ?? 0} of ${unique.length} rows returned`}`,
+        `Failed to upsert participants: ${saved.size} of ${unique.size} rows returned after ${PARTICIPANT_WRITE_ATTEMPTS} attempts, because another writer kept changing the rest`,
       );
     }
+    return [...unique.keys()].map((externalId) => saved.get(externalId)!);
+  }
 
-    return data;
+  /** Saves `values` only if the row is still the version that was read. Null means it changed. */
+  private async updateAtVersion(
+    existing: VersionedParticipant,
+    values: Partial<ReturnType<typeof participantUpsertRow>>,
+  ): Promise<ParticipantRow | null> {
+    const { data, error } = await this.client
+      .from('participants')
+      .update(values)
+      .eq('id', existing.id)
+      .eq('xmin', existing.xmin)
+      .select();
+    if (error) {
+      throw new Error(`Failed to update participant: ${error.message}`);
+    }
+    return data?.[0] ?? null;
+  }
+
+  private async listVersionedByExternalIds(externalIds: string[]): Promise<VersionedParticipant[]> {
+    const rows: VersionedParticipant[] = [];
+    // `external_id` is unique, so a chunk can never reach PostgREST's 1000-row limit.
+    for (let i = 0; i < externalIds.length; i += 100) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .in('external_id', externalIds.slice(i, i + 100));
+      if (error) {
+        throw new Error(`Failed to load participants by external_id: ${error.message}`);
+      }
+      rows.push(...((data ?? []) as unknown as VersionedParticipant[]));
+    }
+    return rows;
   }
 
   async findByExternalId(externalId: string): Promise<ParticipantRow | null> {
@@ -7191,31 +7904,35 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
     participantId: string,
     metadata: Record<string, unknown>,
   ): Promise<ParticipantRow> {
-    const existing = await this.findById(participantId);
-    if (!existing) {
-      throw new Error(`Participant not found: ${participantId}`);
-    }
-    const merged = {
-      ...((existing.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
-    const { data, error } = await this.client
-      .from('participants')
-      .update({
-        metadata: toJsonObject(merged),
+    for (let attempt = 0; attempt < PARTICIPANT_WRITE_ATTEMPTS; attempt += 1) {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*,xmin')
+        .eq('id', participantId)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to load participant by id: ${error.message}`);
+      }
+      const existing = data as unknown as VersionedParticipant | null;
+      if (!existing) {
+        throw new Error(`Participant not found: ${participantId}`);
+      }
+      const updated = await this.updateAtVersion(existing, {
+        metadata: toJsonObject({
+          ...((existing.metadata as Record<string, unknown>) ?? {}),
+          ...metadata,
+        }),
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', participantId)
-      .select()
-      .single();
-    if (error || !data) {
-      throw new Error(
-        `Failed to update participant metadata: ${error?.message ?? 'unknown error'}`,
-      );
+      });
+      if (updated) return updated;
     }
-    return data;
+    throw new Error(
+      `Failed to update participant metadata: ${participantId} kept changing during ${PARTICIPANT_WRITE_ATTEMPTS} attempts`,
+    );
   }
 }
+
+const EVENT_WRITE_ATTEMPTS = 5;
 
 export class DatabaseEventRepository implements EventRepository {
   private readonly client: UnitTalkSupabaseClient;
@@ -7225,31 +7942,42 @@ export class DatabaseEventRepository implements EventRepository {
   }
 
   async upsertByExternalId(input: EventUpsertInput): Promise<EventRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    if (existing) {
-      const { data, error } = await this.client
+    for (let attempt = 0; attempt < EVENT_WRITE_ATTEMPTS; attempt += 1) {
+      const read = await this.client
         .from('events')
-        .update({
-          sport_id: input.sportId,
-          event_name: input.eventName,
-          event_date: input.eventDate,
-          metadata: toJsonObject(input.metadata),
-          status: resolveEventUpsertStatus(existing.status, input.status),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-        .select()
-        .single();
-
-      if (error || !data) {
+        .select('*,xmin')
+        .eq('external_id', input.externalId)
+        .maybeSingle();
+      if (read.error) {
         throw new Error(
-          `Failed to update event: ${error?.message ?? 'unknown error'}`,
+          `Failed to load event by external_id: ${read.error.message}`,
         );
       }
-
-      return data;
+      if (!read.data) return this.insertEvent(input);
+      const { xmin, ...existing } = read.data as unknown as EventRow & {
+        xmin: string;
+      };
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      // Saved only over the version that was read, so a write delayed on its way to the
+      // database can't land on top of a newer one.
+      const { data, error } = await this.client
+        .from('events')
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq('id', existing.id)
+        .eq('xmin', xmin)
+        .select();
+      if (error) {
+        throw new Error(`Failed to update event: ${error.message}`);
+      }
+      if (data?.[0]) return data[0];
     }
+    throw new Error(
+      `Failed to update event: ${input.externalId} kept changing during ${EVENT_WRITE_ATTEMPTS} attempts`,
+    );
+  }
 
+  private async insertEvent(input: EventUpsertInput): Promise<EventRow> {
     const { data, error } = await this.client
       .from('events')
       .insert({
@@ -7343,31 +8071,51 @@ export class DatabaseEventRepository implements EventRepository {
     return data ?? [];
   }
 
-  async listByName(eventName: string): Promise<EventRow[]> {
-    const { data, error } = await this.client
-      .from('events')
-      .select('*')
-      .ilike('event_name', eventName.trim());
-
-    if (error) {
-      throw new Error(`Failed to list events by name: ${error.message}`);
+  async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
+    try {
+      // Paged, or a name with more than 1,000 games would silently lose some of them.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .ilike('event_name', eventName.trim());
+        if (within.sportId) query = query.eq('sport_id', within.sportId);
+        if (within.from) query = query.gte('event_date', within.from);
+        if (within.to) query = query.lte('event_date', within.to);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list events by name: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
-    const { data, error } = await this.client
-      .from('events')
-      .select('*')
-      .lte('event_date', snapshotDate);
-
-    if (error) {
-      throw new Error(`Failed to list started events: ${error.message}`);
+    try {
+      // One reply holds at most 1,000 rows and says nothing when it leaves some out.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .lte('event_date', snapshotDate);
+        if (sinceDate !== undefined) query = query.gte('event_date', sinceDate);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list started events: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 }
 
@@ -7528,7 +8276,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       comboStatTypesRes,
       sportsbooksRes,
       cappersRes,
-      teamsRes,
+      teams,
     ] = await Promise.all([
       this.client
         .from('sports')
@@ -7557,10 +8305,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         .eq('active', true)
         .order('sort_order'),
       this.client.from('cappers').select('*').eq('active', true),
-      this.client
-        .from('participants')
-        .select('external_id,display_name,sport')
-        .eq('participant_type', 'team'),
+      this.readAllTeams('load teams'),
     ]);
 
     if (sportsRes.error)
@@ -7583,8 +8328,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       );
     if (cappersRes.error)
       throw new Error(`Failed to load cappers: ${cappersRes.error.message}`);
-    if (teamsRes.error)
-      throw new Error(`Failed to load teams: ${teamsRes.error.message}`);
 
     const sports = (sportsRes.data ?? []).map((sport) => {
       const fallbackSport = V1_REFERENCE_DATA.sports.find(
@@ -7610,9 +8353,9 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
             ...(fallbackSport?.statTypes ?? []),
           ]),
         ),
-        teams: (teamsRes.data ?? [])
+        teams: teams
           .filter((t) => t.sport === sport.id)
-          .map((t) => t.display_name as string),
+          .map((t) => t.display_name),
       };
     });
 
@@ -7640,6 +8383,31 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     ];
 
     return { sports, sportsbooks, ticketTypes, cappers };
+  }
+
+  /**
+   * Every team row, of one sport or of all. PostgREST caps one response at max_rows,
+   * so a single read silently drops teams. Each page starts after the last id read,
+   * so a team added or removed between pages cannot shift another out of the result.
+   * Only an empty page ends it: a short one may just mean a lower cap than ours.
+   */
+  private async readAllTeams(action: string, sportId?: string) {
+    const teams: Array<{ id: string; display_name: string; external_id: string | null; sport: string | null; metadata: unknown }> = [];
+    for (;;) {
+      let query = this.client
+        .from('participants')
+        .select('id,display_name,external_id,sport,metadata')
+        .eq('participant_type', 'team');
+      if (sportId !== undefined) query = query.eq('sport', sportId);
+      const last = teams.at(-1);
+      if (last) query = query.gt('id', last.id);
+      const { data, error } = await query.order('id', { ascending: true }).range(0, TEAM_PAGE_SIZE - 1);
+      if (error) throw new Error(`Failed to ${action}: ${error.message}`);
+      const first = data?.[0];
+      if (!first) return teams;
+      if (last && first.id <= last.id) throw new Error(`Failed to ${action}: the next page did not move past team ${last.id}`);
+      teams.push(...data);
+    }
   }
 
   private fromUntyped(table: string) {
@@ -7682,26 +8450,19 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     }
 
     const eventIds = events.map((row) => row.id as string);
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load matchup participants: ${eventParticipantsError.message}`,
-      );
-    }
+    // Only the two sides are shown. A game also links its players, about 90 each in the NFL.
+    const eventParticipantRows = await this.loadEventParticipantLinks(
+      eventIds,
+      'load matchup participants',
+      ['home', 'away'],
+    );
 
     const participantIds = Array.from(
-      new Set(
-        (eventParticipants ?? []).map((row) => row.participant_id as string),
-      ),
+      new Set(eventParticipantRows.map((row) => row.participant_id)),
     );
     const participantMap = await this.loadParticipantsMap(participantIds);
     const teamMap =
       await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const eventParticipantRows = eventParticipants ?? [];
 
     // Detect doubleheaders: group events by event_name to find duplicates
     const eventsByName = new Map<string, typeof events>();
@@ -7771,11 +8532,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
   }
 
   async getEventBrowse(eventId: string): Promise<EventBrowseResult | null> {
-    const { data: event, error: eventError } = await this.client
-      .from('events')
-      .select('id,event_name,event_date,status,sport_id,external_id,metadata')
-      .eq('id', eventId)
-      .maybeSingle();
+    const [
+      { data: event, error: eventError },
+      { data: eventParticipants, error: eventParticipantsError },
+    ] = await Promise.all([
+      this.client
+        .from('events')
+        .select('id,event_name,event_date,status,sport_id,external_id,metadata')
+        .eq('id', eventId)
+        .maybeSingle(),
+      this.client
+        .from('event_participants')
+        .select('event_id,participant_id,role')
+        .eq('event_id', eventId),
+    ]);
 
     if (eventError)
       throw new Error(`Failed to load event browse: ${eventError.message}`);
@@ -7783,11 +8553,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return null;
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .eq('event_id', eventId);
     if (eventParticipantsError) {
       throw new Error(
         `Failed to load event browse participants: ${eventParticipantsError.message}`,
@@ -7798,11 +8563,11 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const participantIds = Array.from(
       new Set(eventParticipantRows.map((row) => row.participant_id as string)),
     );
-    const participantMap = await this.loadParticipantsMap(participantIds);
-    const teamMap =
-      await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const currentAssignments =
-      await this.loadCurrentAssignments(participantIds);
+    const [participantMap, teamMap, currentAssignments] = await Promise.all([
+      this.loadParticipantsMap(participantIds),
+      this.loadCanonicalTeamsByParticipantIds(participantIds),
+      this.loadCurrentAssignments(participantIds),
+    ]);
     const teamNameMap = new Map<string, string>(
       Array.from(teamMap.values()).map((team) => [team.id, team.display_name]),
     );
@@ -7891,13 +8656,26 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       });
     }
 
+    // The feed's own player id, for exactly the players this event offers for selection.
+    const playerIdsByFeedId = new Map<string, string>();
+    for (const { participantId, participantType } of participants) {
+      const feedId = participantMap.get(participantId)?.external_id;
+      if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
+    }
+
     const startTime = extractStartsAt(event.metadata);
-    const { offers, state: offersState } = await this.loadEventOffers(
+    const current = await this.loadEventOffers(
       (event.external_id as string | null) ?? null,
       participants,
       event.sport_id as string,
       buildEventOfferRecentSince(startTime, event.status as string),
+      playerIdsByFeedId,
     );
+    // A finished game has no current price, however new its last one is (WORK-2026122842).
+    const finished = event.status === 'completed';
+    const offers = finished ? [] : current.offers;
+    const offersState: EventOffersState =
+      finished && current.state.status === 'fresh' ? { ...current.state, status: 'stale' } : current.state;
 
     const leagueId =
       participants
@@ -7949,13 +8727,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     //      "milwaukee" or "mil", which is exactly the search an operator types.
     // Matching in process also keeps the operator's query out of PostgREST's filter
     // grammar entirely, so widening the match widens no injection surface.
-    const { data, error } = await this.client
-      .from('participants')
-      .select('id,display_name,external_id,metadata')
-      .eq('participant_type', 'team')
-      .eq('sport', sportId);
-
-    if (error) throw new Error(`Failed to search teams: ${error.message}`);
+    const data = await this.readAllTeams('search teams', sportId);
 
     // An EMPTY query means "what is available?", not "nothing matches".
     // `handleGetReferenceDataAvailability` (apps/api/src/handlers/reference-data.ts:32)
@@ -8159,21 +8931,12 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       }
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id')
-        .in('event_id', eventIds);
-    if (eventParticipantsError) {
-      throw new Error(
-        `Failed to load search event participants: ${eventParticipantsError.message}`,
-      );
-    }
-
-    const playerParticipantRows = (eventParticipants ?? []).filter((row) => {
-      const matchup = matchupByEventId.get(row.event_id as string);
-      return Boolean(matchup);
-    });
+    const playerParticipantRows = (
+      await this.loadEventParticipantLinks(
+        eventIds,
+        'load search event participants',
+      )
+    ).filter((row) => matchupByEventId.has(row.event_id));
     const participantIds = Array.from(
       new Set(playerParticipantRows.map((row) => row.participant_id as string)),
     );
@@ -8286,19 +9049,54 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     return results.slice(0, limit);
   }
 
+  /**
+   * Every participant link of the given games, optionally of some roles only. Paged: one response
+   * stops at POSTGREST_MAX_ROWS without saying so, and a full NFL Sunday links more than that.
+   */
+  private async loadEventParticipantLinks(
+    eventIds: string[],
+    action: string,
+    roles?: string[],
+  ) {
+    return readByIdChunks(eventIds, async (ids) => {
+      try {
+        return await readAllOrderedPages<
+          Pick<EventParticipantRow, 'id' | 'created_at' | 'event_id' | 'participant_id' | 'role'>
+        >(async (from, to, cursor) => {
+          let query = this.client
+            .from('event_participants')
+            .select('id,created_at,event_id,participant_id,role')
+            .in('event_id', ids);
+          if (roles) query = query.in('role', roles);
+          query = query
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(0, to - from);
+          if (cursor) query = applyOrderedPageCursor(query, cursor);
+          return query;
+        });
+      } catch (error) {
+        throw new Error(
+          `Failed to ${action}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    });
+  }
+
   private async loadParticipantsMap(participantIds: string[]) {
     if (participantIds.length === 0) {
       return new Map<string, ParticipantRow>();
     }
 
-    const { data, error } = await this.client
-      .from('participants')
-      .select('*')
-      .in('id', participantIds);
-    if (error) throw new Error(`Failed to load participants: ${error.message}`);
-    return new Map(
-      (data ?? []).map((row) => [row.id as string, row as ParticipantRow]),
-    );
+    const rows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.client
+        .from('participants')
+        .select('*')
+        .in('id', ids);
+      if (error) throw new Error(`Failed to load participants: ${error.message}`);
+      return (data ?? []) as ParticipantRow[];
+    });
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   private async loadCanonicalTeamsByParticipantIds(participantIds: string[]) {
@@ -8306,19 +9104,18 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return new Map<string, CanonicalTeamRow>();
     }
 
-    const { data: aliasData, error: aliasError } = await this.fromUntyped(
-      'provider_entity_aliases',
-    )
-      .select('participant_id,team_id')
-      .eq('entity_kind', 'team')
-      .in('participant_id', participantIds);
-    if (aliasError) {
-      throw new Error(
-        `Failed to load canonical team aliases: ${aliasError.message}`,
-      );
-    }
-
-    const aliasRows = (aliasData ?? []) as ProviderEntityAliasRow[];
+    const aliasRows = await readByIdChunks(participantIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('provider_entity_aliases')
+        .select('participant_id,team_id')
+        .eq('entity_kind', 'team')
+        .in('participant_id', ids);
+      if (error) {
+        throw new Error(
+          `Failed to load canonical team aliases: ${error.message}`,
+        );
+      }
+      return (data ?? []) as ProviderEntityAliasRow[];
+    });
     const teamIds = Array.from(
       new Set(
         aliasRows
@@ -8395,18 +9192,16 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       >();
     }
 
-    const { data: assignments, error: assignmentsError } =
-      await this.fromUntyped('player_team_assignments')
+    const assignmentRows = await readByIdChunks(playerIds, async (ids) => {
+      const { data, error } = await this.fromUntyped('player_team_assignments')
         .select('player_id,team_id,league_id,effective_until')
-        .in('player_id', playerIds)
+        .in('player_id', ids)
         .is('effective_until', null);
-    if (assignmentsError) {
-      throw new Error(
-        `Failed to load player assignments: ${assignmentsError.message}`,
-      );
-    }
-
-    const assignmentRows = (assignments ?? []) as PlayerTeamAssignmentRow[];
+      if (error) {
+        throw new Error(`Failed to load player assignments: ${error.message}`);
+      }
+      return (data ?? []) as PlayerTeamAssignmentRow[];
+    });
     const leagueIds = Array.from(
       new Set(assignmentRows.map((row) => row.league_id as string)),
     );
@@ -8440,11 +9235,32 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
   }
 
+  private async loadEntityAliases(
+    providerParticipantIds: string[],
+  ): Promise<ProviderEntityAliasRow[]> {
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
+    }
+    return entityAliasRows;
+  }
+
   private async loadEventOffers(
     providerEventId: string | null,
     participants: EventParticipantBrowseResult[],
     sportId: string,
     recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
+    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
     if (!providerEventId) {
       return {
@@ -8472,40 +9288,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const providerMarketKeys = Array.from(
       new Set(offers.map((row) => row.provider_market_key as string)),
     );
-    const { data: marketAliases, error: marketAliasesError } =
-      await this.fromUntyped('provider_market_aliases')
-        .select(
-          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
-        )
-        .in('provider_market_key', providerMarketKeys);
-    if (marketAliasesError) {
-      throw new Error(
-        `Failed to load market aliases: ${marketAliasesError.message}`,
-      );
-    }
-
-    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
-    const marketTypeIds = Array.from(
-      new Set(
-        marketAliasRows
-          .map((row) => row.market_type_id)
-          .filter(
-            (value): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-      ),
-    );
-    const { data: marketTypes, error: marketTypesError } =
-      await this.fromUntyped('market_types')
-        .select('id,display_name')
-        .in('id', marketTypeIds);
-    if (marketTypesError) {
-      throw new Error(
-        `Failed to load market types: ${marketTypesError.message}`,
-      );
-    }
-    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
-
     const providerParticipantIds = Array.from(
       new Set(
         offers
@@ -8513,17 +9295,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    const { data: entityAliases, error: entityAliasesError } =
-      await this.fromUntyped('provider_entity_aliases')
-        .select('provider,entity_kind,provider_entity_key,team_id,player_id')
-        .in('provider_entity_key', providerParticipantIds);
-    if (entityAliasesError) {
-      throw new Error(
-        `Failed to load entity aliases: ${entityAliasesError.message}`,
-      );
-    }
-    const entityAliasRows = (entityAliases ?? []) as ProviderEntityAliasRow[];
-
     const bookAliasKeys = Array.from(
       new Set(
         offers
@@ -8542,10 +9313,39 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: bookAliases, error: bookAliasesError } =
-      await this.fromUntyped('provider_book_aliases')
+    // Each of these reads depends only on the prices, so none waits for another.
+    const [
+      { data: marketAliases, error: marketAliasesError },
+      { data: bookAliases, error: bookAliasesError },
+      entityAliasRows,
+    ] = await Promise.all([
+      this.fromUntyped('provider_market_aliases')
+        .select(
+          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
+        )
+        .in('provider_market_key', providerMarketKeys),
+      this.fromUntyped('provider_book_aliases')
         .select('provider,provider_book_key,sportsbook_id')
-        .in('provider_book_key', bookAliasKeys);
+        .in('provider_book_key', bookAliasKeys),
+      this.loadEntityAliases(providerParticipantIds),
+    ]);
+    if (marketAliasesError) {
+      throw new Error(
+        `Failed to load market aliases: ${marketAliasesError.message}`,
+      );
+    }
+
+    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
+    const marketTypeIds = Array.from(
+      new Set(
+        marketAliasRows
+          .map((row) => row.market_type_id)
+          .filter(
+            (value): value is string =>
+              typeof value === 'string' && value.length > 0,
+          ),
+      ),
+    );
     if (bookAliasesError) {
       throw new Error(
         `Failed to load book aliases: ${bookAliasesError.message}`,
@@ -8563,10 +9363,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: sportsbooks, error: sportsbooksError } = await this.client
-      .from('sportsbooks')
-      .select('id,display_name')
-      .in('id', sportsbookIds);
+    const [
+      { data: marketTypes, error: marketTypesError },
+      { data: sportsbooks, error: sportsbooksError },
+    ] = await Promise.all([
+      this.fromUntyped('market_types')
+        .select('id,display_name')
+        .in('id', marketTypeIds),
+      this.client
+        .from('sportsbooks')
+        .select('id,display_name')
+        .in('id', sportsbookIds),
+    ]);
+    if (marketTypesError) {
+      throw new Error(
+        `Failed to load market types: ${marketTypesError.message}`,
+      );
+    }
+    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
     if (sportsbooksError) {
       throw new Error(
         `Failed to load sportsbooks: ${sportsbooksError.message}`,
@@ -8601,6 +9415,14 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         `${row.provider}:${row.provider_entity_key}`,
         row,
       ]),
+    );
+    const nonPlayerAliasKeys = new Set(
+      entityAliasRows
+        .filter((row) => row.entity_kind !== 'player')
+        .map((row) => `${row.provider}:${row.provider_entity_key}`),
+    );
+    const eventPlayerIds = new Set(
+      participants.filter((row) => row.participantType === 'player').map((row) => row.participantId),
     );
     const bookAliasMap = new Map<string, string | null>(
       bookAliasRows.map((row) => [
@@ -8638,10 +9460,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       const sportsbookId =
         bookAliasMap.get(`${provider}:${resolvedBookKey}`) ??
         (resolvedBookKey && resolvedBookKey !== 'sgo' ? resolvedBookKey : null);
+      // WORK-2026122509: most players have no alias, and the aliases production has carry only
+      // participant_id. So a price first takes the event's own player with that exact feed id,
+      // which is the id the form selects and the API validates. Feed ids are SGO's, so only an
+      // SGO price is matched, and an id that is also a team's or anything else's is not.
+      const feedPlayerId =
+        provider === 'sgo' && providerParticipantId && !nonPlayerAliasKeys.has(`${provider}:${providerParticipantId}`)
+          ? providerParticipantId
+          : null;
+      const aliasPlayerId =
+        feedPlayerId && entityAlias?.participant_id && eventPlayerIds.has(entityAlias.participant_id)
+          ? entityAlias.participant_id
+          : null;
       const participantId =
         offer.teamSideParticipantId ??
+        (feedPlayerId ? playerIdsByFeedId.get(feedPlayerId) : null) ??
         entityAlias?.player_id ??
         entityAlias?.team_id ??
+        aliasPlayerId ??
         null;
       const key = [
         sportsbookId ?? providerKey,
@@ -8711,15 +9547,21 @@ export type CurrentOfferRow = Database['public']['Tables']['provider_offer_curre
  * A capper picks a team, so each row becomes one offer per team, each with its own
  * line and its price in `over_odds`. If home and away cannot be told apart, or a
  * spread has no line, nothing is offered. (WORK-2026121522)
+ *
+ * In a fight each side is a person, so when an event has no teams its home and away
+ * players are the sides. (WORK-2026122591)
  */
 export function expandTeamSideOffers(
   rows: CurrentOfferRow[],
   participants: EventParticipantBrowseResult[],
 ): Array<CurrentOfferRow & { teamSideParticipantId?: string }> {
+  const sideType = participants.some((participant) => participant.participantType === 'team')
+    ? 'team'
+    : 'player';
   const teamFor = (role: 'home' | 'away') => {
     const matches = participants.filter(
       (participant) =>
-        participant.participantType === 'team' &&
+        participant.participantType === sideType &&
         participant.role.trim().toLowerCase() === role,
     );
     return matches.length === 1 ? matches[0] : undefined;
@@ -8769,48 +9611,116 @@ export function expandTeamSideOffers(
  */
 /** PostgREST `max_rows` ceiling (supabase/config.toml); a full page may be clipped. */
 const CURRENT_OFFER_PAGE_LIMIT = 1000;
+/** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
+const CURRENT_OFFER_MAX_PAGES = 10;
+const CURRENT_OFFER_ALIAS_CHUNK = 100;
+/**
+ * How far a price may fall behind the newest one of its game and kind. A collection gives every
+ * price it saves one time, so a price that falls behind was not in the later replies: the book
+ * withdrew it. A poll takes about 10 minutes. This allows for one poll that skipped the price
+ * and one that is still being saved.
+ */
+const LEFT_BEHIND_MS = 25 * 60 * 1000;
+
+/**
+ * If collection stops, every price ages together and none is dropped here. At peak hours the
+ * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), and
+ * a consensus price (no book) comes with every reply. A newer one of either says nothing about
+ * the other books, so those are judged only against each other.
+ */
+function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
+  const isInEveryPoll = (row: CurrentOfferRow) =>
+    row.bookmaker_key === 'pinnacle' || row.bookmaker_key === null;
+  let newest = Number.NEGATIVE_INFINITY;
+  let newestOfOthers = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
+    const at = Date.parse(row.snapshot_at);
+    if (at > newest) newest = at;
+    if (!isInEveryPoll(row) && at > newestOfOthers) newestOfOthers = at;
+  }
+  return rows.filter(
+    (row) =>
+      (isInEveryPoll(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
+  );
+}
+
+/**
+ * Every current offer of one event, a page at a time. Pages follow the primary key,
+ * so a price refreshed during the read can neither move between pages nor repeat.
+ *
+ * `provider_event_id` has no index, so filtering on it alone reads the whole table for
+ * every page. The key starts with provider and event (buildProviderOfferCurrentIdentityKey),
+ * so a `keyPrefix` finds the same rows through the primary key. Every market key sorts before
+ * `zzz`, in byte order and in the database's collation.
+ */
+async function readCurrentEventOfferPages(
+  client: UnitTalkSupabaseClient,
+  providerEventId: string,
+  kind: 'game-level' | 'player-prop',
+  keyPrefix: string | null,
+): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
+  const rows: CurrentOfferRow[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page += 1) {
+    // Past the last page, one more key tells a full read from a cut one.
+    const pastCeiling = page === CURRENT_OFFER_MAX_PAGES;
+    let query = client
+      .from('provider_offer_current')
+      .select('*')
+      .eq('provider_event_id', providerEventId);
+    if (keyPrefix !== null) query = query.lt('identity_key', `${keyPrefix}zzz`);
+    if (after !== null) query = query.gt('identity_key', after);
+    else if (keyPrefix !== null) query = query.gte('identity_key', keyPrefix);
+    query =
+      kind === 'game-level'
+        ? query.is('provider_participant_id', null)
+        : query.not('provider_participant_id', 'is', null);
+    const { data, error } = await query
+      .order('identity_key', { ascending: true })
+      .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
+    if (error) {
+      throw new Error(`Failed to load ${kind} offers: ${error.message}`);
+    }
+    const received = data ?? [];
+    // Only an empty page is the end: a short one may just mean a server cap below our limit.
+    const last = received.at(-1);
+    if (!last) return { rows, truncated: false };
+    if (pastCeiling) return { rows, truncated: true };
+    rows.push(...received);
+    after = last.identity_key;
+  }
+}
 
 export async function fetchCurrentEventOffers(
   client: UnitTalkSupabaseClient,
   providerEventId: string,
   recentSince: string,
 ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
-  const [gameLevelResult, playerPropResult] = await Promise.all([
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .is('provider_participant_id', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
-    client
-      .from('provider_offer_current')
-      .select('*')
-      .eq('provider_event_id', providerEventId)
-      .not('provider_participant_id', 'is', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(CURRENT_OFFER_PAGE_LIMIT),
-  ]);
-
-  if (gameLevelResult.error) {
-    throw new Error(
-      `Failed to load game-level offers: ${gameLevelResult.error.message}`,
-    );
-  }
-  if (playerPropResult.error) {
-    throw new Error(
-      `Failed to load player-prop offers: ${playerPropResult.error.message}`,
-    );
+  const readBoth = (keyPrefix: string | null) =>
+    Promise.all([
+      readCurrentEventOfferPages(client, providerEventId, 'game-level', keyPrefix),
+      readCurrentEventOfferPages(client, providerEventId, 'player-prop', keyPrefix),
+    ]);
+  let [gameLevel, playerProps] = await readBoth(`sgo:${providerEventId}:`);
+  // An event belongs to one provider. With no SGO price, look for another provider's.
+  if (gameLevel.rows.length === 0 && playerProps.rows.length === 0) {
+    [gameLevel, playerProps] = await readBoth(null);
   }
 
-  const all = [...(gameLevelResult.data ?? []), ...(playerPropResult.data ?? [])];
+  // Pages arrive in key order; callers get the newest offers first.
+  const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
+    Date.parse(right.snapshot_at) - Date.parse(left.snapshot_at);
+  const all = [...gameLevel.rows.sort(byNewest), ...playerProps.rows.sort(byNewest)];
   const newestObservedAt =
     all
       .map((row) => (typeof row.snapshot_at === 'string' ? row.snapshot_at : null))
       .filter((value): value is string => value !== null)
       .sort()
       .at(-1) ?? null;
-  const fresh = all.filter(
+  const fresh = [
+    ...withoutLeftBehind(gameLevel.rows),
+    ...withoutLeftBehind(playerProps.rows),
+  ].filter(
     (row) =>
       typeof row.snapshot_at === 'string' &&
       Date.parse(row.snapshot_at) >= Date.parse(recentSince),
@@ -8823,11 +9733,8 @@ export async function fetchCurrentEventOffers(
       status,
       newestObservedAt,
       freshSince: recentSince,
-      // Either query returning a full page means the PostgREST row cap may have
-      // clipped the set: the offers are a sample, not the full event.
-      truncated:
-        (gameLevelResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT ||
-        (playerPropResult.data?.length ?? 0) >= CURRENT_OFFER_PAGE_LIMIT,
+      // Past the page ceiling the offers are a sample, not the full event.
+      truncated: gameLevel.truncated || playerProps.truncated,
     },
   };
 }
@@ -8846,7 +9753,7 @@ function buildEventOfferRecentSince(startTime: string | null, status: string) {
   const isLive =
     !Number.isNaN(parsedStartTime) &&
     parsedStartTime < Date.now() &&
-    normalizedStatus !== 'final' &&
+    normalizedStatus !== 'completed' &&
     normalizedStatus !== 'cancelled';
   const hours = isLive ? 6 : 2;
   return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
@@ -10820,6 +11727,7 @@ export function createDatabaseRepositoryBundle(
     executionIntents: new DatabaseExecutionIntentRepository(connection),
     pickOfferSnapshots: new DatabasePickOfferSnapshotRepository(connection),
     killSwitch: new DatabaseDeliveryKillSwitchRepository(connection),
+    pickNotices: DatabasePickNoticeRepository.fromConnection(connection),
     cappers: new DatabaseCapperRepository(connection),
   };
 }
@@ -11315,6 +12223,7 @@ function normalizeSearchText(value: string): string {
  * Every string a team row can honestly be found by. `external_id` carries the
  * city ("MILWAUKEE_BUCKS_NBA") that `display_name` omits, and
  * `metadata.abbreviation` carries the three-letter code an operator may type.
+ * `metadata.institutionName` is a college's full name ("University of Connecticut" for "UConn").
  */
 function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   const values: string[] = [];
@@ -11322,8 +12231,10 @@ function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   if (typeof row.external_id === 'string') values.push(normalizeSearchText(row.external_id));
   const metadata = row.metadata;
   if (typeof metadata === 'object' && metadata !== null) {
-    const abbreviation = (metadata as Record<string, unknown>)['abbreviation'];
-    if (typeof abbreviation === 'string') values.push(normalizeSearchText(abbreviation));
+    for (const key of ['abbreviation', 'institutionName']) {
+      const value = (metadata as Record<string, unknown>)[key];
+      if (typeof value === 'string') values.push(normalizeSearchText(value));
+    }
   }
   return values.filter((value) => value.length > 0);
 }
@@ -11450,6 +12361,7 @@ type UntypedQueryBuilder = PromiseLike<UntypedQueryResult> & {
   ): UntypedQueryBuilder;
   update(values: Record<string, unknown>): UntypedQueryBuilder;
   eq(column: string, value: unknown): UntypedQueryBuilder;
+  gt(column: string, value: unknown): UntypedQueryBuilder;
   gte(column: string, value: unknown): UntypedQueryBuilder;
   lte(column: string, value: unknown): UntypedQueryBuilder;
   lt(column: string, value: unknown): UntypedQueryBuilder;

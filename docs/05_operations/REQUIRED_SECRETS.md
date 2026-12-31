@@ -385,10 +385,9 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "source": "manual",
       "scope": "repo",
       "used_by": [
-        ".github/workflows/live-schema-parity.yml",
-        ".github/workflows/db-health-tripwire.yml"
+        ".github/workflows/schema-baseline-dump.yml"
       ],
-      "purpose": "Direct Supabase database URL for live schema parity checks and as a fallback DB connection for db-health-tripwire when the pooler URL is not configured."
+      "purpose": "Direct Supabase database URL, the CI baseline schema dump's fallback when the pooler URL is not configured."
     },
     {
       "name": "SUPABASE_DB_POOLER_URL",
@@ -396,11 +395,39 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
       "source": "manual",
       "scope": "repo",
       "used_by": [
+        ".github/workflows/schema-baseline-dump.yml"
+      ],
+      "purpose": "Pooled Supabase database connection URL for the CI baseline schema dump. The scheduled jobs use MONITORING_DB_POOLER_URL."
+    },
+    {
+      "name": "MONITORING_SUPABASE_SECRET_KEY",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "environment": "production-monitoring",
+      "used_by": [
+        ".github/workflows/db-health-tripwire.yml",
+        ".github/workflows/grading-staleness-check.yml",
+        ".github/workflows/ingestor-staleness-alert.yml",
+        ".github/workflows/model-performance-monitor.yml",
+        ".github/workflows/ops-burn-in-monitor.yml",
+        ".github/workflows/pipeline-health-monitor.yml",
+        ".github/workflows/readiness-refresh.yml",
+        ".github/workflows/track-a-monitor.yml"
+      ],
+      "purpose": "The scheduled jobs' own Supabase secret key. Separate from the deployment key, so either can be replaced alone."
+    },
+    {
+      "name": "MONITORING_DB_POOLER_URL",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "environment": "production-monitoring",
+      "used_by": [
         ".github/workflows/live-schema-parity.yml",
-        ".github/workflows/schema-baseline-dump.yml",
         ".github/workflows/db-health-tripwire.yml"
       ],
-      "purpose": "Preferred pooled Supabase database connection URL for live schema parity checks, CI baseline schema dumps, and DB health checks. Falls back to SUPABASE_DB_URL via the shared ./.github/actions/supabase-pooler-url composite action when unset."
+      "purpose": "Session pooler connection for monitoring_reader, the read-only login of the live schema comparison and the database health checks. It can read table definitions and no rows."
     },
     {
       "name": "SYNDICATE_MACHINE_ENABLED",
@@ -562,6 +589,326 @@ Fields beyond `name` and `environment` are tolerated (parser uses `additionalPro
         ".github/workflows/deploy.yml"
       ],
       "purpose": "Server-authoritative allow-list mapping each capper sign-in address to its canonical capper id. Since UTV2-1824 the required shape is a comma-separated list of `<email>=<canonicalCapperId>` pairs, where the id matches ^[a-z0-9][a-z0-9_-]*$. An entry without `=` is silently DROPPED and does NOT fall back to the email local part. Empty admits nobody \u2014 the correct failure but a silent one, so both the deploy workflow and the container entrypoint refuse an empty value. Neither validates the SHAPE, however, so an all-malformed value deploys green and admits nobody: verify it against apps/smart-form/lib/auth-allowlist.ts before dispatching a deploy."
+    },
+    {
+      "name": "UNIT_TALK_CC_API_KEY",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Operator API key Command Center uses to call the API. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_ENABLED is 'true'."
+    },
+    {
+      "name": "COMMAND_CENTER_AUTH_TOKEN",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Command Center access token. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_ENABLED is 'true'. The username and password pair can replace it."
+    },
+    {
+      "name": "COMMAND_CENTER_AUTH_USERNAME",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Username of the Command Center login pair. Must be set together with COMMAND_CENTER_AUTH_PASSWORD. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_ENABLED is 'true'. COMMAND_CENTER_AUTH_TOKEN can replace the pair."
+    },
+    {
+      "name": "COMMAND_CENTER_AUTH_PASSWORD",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Password of the Command Center login pair. Must be set together with COMMAND_CENTER_AUTH_USERNAME. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_ENABLED is 'true'. COMMAND_CENTER_AUTH_TOKEN can replace the pair."
+    },
+    {
+      "name": "UNIT_TALK_COMMAND_CENTER_DOMAIN",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Hostname of the public Command Center address. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true'."
+    },
+    {
+      "name": "COMMAND_CENTER_ALLOWED_EMAILS",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Google accounts allowed through the public Command Center sign-in. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true'."
+    },
+    {
+      "name": "COMMAND_CENTER_GOOGLE_CLIENT_ID",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Google sign-in client of the public Command Center address. Must differ from GOOGLE_CLIENT_ID. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true'."
+    },
+    {
+      "name": "COMMAND_CENTER_GOOGLE_CLIENT_SECRET",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Google sign-in client secret of the public Command Center address. deploy.yml checks it only while the repository variable UNIT_TALK_COMMAND_CENTER_PUBLIC is 'true'."
+    },
+    {
+      "name": "DISCORD_TRIAL_ROLE_ID",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Discord trial role ID written into the deployment runtime env when it is set."
+    },
+    {
+      "name": "UNIT_TALK_GAME_THREADS_CHANNEL_ID",
+      "required": false,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/deploy.yml"
+      ],
+      "purpose": "Discord channel for game threads. Needed once the repository variable UNIT_TALK_GAME_THREADS_ENABLED is 'true'; without it deploy.yml warns and keeps game threads off."
+    },
+    {
+      "name": "SHADOW_PARITY_SUPABASE_URL",
+      "required": true,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/shadow-parity-required.yml"
+      ],
+      "purpose": "Production database URL for the read-only shadow parity check. The check fails without it."
+    },
+    {
+      "name": "SHADOW_PARITY_READ_ONLY_KEY",
+      "required": true,
+      "source": "manual",
+      "scope": "repo",
+      "used_by": [
+        ".github/workflows/shadow-parity-required.yml"
+      ],
+      "purpose": "Key of a dedicated read-only production role for the shadow parity check. Service-role and anon keys are refused. The check fails without it."
+    },
+    {
+      "name": "CI_SUPABASE_URL",
+      "environment": "staging-ci",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/merge-proof-recovery.yml",
+        ".github/workflows/proof-gate.yml",
+        ".github/workflows/proof-regression.yml",
+        ".github/workflows/staging-db-proof.yml",
+        ".github/workflows/staging-fixture-reap.yml",
+        ".github/workflows/t1-proof-gate.yml"
+      ],
+      "purpose": "URL of the staging Supabase project. Checked by name before any staging job runs; the job stops without it."
+    },
+    {
+      "name": "CI_SUPABASE_PROJECT_REF",
+      "environment": "staging-ci",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/merge-proof-recovery.yml",
+        ".github/workflows/proof-gate.yml",
+        ".github/workflows/proof-regression.yml",
+        ".github/workflows/staging-db-proof.yml",
+        ".github/workflows/staging-fixture-reap.yml",
+        ".github/workflows/t1-proof-gate.yml"
+      ],
+      "purpose": "Project ref of the staging Supabase project, compared with the known staging ref. Checked by name before any staging job runs; the job stops without it."
+    },
+    {
+      "name": "CI_SUPABASE_SECRET_KEY",
+      "environment": "staging-ci",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/merge-proof-recovery.yml",
+        ".github/workflows/proof-gate.yml",
+        ".github/workflows/proof-regression.yml",
+        ".github/workflows/staging-db-proof.yml",
+        ".github/workflows/staging-fixture-reap.yml",
+        ".github/workflows/t1-proof-gate.yml"
+      ],
+      "purpose": "Secret key of the staging Supabase project. Checked by name before any staging job runs; the job stops without it."
+    },
+    {
+      "name": "CI_SUPABASE_PUBLISHABLE_KEY",
+      "environment": "staging-ci",
+      "required": false,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/merge-proof-recovery.yml",
+        ".github/workflows/proof-gate.yml",
+        ".github/workflows/proof-regression.yml",
+        ".github/workflows/staging-db-proof.yml",
+        ".github/workflows/staging-fixture-reap.yml",
+        ".github/workflows/t1-proof-gate.yml"
+      ],
+      "purpose": "Publishable (anon) key of the staging Supabase project, written into the staging jobs' local env as SUPABASE_ANON_KEY. No workflow checks it by name."
+    },
+    {
+      "name": "UNIT_TALK_WAREHOUSE_S3_ENDPOINT",
+      "environment": "warehouse-archive",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/warehouse-archive-conveyor.yml"
+      ],
+      "purpose": "Endpoint of the price archive's object store. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "UNIT_TALK_WAREHOUSE_S3_REGION",
+      "environment": "warehouse-archive",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/warehouse-archive-conveyor.yml"
+      ],
+      "purpose": "Region of the price archive's object store. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "UNIT_TALK_WAREHOUSE_S3_BUCKET",
+      "environment": "warehouse-archive",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/warehouse-archive-conveyor.yml"
+      ],
+      "purpose": "Bucket of the price archive. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "UNIT_TALK_WAREHOUSE_S3_ACCESS_KEY_ID",
+      "environment": "warehouse-archive",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/warehouse-archive-conveyor.yml"
+      ],
+      "purpose": "Access key ID for the price archive's bucket. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "UNIT_TALK_WAREHOUSE_S3_SECRET_ACCESS_KEY",
+      "environment": "warehouse-archive",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/warehouse-archive-conveyor.yml"
+      ],
+      "purpose": "Secret access key for the price archive's bucket. The archive commands refuse to run without it (resolveObjectStoreConfig in scripts/warehouse/config.ts)."
+    },
+    {
+      "name": "BUSINESS_BACKUP_SOURCE_URL",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Session pooler connection for business_backup_reader, the read-only login of the daily business backup. The job stops without it."
+    },
+    {
+      "name": "R2_ACCOUNT_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Cloudflare account that holds the business backup bucket."
+    },
+    {
+      "name": "R2_BUCKET",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Private bucket for encrypted business backups."
+    },
+    {
+      "name": "R2_ENDPOINT",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "S3 endpoint of the business backup bucket."
+    },
+    {
+      "name": "R2_ACCESS_KEY_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Access key ID limited to the business backup bucket."
+    },
+    {
+      "name": "R2_SECRET_ACCESS_KEY",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Secret access key limited to the business backup bucket."
+    },
+    {
+      "name": "GPG_BACKUP_KEY_ID",
+      "environment": "business-backup",
+      "required": true,
+      "source": "manual",
+      "scope": "environment",
+      "used_by": [
+        ".github/workflows/business-backup.yml"
+      ],
+      "purpose": "Fingerprint of the backup encryption key. Its private half is never stored in GitHub."
     }
   ]
 }
@@ -652,6 +999,17 @@ on the mutation it names.
 - **Containment:** the job remains on protected `production`; manual dispatch, trusted `main`, environment approval and verifier read-only enforcement all remain required. The PostgreSQL step receives the URL and reader DSN, not the management token.
 - **Fail closed:** absent/mismatched inputs or failed ledger/role/schema/read-only assertions cannot produce a successful receipt. Do not dispatch until the required production DSN is configured and independently confirmed by name/scope; never print its value.
 - **Inventory-check limitation:** Phase 1 `ci-doctor` cannot validate environment-scoped existence (`CS4: infra_error`), and its repository-only `CS2`/`CS3` may flag this environment-only DSN. Report those results, not a fabricated inventory PASS. They do not authorize changing the secret's protected scope or bypassing runtime approval.
+
+### 3.6 Secrets added by WORK-2026121568
+
+Names the workflows already used and this inventory missed. The entries in section 2 give each one's purpose, users and scope.
+
+- **Command Center sign-in and API key** (`UNIT_TALK_CC_API_KEY`, `COMMAND_CENTER_*`, `UNIT_TALK_COMMAND_CENTER_DOMAIN`): repository secrets for `deploy.yml`, checked only while Command Center, or its public address, is switched on. Then the deploy stops before touching a container if one is missing.
+- **`DISCORD_TRIAL_ROLE_ID`, `UNIT_TALK_GAME_THREADS_CHANNEL_ID`:** optional repository secrets for `deploy.yml`. A deploy never stops for them.
+- **`SHADOW_PARITY_*`:** repository secrets for the shadow parity check, which fails without them. Never replace them with a service-role or anon key.
+- **`CI_SUPABASE_*`:** secrets of the GitHub environment `staging-ci`. They must identify the staging project, never production.
+- **`UNIT_TALK_WAREHOUSE_S3_*`:** secrets of the GitHub environment `warehouse-archive`, for the price archive.
+- **Inventory-check limitation:** as in 3.5, `ci-doctor` can't confirm that an environment secret exists, and `CS3` may report these nine as missing because it only looks at repository secrets.
 
 ## 4. What is NOT in the inventory
 

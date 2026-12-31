@@ -21,7 +21,10 @@ import {
   createLokiLogWriter,
   type RuntimeTruthReport,
 } from '@unit-talk/observability';
-import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
+import {
+  parseConfiguredLeagues,
+  runIngestorCycles,
+} from './ingestor-runner.js';
 import { LineDropAlerter } from './line-drop-alerter.js';
 import {
   resolveHeartbeatFile,
@@ -47,6 +50,7 @@ import {
   resolveSgoUsagePolicy,
   resolveStorageLimits,
 } from './provider-ingestion-policy.js';
+import { createPickedPropReader } from './picked-prop-closes.js';
 import { runHistoryRetentionStep } from './history-retention-step.js';
 import { createDatabaseSgoBudgetStore, createDatabaseSizeReader } from './sgo-budget-store.js';
 import { openSgoSession, SgoUsageBudget } from './sgo-usage-budget.js';
@@ -634,6 +638,13 @@ if (runtime.autorun) {
       const cycles = await runIngestorCycles({
         repositories: runtime.repositories,
         leagues: runtime.leagues,
+        ...(databaseConnection
+          ? {
+              readPickedProps: createPickedPropReader(databaseConnection, (key, provider) =>
+                runtime.repositories.providerOffers.resolveProviderMarketKey(key, provider),
+              ),
+            }
+          : {}),
         ...(sgoSelection.active ? { apiKey: sgoSelection.active.apiKey } : {}),
         ...(runtime.oddsApiKey ? { oddsApiKey: runtime.oddsApiKey } : {}),
         ...(runtime.apiUrl ? { apiUrl: runtime.apiUrl } : {}),

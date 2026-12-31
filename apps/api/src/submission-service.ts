@@ -41,7 +41,7 @@ import {
   comparePickDate,
   EVENT_ID_FROM_NAME,
 } from './grading-service.js';
-import { PROVIDER_OFFER_MAX_AGE_MS } from './real-edge-service.js';
+import { PROVIDER_OFFER_MAX_AGE_MS, resolveSelectionFairProbability } from './real-edge-service.js';
 import type { RealEdgeMarketScope } from './real-edge-service.js';
 import { waivesEventExistenceGate } from './smart-form-validation.js';
 import type { SmartFormValidationOutcome } from './smart-form-validation.js';
@@ -79,6 +79,17 @@ function nextSubmissionId() {
   return randomUUID();
 }
 
+const SUBMISSION_OCCASION_KEYS = ['date', 'eventId', 'participantId', 'sport', 'teamId'] as const;
+
+function readSubmissionOccasion(metadata: Record<string, unknown>): Record<string, string> | null {
+  const occasion: Record<string, string> = {};
+  for (const key of SUBMISSION_OCCASION_KEYS) {
+    const value = metadata[key];
+    if (typeof value === 'string' && value.trim().length > 0) occasion[key] = value.trim();
+  }
+  return Object.keys(occasion).length > 0 ? occasion : null;
+}
+
 /**
  * Compute a deterministic idempotency key from the submission payload.
  * Preserve the legacy wager hash for unscoped automated submissions. Human retries
@@ -111,7 +122,13 @@ export function computeSubmissionIdempotencyKey(payload: SubmissionPayload): str
   // JSON preserves field boundaries even when an identity contains '|'. Omit the
   // suffix entirely for legacy producers, retaining their exact original bytes.
   if (submitter !== null || distributionMode !== null) {
-    parts.push(JSON.stringify({ submitter, distributionMode }));
+    // WORK-2026122403: the same wager text is a different pick on another game day or for
+    // another player or team (a repeat matchup, a transfer), or in another sport (one school's
+    // football and basketball teams share a name). Without these a later pick was
+    // answered with the earlier one and never saved. Added only when the payload carries
+    // them, so a retry of the same slip still finds its pick and older keys keep their bytes.
+    const occasion = readSubmissionOccasion(metadata);
+    parts.push(JSON.stringify(occasion ? { submitter, distributionMode, occasion } : { submitter, distributionMode }));
   }
   return createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 32);
 }
@@ -305,9 +322,10 @@ export async function processSubmission(
     normalizedMarketKey,
     repositories.providerOffers,
     offerScope,
+    materialized.pick.line ?? null,
   );
   let kellySizing = resolveKellySizing(
-    deviggingResult,
+    pickedSideFair(deviggingResult, normalizedMarketKey, materialized.pick.selection),
     materialized.pick.odds,
     normalizedMarketKey,
   );
@@ -326,6 +344,7 @@ export async function processSubmission(
         confidence: materialized.pick.confidence,
         marketKey: normalizedMarketKey,
         selection: materialized.pick.selection,
+        line: materialized.pick.line ?? null,
         submittedOdds: materialized.pick.odds,
         providerOffers: repositories.providerOffers,
         scope: offerScope,
@@ -384,7 +403,7 @@ export async function processSubmission(
         );
         kellySizing = resolveKellySizing(
           {
-            overFair: modelProbability,
+            selectionFair: modelProbability,
             providerMarketKey: normalizedMarketKey,
           },
           materialized.pick.odds,
@@ -637,9 +656,10 @@ export async function processShadowSubmission(
       { ...enrichedMetadata, ...normalizedIdentity },
       repositories,
     ),
+    materialized.pick.line ?? null,
   );
   const kellySizing = resolveKellySizing(
-    deviggingResult,
+    pickedSideFair(deviggingResult, normalizedMarketKey, materialized.pick.selection),
     materialized.pick.odds,
     normalizedMarketKey,
   );
@@ -1056,12 +1076,14 @@ async function resolveDeviggingResult(
   normalizedMarketKey: string,
   providerOffers: ProviderOfferRepository,
   scope: RealEdgeMarketScope,
+  line: number | null,
 ) {
   try {
     const matchingOffer = await findLatestMatchingOffer(
       normalizedMarketKey,
       providerOffers,
       scope,
+      line,
     );
     if (!matchingOffer) {
       return null;
@@ -1192,7 +1214,8 @@ async function resolveProviderParticipantId(
   // depends on it; reuse it so the two cannot drift.
   const marketRule = classifyMarketFamilyForGrading(normalizedMarketKey);
 
-  if (marketRule.family === 'unsupported') {
+  // Part-of-game markets settle, but no edge is worked out for them yet.
+  if (marketRule.family === 'unsupported' || marketRule.family.startsWith('period_')) {
     // An unrecognised market key is not evidence that the market is game-level.
     // Refusing costs an edge; guessing game-level fabricates one.
     return undefined;
@@ -1205,6 +1228,7 @@ async function findLatestMatchingOffer(
   normalizedMarketKey: string,
   providerOffers: ProviderOfferRepository,
   scope: RealEdgeMarketScope,
+  line: number | null,
 ): Promise<ProviderOfferRecord | null> {
   // UTV2-1898: refuse rather than widen. Previously this path derived the
   // participant from the canonical key and so happened to scope correctly,
@@ -1222,6 +1246,7 @@ async function findLatestMatchingOffer(
     sportKey: scope.sportKey,
     providerEventId: scope.providerEventId,
     providerParticipantId: scope.providerParticipantId,
+    line,
   };
 
   // Translate canonical key to SGO provider-native format (e.g., 'player.points-all-game-ou'
@@ -1265,10 +1290,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Kelly sizes the side the pick is on, so an under must not be sized on the over's probability. */
+function pickedSideFair(
+  devigged: { overFair: number; underFair: number; providerMarketKey: string } | null,
+  marketKey: string,
+  selection: string,
+) {
+  return devigged && {
+    selectionFair: resolveSelectionFairProbability(marketKey, selection, devigged),
+    providerMarketKey: devigged.providerMarketKey,
+  };
+}
+
 function resolveKellySizing(
   deviggingResult:
     | {
-        overFair: number;
+        selectionFair: number;
         providerMarketKey: string;
       }
     | null,
@@ -1279,14 +1316,14 @@ function resolveKellySizing(
     return null;
   }
 
-  if (!Number.isFinite(deviggingResult.overFair)) {
-    console.warn(`Kelly sizing skipped: overFair is not a finite number for market ${normalizedMarketKey}`);
+  if (!Number.isFinite(deviggingResult.selectionFair)) {
+    console.warn(`Kelly sizing skipped: selectionFair is not a finite number for market ${normalizedMarketKey}`);
     return null;
   }
 
   try {
     return computeKellySize(
-      deviggingResult.overFair,
+      deviggingResult.selectionFair,
       americanToDecimal(odds as number),
       DEFAULT_BANKROLL_CONFIG,
     );

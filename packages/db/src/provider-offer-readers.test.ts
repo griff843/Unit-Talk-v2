@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { urlListBytes } from './closing-price.js';
 import {
   DatabaseExecutionQualityRepository,
   DatabaseProviderOfferRepository,
@@ -77,12 +78,16 @@ const HISTORY_ROWS = [
 type Filter = { op: string; column: string; value?: unknown };
 
 /** Records every table touched and serves table-specific data; awaitable like PostgREST. */
-function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
+function fakeClient(tables: Record<string, unknown[]>, errorTable?: string, maxRows = 1000) {
   const touched: string[] = [];
+  const requests: Filter[][] = [];
   const client = {
     from(table: string) {
       touched.push(table);
       const filters: Filter[] = [];
+      requests.push(filters);
+      let orderColumn: string | null = null;
+      let limit = maxRows;
       const builder: Record<string, unknown> = {
         select: () => builder,
         eq: (column: string, value: unknown) => (filters.push({ op: 'eq', column, value }), builder),
@@ -90,8 +95,10 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
         not: (column: string, op: string, value: unknown) => (filters.push({ op: `not.${op}`, column, value }), builder),
         gte: (column: string, value: unknown) => (filters.push({ op: 'gte', column, value }), builder),
         in: (column: string, value: unknown) => (filters.push({ op: 'in', column, value }), builder),
-        order: () => builder,
-        limit: () => builder,
+        gt: (column: string, value: unknown) => (filters.push({ op: 'gt', column, value }), builder),
+        lt: (column: string, value: unknown) => (filters.push({ op: 'lt', column, value }), builder),
+        order: (column: string) => ((orderColumn = column), builder),
+        limit: (n: number) => ((limit = Math.min(n, maxRows)), builder),
         then: (resolve: (value: unknown) => unknown) => {
           if (table === errorTable) {
             return resolve({ data: null, error: { message: `boom reading ${table}` } });
@@ -103,16 +110,23 @@ function fakeClient(tables: Record<string, unknown[]>, errorTable?: string) {
               if (filter.op === 'is') return record[filter.column] === filter.value;
               if (filter.op === 'in') return (filter.value as unknown[]).includes(record[filter.column]);
               if (filter.op === 'not.is') return record[filter.column] !== filter.value;
+              if (filter.op === 'gt') return String(record[filter.column]) > String(filter.value);
+              if (filter.op === 'gte') return String(record[filter.column]) >= String(filter.value);
+              if (filter.op === 'lt') return String(record[filter.column]) < String(filter.value);
               return true;
             }),
           );
-          return resolve({ data, error: null });
+          if (orderColumn === 'identity_key') {
+            const key = (candidate: unknown) => String((candidate as Record<string, unknown>).identity_key);
+            data.sort((left, right) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0));
+          }
+          return resolve({ data: data.slice(0, limit), error: null });
         },
       };
       return builder;
     },
   };
-  return { client: client as unknown as UnitTalkSupabaseClient, touched };
+  return { client: client as unknown as UnitTalkSupabaseClient, touched, requests };
 }
 
 const FRESH_SINCE = '2026-06-30T00:00:00.000Z';
@@ -210,19 +224,62 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
   assert.equal(small.length, 1200);
 });
 
-test('WORK-2026110705 proof 5: a current-offer read that fills a PostgREST page is flagged truncated, not presented as complete', async () => {
-  const many = Array.from({ length: 1000 }, (_, i) => ({
+/** `count` prices of one kind for one event, a tenth of a second apart, as one collection, stored in scrambled key order. */
+function bulkRows(count: number, kind: 'player-prop' | 'game-level' = 'player-prop') {
+  return Array.from({ length: count }, (_, i) => ({
     ...CURRENT_ROWS[0]!,
-    identity_key: `bulk-${i}`,
-    provider_participant_id: `P_${i}`,
-    snapshot_at: '2026-06-30T12:00:00.000Z',
+    identity_key: `sgo:${EVENT}:bulk-${String((i * 7919) % count).padStart(6, '0')}`,
+    provider_participant_id: kind === 'player-prop' ? `P_${i}` : null,
+    snapshot_at: new Date(Date.parse('2026-06-30T12:25:00.000Z') + i * 100).toISOString(),
   }));
-  const truncated = await fetchCurrentEventOffers(
-    fakeClient({ provider_offer_current: many }).client,
-    EVENT,
-    FRESH_SINCE,
-  );
-  assert.equal(truncated.state.truncated, true);
+}
+
+test('WORK-2026122507: an event with more than one page of either kind is returned whole, newest first', async () => {
+  // The last case is a server that returns fewer rows at a time than we ask for.
+  for (const kind of ['player-prop', 'game-level'] as const) {
+    for (const [count, maxRows] of [[1000, 1000], [1042, 1000], [2500, 1000], [1042, 250]] as const) {
+      const read = await fetchCurrentEventOffers(
+        fakeClient({ provider_offer_current: bulkRows(count, kind) }, undefined, maxRows).client,
+        EVENT,
+        FRESH_SINCE,
+      );
+      assert.equal(read.rows.length, count);
+      assert.equal(new Set(read.rows.map((r) => r.identity_key)).size, count, 'no repeated rows across pages');
+      assert.equal(read.state.truncated, false);
+      const times = read.rows.map((r) => Date.parse(r.snapshot_at));
+      assert.deepEqual(times, [...times].sort((left, right) => right - left), `${kind}: newest first`);
+      assert.equal(read.rows[0]!.snapshot_at, read.state.newestObservedAt);
+    }
+  }
+});
+
+test('WORK-2026122851: every page of an event is read through a range of the primary key', async () => {
+  // Without both ends of the range the database reads the whole price table for each page.
+  const { client, requests } = fakeClient({ provider_offer_current: [...CURRENT_ROWS, ...bulkRows(1042)] });
+  const read = await fetchCurrentEventOffers(client, EVENT, FRESH_SINCE);
+
+  assert.equal(read.rows.length, CURRENT_ROWS.length + 1042);
+  assert.ok(requests.length > 3);
+  for (const filters of requests) {
+    const onKey = filters.filter((filter) => filter.column === 'identity_key');
+    assert.deepEqual(onKey.map((filter) => filter.op).sort(), [onKey.some((f) => f.op === 'gt') ? 'gt' : 'gte', 'lt']);
+    assert.ok(onKey.every((filter) => String(filter.value).startsWith(`sgo:${EVENT}:`)));
+  }
+});
+
+test('WORK-2026110705 proof 5: a current-offer read that passes its page ceiling is flagged truncated, not presented as complete', async () => {
+  for (const kind of ['player-prop', 'game-level'] as const) {
+    // Exactly ten full pages, or a part-filled tenth page, is still the whole event.
+    for (const [count, truncated] of [[9_001, false], [10_000, false], [10_001, true]] as const) {
+      const read = await fetchCurrentEventOffers(
+        fakeClient({ provider_offer_current: bulkRows(count, kind) }).client,
+        EVENT,
+        FRESH_SINCE,
+      );
+      assert.equal(read.state.truncated, truncated, `${kind}: ${count}`);
+      assert.equal(read.rows.length, Math.min(count, 10_000));
+    }
+  }
 
   const whole = await fetchCurrentEventOffers(
     fakeClient({ provider_offer_current: CURRENT_ROWS }).client,
@@ -253,6 +310,46 @@ test('WORK-2026110705 proof 3: stale canonical data returns an explicit stale st
   );
   assert.equal(empty.state.status, 'empty');
   assert.deepEqual(empty.rows, []);
+});
+
+test('a price that later collections no longer carry is not current', async () => {
+  const at = (minutes: number) => new Date(Date.parse('2026-06-30T12:00:00.000Z') + minutes * 60_000).toISOString();
+  const price = (name: string, minutes: number, participant: string | null = 'PLAYER') => ({
+    ...row(`sgo:${EVENT}:${name}`, name, '', -110, -110, at(minutes)),
+    provider_participant_id: participant,
+  });
+  const names = async (rows: unknown[], since = FRESH_SINCE) => {
+    const read = await fetchCurrentEventOffers(fakeClient({ provider_offer_current: rows }).client, EVENT, since);
+    return { shown: read.rows.map((r) => r.bookmaker_key).sort(), status: read.state.status };
+  };
+
+  // The book withdrew its price half an hour ago; the others were saved again since.
+  assert.deepEqual(await names([price('kept', 60), price('also-kept', 60), price('withdrawn', 30)]), {
+    shown: ['also-kept', 'kept'], status: 'fresh',
+  });
+  // One poll skipped it and the next is still being saved.
+  assert.deepEqual((await names([price('new', 60), price('last-poll', 48), price('skipped-once', 36)])).shown,
+    ['last-poll', 'new', 'skipped-once']);
+  assert.deepEqual((await names([price('new', 60), price('edge', 35)])).shown, ['edge', 'new']);
+  // At peak hours only Pinnacle's game lines may be collected, which says nothing about other books.
+  assert.deepEqual(
+    (await names([price('pinnacle', 90, null), price('fanduel', 50, null), price('betmgm', 45, null), price('withdrawn', 20, null)])).shown,
+    ['betmgm', 'fanduel', 'pinnacle'],
+  );
+  // Those replies carry a consensus price without a book as well.
+  const consensus = { ...price('consensus', 90, null), bookmaker_key: null };
+  assert.deepEqual(
+    (await names([price('pinnacle', 90, null), consensus, price('fanduel', 50, null), price('withdrawn', 20, null)])).shown,
+    ['fanduel', null, 'pinnacle'],
+  );
+  // The other way round, Pinnacle was asked too, so its older price was withdrawn.
+  assert.deepEqual((await names([price('fanduel', 60, null), price('pinnacle', 30, null)])).shown, ['fanduel']);
+  // Player prices and game lines are judged apart, so one kind never hides the other.
+  assert.deepEqual((await names([price('player', 60), price('total', 0, null), price('spread', -30, null)])).shown,
+    ['player', 'total']);
+  // Collection stopped: every price ages together. The age limit alone decides.
+  assert.deepEqual(await names([price('a', 0), price('b', 0)]), { shown: ['a', 'b'], status: 'fresh' });
+  assert.deepEqual(await names([price('a', 0), price('b', -60)], at(30)), { shown: [], status: 'stale' });
 });
 
 test('WORK-2026110705 proof 4: a repository read error is surfaced, never a silent empty list', async () => {
@@ -287,7 +384,10 @@ function gameRow(market: string, line: number | null, over: number | null, under
 }
 
 type Expandable = Parameters<typeof expandTeamSideOffers>[0];
-const sides = (rows: unknown[], participants = [KNICKS, SPURS]) =>
+const sides = (
+  rows: unknown[],
+  participants: Parameters<typeof expandTeamSideOffers>[1] = [KNICKS, SPURS],
+) =>
   expandTeamSideOffers(rows as Expandable, participants).map((offer) => [
     offer.teamSideParticipantId ?? null,
     offer.line,
@@ -316,6 +416,20 @@ test('WORK-2026121522 rule 6: no offer without a line or a known home and away t
   // Both roles are present, but two teams claim home.
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...KNICKS, participantId: 'p-other', canonicalId: 'team-other' }, SPURS]), []);
   assert.deepEqual(sides([gameRow('points-all-game-ml', null, -140, 120)], [KNICKS, { ...SPURS, role: 'participant' }]), []);
+});
+
+test('WORK-2026122591: a fight without teams is priced by its home and away fighters', () => {
+  const fighter = (id: string, role: string) => ({ ...KNICKS, participantId: id, canonicalId: id, participantType: 'player' as const, displayName: id, role, teamId: null, teamName: null });
+  const [home, away] = [fighter('fighter-h', 'home'), fighter('fighter-a', 'away')];
+  const moneyline = [gameRow('points-all-game-ml', null, -140, 120)];
+  assert.deepEqual(sides(moneyline, [home, away]), [
+    ['fighter-h', null, -140, null],
+    ['fighter-a', null, 120, null],
+  ]);
+  // A late replacement leaves two people on one side, so the price has no clear owner.
+  assert.deepEqual(sides(moneyline, [home, away, fighter('fighter-r', 'away')]), []);
+  // A player with a side never stands in for a missing team.
+  assert.deepEqual(sides(moneyline, [KNICKS, away]), []);
 });
 
 test('WORK-2026121522 rule 6: totals, props and other providers pass through untouched', () => {
@@ -372,7 +486,11 @@ test('WORK-2026121522 rule 4: the database writer sends only the live price to t
       from: (table: string) => {
         const builder = {
           select: () => builder,
+          eq: () => builder,
           in: () => builder,
+          gt: () => builder,
+          order: () => builder,
+          range: () => builder,
           upsert: async (rows: unknown[]) => {
             written[table] = [...(written[table] ?? []), ...rows];
             return { data: null, error: null };
@@ -389,5 +507,193 @@ test('WORK-2026121522 rule 4: the database writer sends only the live price to t
       (written['provider_offer_current'] ?? []).map((entry) => (entry as { line: number }).line),
       batch.includes(live) ? [27.5] : [],
     );
+  }
+});
+
+/** A client for one whole event read: every table answers from `tables`, filtered by eq, in and is. */
+function eventBrowseClient(tables: Record<string, Array<Record<string, unknown>>>) {
+  return {
+    from(table: string) {
+      let rows = tables[table] ?? [];
+      let refused: { message: string } | null = null;
+      const keep = (test: (row: Record<string, unknown>) => boolean) => ((rows = rows.filter(test)), builder);
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        order: () => builder,
+        limit: () => builder,
+        eq: (column: string, value: unknown) => keep((row) => row[column] === value),
+        in: (column: string, values: unknown[]) => {
+          // A gateway refuses a URL past about 8 KB.
+          if (values.reduce<number>((sum, value) => sum + urlListBytes(String(value)), 0) > 8000) {
+            refused = { message: `${table}: request URL too long` };
+          }
+          return keep((row) => values.includes(row[column]));
+        },
+        is: (column: string, value: unknown) => keep((row) => (row[column] ?? null) === value),
+        not: (column: string, _op: string, value: unknown) => keep((row) => (row[column] ?? null) !== value),
+        gt: (column: string, value: unknown) => keep((row) => String(row[column]) > String(value)),
+        gte: (column: string, value: unknown) => keep((row) => String(row[column]) >= String(value)),
+        lt: (column: string, value: unknown) => keep((row) => String(row[column]) < String(value)),
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (resolve: (value: unknown) => unknown) => resolve(refused ? { data: null, error: refused } : { data: rows, error: null }),
+      };
+      return builder;
+    },
+  } as unknown as UnitTalkSupabaseClient;
+}
+
+type AliasIds = { kind?: string; participant_id?: string; player_id?: string; team_id?: string };
+
+/** Reads one event through the repository; returns `[participantId, participantName]` per price's feed id. */
+async function browsedParticipants(input: {
+  participants: Array<[id: string, feedId: string, name: string, type: 'team' | 'player']>;
+  prices: Array<string | [feedId: string, provider: string]>;
+  aliases: Array<[feedId: string, ids: AliasIds]>;
+}) {
+  const now = new Date().toISOString();
+  const client = eventBrowseClient({
+    events: [{ id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-25', status: 'scheduled', sport_id: 'NBA', external_id: 'evt', metadata: {} }],
+    event_participants: input.participants.map(([id]) => ({ event_id: 'event-1', participant_id: id, role: 'competitor' })),
+    participants: input.participants.map(([id, feedId, name, type]) => ({
+      id, external_id: feedId, display_name: name, participant_type: type, sport: 'NBA', metadata: {},
+    })),
+    provider_offer_current: input.prices.map((price) => {
+      const [feedId, provider] = typeof price === 'string' ? [price, 'sgo'] : price;
+      return { ...row(`${provider}:evt:points-all-game-ou:${feedId}:draftkings`, 'draftkings', feedId, -110, -110, now), provider_key: provider, provider_event_id: 'evt' };
+    }),
+    provider_entity_aliases: input.aliases.map(([feedId, { kind, ...ids }]) => ({
+      provider: 'sgo', entity_kind: kind ?? 'player', provider_entity_key: feedId, participant_id: null, player_id: null, team_id: null, ...ids,
+    })),
+  });
+  const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
+  const browse = await repository.getEventBrowse('event-1');
+  assert.ok(browse);
+  return Object.fromEntries(
+    browse.offers.map((offer) => [offer.providerParticipantId, [offer.participantId, offer.participantName]]),
+  );
+}
+
+test('WORK-2026122509: a player price names the event player the form selects, whatever the alias holds', async () => {
+  const seen = await browsedParticipants({
+    participants: [
+      ['p-none', 'NO_ALIAS', 'No Alias', 'player'],
+      ['p-shape', 'PARTICIPANT_ONLY', 'Participant Only', 'player'],
+      ['p-other', 'OTHER_ID', 'Other Id', 'player'],
+      ['p-renamed', 'OLD_FEED_ID', 'Renamed', 'player'],
+    ],
+    prices: ['NO_ALIAS', 'PARTICIPANT_ONLY', 'OTHER_ID', 'NEW_FEED_ID', 'NOT_ON_EVENT', 'UNKNOWN'],
+    aliases: [
+      ['PARTICIPANT_ONLY', { participant_id: 'p-shape' }],
+      ['OTHER_ID', { participant_id: 'p-other', player_id: 'players-table-id' }],
+      ['NEW_FEED_ID', { participant_id: 'p-renamed' }],
+      ['NOT_ON_EVENT', { participant_id: 'p-elsewhere' }],
+    ],
+  });
+  assert.deepEqual(seen, {
+    NO_ALIAS: ['p-none', 'No Alias'],
+    PARTICIPANT_ONLY: ['p-shape', 'Participant Only'],
+    OTHER_ID: ['p-other', 'Other Id'],
+    NEW_FEED_ID: ['p-renamed', 'Renamed'],
+    NOT_ON_EVENT: [null, null],
+    UNKNOWN: [null, null],
+  });
+});
+
+test('WORK-2026122509: team, other and foreign ids resolve as before, whatever player shares them', async () => {
+  const both: Array<[string, AliasIds]> = [
+    ['BOTH', { participant_id: 'p-both' }],
+    ['BOTH', { kind: 'team', participant_id: 'team-a' }],
+  ];
+  // The alias query sets no row order, so one id with two aliases is checked in both.
+  for (const pair of [both, [...both].reverse()]) {
+    const seen = await browsedParticipants({
+      participants: [
+        ['team-a', 'A', 'Team A', 'team'],
+        ['team-b', 'B', 'Team B', 'team'],
+        ['p-shared', 'SHARED', 'Shared', 'player'],
+        ['p-both', 'BOTH', 'Both', 'player'],
+      ],
+      prices: ['A', 'B', 'SHARED', 'BOTH', 'NO_KIND', 'PLAYER_NAMES_TEAM'],
+      aliases: [
+        ['A', { kind: 'team', participant_id: 'team-a' }],
+        ['B', { kind: 'team', participant_id: 'team-b', team_id: 'team-b' }],
+        ['SHARED', { kind: 'team', participant_id: 'team-a' }],
+        ['NO_KIND', { kind: 'participant', participant_id: 'team-a' }],
+        ['PLAYER_NAMES_TEAM', { participant_id: 'team-a' }],
+        ...pair,
+      ],
+    });
+    assert.deepEqual(seen, {
+      A: [null, null],
+      B: ['team-b', 'Team B'],
+      SHARED: [null, null],
+      BOTH: [null, null],
+      NO_KIND: [null, null],
+      PLAYER_NAMES_TEAM: [null, null],
+    });
+  }
+
+  // An event belongs to one provider, so another provider's price comes from an event of its own.
+  const foreign = await browsedParticipants({
+    participants: [['p-foreign', 'FOREIGN', 'Foreign', 'player']],
+    prices: [['FOREIGN', 'odds-api']],
+    aliases: [],
+  });
+  assert.deepEqual(foreign, { FOREIGN: [null, null] });
+});
+
+test('WORK-2026122507: an event with more feed ids than one URL holds still names every player', async () => {
+  const ids = Array.from({ length: 1052 }, (_, i) => `CROWD_PLAYER_${String(i).padStart(4, '0')}_NBA`);
+  const seen = await browsedParticipants({
+    participants: [
+      ['p-first', 'FIRST', 'First', 'player'],
+      ['p-last', 'LAST', 'Last', 'player'],
+    ],
+    prices: ids,
+    aliases: [
+      [ids[0]!, { participant_id: 'p-first' }],
+      [ids.at(-1)!, { participant_id: 'p-last' }],
+    ],
+  });
+  assert.equal(Object.keys(seen).length, ids.length);
+  assert.deepEqual(seen[ids[0]!], ['p-first', 'First']);
+  assert.deepEqual(seen[ids.at(-1)!], ['p-last', 'Last']);
+});
+
+test('WORK-2026122842: a finished game shows no current prices in any sport, and an unfinished one still does', async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const browse = async (sport: string, status: string, startedMinutesAgo: number, priceAges: number[]) => {
+    const prices = priceAges.map((age, index) => ({
+      // One book per price: the reader keeps one price per market and book.
+      ...row(`${sport}-${index}`, `book-${index}`, '', -110, -110, minutesAgo(age)),
+      provider_event_id: 'evt', provider_market_key: 'points-all-game-ou', provider_participant_id: null,
+    }));
+    const client = eventBrowseClient({
+      events: [{
+        id: 'event-1', event_name: 'A vs. B', event_date: '2026-12-28', status, sport_id: sport, external_id: 'evt',
+        metadata: { starts_at: minutesAgo(startedMinutesAgo) },
+      }],
+      provider_offer_current: prices,
+    });
+    const repository = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as DatabaseReferenceDataRepository;
+    const event = await repository.getEventBrowse('event-1');
+    assert.ok(event);
+    return { shown: event.offers.length, state: event.offersState?.status, newest: event.offersState?.newestObservedAt, prices };
+  };
+
+  for (const sport of ['NBA', 'NFL', 'MLB', 'NHL', 'NCAAF', 'NCAAB', 'WNBA', 'UFC']) {
+    // The last price can be seconds old when the game is marked completed.
+    const finished = await browse(sport, 'completed', 160, [0, 10, 350]);
+    assert.equal(finished.shown, 0, `${sport}: a finished game must show no current price`);
+    assert.equal(finished.state, 'stale', sport);
+    assert.equal(finished.newest, finished.prices[0]?.snapshot_at, `${sport}: the last price time is still reported`);
+
+    assert.equal((await browse(sport, 'completed', 160, [])).state, 'empty', sport);
+    // In play, prices up to 6 hours old may show, but not one its book left behind.
+    assert.equal((await browse(sport, 'in_progress', 160, [340, 350])).shown, 2, `${sport}: in play`);
+    assert.equal((await browse(sport, 'in_progress', 160, [0, 10, 350])).shown, 2, `${sport}: in play, one withdrawn`);
+    // The feed may not have marked a started game yet.
+    assert.equal((await browse(sport, 'scheduled', 160, [340, 350])).shown, 2, `${sport}: started, not yet marked`);
+    assert.equal((await browse(sport, 'scheduled', -60, [0, 10, 350])).shown, 2, `${sport}: before the start`);
   }
 });

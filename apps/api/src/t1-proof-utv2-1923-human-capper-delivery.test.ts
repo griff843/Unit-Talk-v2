@@ -61,6 +61,7 @@ import {
   TrackOnlyDistributionError,
 } from './distribution-service.js';
 import { handleSubmitPick } from './handlers/submit-pick.js';
+import { findUntestedOfficialSport } from './official-pick-sports.js';
 import { evaluateCapperDeliveryAuthorization } from './capper-delivery-authorization.js';
 import { settlePickController } from './controllers/settle-pick-controller.js';
 
@@ -843,6 +844,17 @@ test('UTV2-1923: a manually settled human pick settles, and its recap is gated b
   const [recapRun] = await repositories.runs.listByType('recap.post');
   assert.equal(recapRun?.status, 'cancelled');
   assert.deepEqual(recapRun?.details, { recapKind: 'settlement-pick', pickId, settlementRecordId: response.body.data.settlementRecordId, pickCount: 1, posted: false, reason: 'kill-switch-engaged' });
+});
+
+test('WORK-2026122995: a result saved while recaps are stopped is reported as saved, not refused', async () => {
+  const { repositories, pickId } = await deliverApprovedPick('settle-saved');
+  repositories.pickNotices = { ownsSettlement: async () => true } as unknown as NonNullable<typeof repositories.pickNotices>;
+  const response = await withEnv({ UNIT_TALK_APP_ENV: 'production' }, () =>
+    settlePickController(pickId, SETTLEMENT, repositories),
+  );
+  assert.ok(response.body.ok);
+  if (!response.body.ok) return;
+  assert.deepEqual(response.body.data.humanCapperRecap, { posted: false, reason: 'sent_as_pick_notice' });
 });
 
 test('UTV2-1923: with the target released, the recap is attempted and reports why it did not post', async () => {
@@ -1759,5 +1771,96 @@ test('mutation control: restoring the pre-fix widening turns the production requ
     );
   } finally {
     await unlink(mutantPath).catch(() => undefined);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Official picks are limited to tested sports (`official-pick-sports.ts`)
+// ---------------------------------------------------------------------------
+
+/** No canonical event: the capper typed the matchup by hand. */
+function pickInSport(sportId: string, distributionMode: string, seed: string) {
+  const body = capperSubmissionBody({ distributionMode }, seed);
+  body.metadata.sport = sportId;
+  body.metadata.participantResolution.sportId = sportId;
+  body.market = `${sportId} moneyline`;
+  return body;
+}
+
+test('an official pick is refused, and nothing is saved, in every sport that is not open', async () => {
+  for (const sport of ['NHL', 'MLB', 'MMA', 'NCAAF', 'NCAAB']) {
+    const repositories = seedCapperRouting(createInMemoryRepositoryBundle());
+    const submit = (mode: string) =>
+      withEnv({ ...AUTHORIZED_ENV, ...RELEASED_ENV }, () =>
+        handleSubmitPick({ body: pickInSport(sport, mode, `untested-${sport}`), auth: CAPPER_AUTH }, repositories),
+      );
+
+    const official = await submit('delivery-eligible');
+    assert.equal(official.status, 403, `${sport}: ${JSON.stringify(official.body)}`);
+    if (!official.body.ok) {
+      assert.equal(official.body.error.code, 'OFFICIAL_PICK_SPORT_NOT_TESTED');
+      assert.match(official.body.error.message, new RegExp(`\\(${sport}\\)\\. Choose Track Only`));
+    }
+    assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], `${sport}: nothing is saved`);
+
+    // The same pick, resubmitted the way the message says, is saved and is not sent.
+    const tracked = await submit('track-only');
+    assert.equal(tracked.status, 201, `${sport}: ${JSON.stringify(tracked.body)}`);
+    assert.ok(tracked.body.ok);
+    if (!tracked.body.ok) return;
+    assert.equal(tracked.body.data.deliveryPosture, 'track-only');
+    assert.equal((await repositories.outbox.listByPickId(tracked.body.data.pickId)).length, 0);
+  }
+});
+
+test('an official pick in each open sport is still sent', async () => {
+  for (const sport of ['NBA', 'NFL']) {
+    const repositories = seedCapperRouting(createInMemoryRepositoryBundle());
+    const response = await withEnv({ ...AUTHORIZED_ENV, ...RELEASED_ENV }, () =>
+      handleSubmitPick({ body: pickInSport(sport, 'delivery-eligible', `open-${sport}`), auth: CAPPER_AUTH }, repositories),
+    );
+    assert.ok(response.body.ok, `${sport}: ${JSON.stringify(response.body)}`);
+    if (response.body.ok) assert.equal(response.body.data.deliveryPosture, 'delivered', sport);
+  }
+});
+
+test('approving an official pick saved earlier in a sport that is not open sends nothing', async () => {
+  const { repositories, data } = await submitAuthorizedPick(
+    'untested-approval',
+    {},
+    seedCapperRouting(createInMemoryRepositoryBundle()),
+  );
+  assert.equal(data.deliveryPosture, 'delivery-refused');
+  const saved = await repositories.picks.findPickById(data.pickId);
+  assert.ok(saved);
+  // The row an earlier release could have written, before the limit existed.
+  const metadata = saved.metadata as ReturnType<typeof smartFormMetadata>;
+  metadata.sport = 'NHL';
+  metadata.participantResolution.sportId = 'NHL';
+  await repositories.picks.updatePickLifecycleState(data.pickId, 'awaiting_approval');
+
+  const review = await withEnv(RELEASED_ENV, () =>
+    reviewPickController(
+      data.pickId,
+      { decision: 'approve', reason: 'operator released a parked pick', decidedBy: 'griff' },
+      repositories,
+    ),
+  );
+  assert.ok(review.body.ok);
+  if (!review.body.ok) return;
+  assert.equal(review.body.data.humanDelivery?.enqueued, false);
+  assert.equal(review.body.data.humanDelivery?.reason, 'sport-not-tested:NHL');
+  assert.equal((await repositories.outbox.listByPickId(data.pickId)).length, 0);
+});
+
+test('a sport is open only when every place the pick names it says so', () => {
+  const pick = (sport: unknown, sportId: unknown) => ({ sport, participantResolution: { sportId } });
+  for (const open of [pick('NBA', 'NBA'), pick(' nfl ', 'NFL'), { sport: 'NBA' }, pick(undefined, 'NFL')]) {
+    assert.equal(findUntestedOfficialSport(open), null, JSON.stringify(open));
+  }
+  assert.equal(findUntestedOfficialSport(pick('NBA', 'NHL')), 'NHL');
+  assert.equal(findUntestedOfficialSport(pick('NHL', 'NBA')), 'NHL');
+  for (const unnamed of [null, undefined, {}, [], 'NBA', pick('', ''), pick(7, 'NBA'), pick(null, null)]) {
+    assert.equal(findUntestedOfficialSport(unnamed), 'unknown', JSON.stringify(unnamed));
   }
 });

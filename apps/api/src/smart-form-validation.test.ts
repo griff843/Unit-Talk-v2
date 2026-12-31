@@ -470,6 +470,74 @@ test('non-team canonical identity without an event must use explicit manual prov
   );
 });
 
+// WORK-2026122591: two catalog fighters without a listed event.
+function fighterReferenceData(): ReferenceDataRepository {
+  const repository = createInMemoryRepositoryBundle().referenceData;
+  const fighters = [['fighter-a', 'Fighter A'], ['fighter-b', 'Fighter B'], ['fighter-c', 'Fighter C']];
+  repository.searchPlayers = async (sportId, query) =>
+    fighters
+      .filter(([, name]) => sportId === 'MMA' && name!.toLowerCase().includes(query.toLowerCase()))
+      .map(([participantId, displayName]) => ({ participantId, displayName, sport: 'MMA', teamId: null })) as never;
+  return repository;
+}
+
+function fightPayload(resolution: Record<string, unknown> = {}, top: Partial<SubmissionPayload> = {}): SubmissionPayload {
+  const fighter = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player' });
+  const eventName = 'Fighter A @ Fighter B';
+  return {
+    ...payload({
+      sport: 'MMA',
+      player: 'Fighter A',
+      playerId: 'fighter-a',
+      participantId: 'fighter-a',
+      participantResolution: {
+        resolution: 'canonical',
+        sportId: 'MMA',
+        eventId: null,
+        eventName,
+        away: fighter('fighter-a', 'Fighter A'),
+        home: fighter('fighter-b', 'Fighter B'),
+        team: null,
+        player: fighter('fighter-a', 'Fighter A'),
+        ...resolution,
+      },
+    }),
+    selection: 'Fighter A',
+    eventName,
+    ...top,
+  };
+}
+
+test('WORK-2026122591: a fight between two catalog fighters is accepted without a listed event', async () => {
+  const outcome = await validateSmartFormRelationships(fightPayload(), fighterReferenceData());
+  assert.equal(outcome.kind, 'structured-team-fallback');
+});
+
+test('WORK-2026122591: a fight is refused unless every name and side is proved', async () => {
+  const fighter = (id: string, displayName: string) => ({ participantId: id, displayName, participantType: 'player' });
+  const cases: Array<[SubmissionPayload, RegExp]> = [
+    [fightPayload({ home: fighter('fighter-a', 'Fighter A') }), /must be different/],
+    [fightPayload({ home: fighter('made-up', 'Fighter B') }), /made-up is not canonical for sport MMA/],
+    [fightPayload({ home: fighter('fighter-b', 'Fighter') }), /ID\/display mismatch for fighter-b/],
+    [fightPayload({ team: { participantId: 'fighter-a', displayName: 'Fighter A', participantType: 'team' } }), /names a fighter, not a team/],
+    [fightPayload({}, { selection: 'Fighter B' }), /selection on a fight must be the picked fighter, "Fighter A"/],
+    [fightPayload({}, { market: 'game_total_ou', selection: 'O 2.5', line: 2.5 }), /only a moneyline/],
+    [fightPayload({}, { eventName: 'Fighter A @ Fighter C' }), /does not match the verified structured matchup/],
+    [fightPayload({ home: null }), /use explicit manual override/],
+  ];
+  for (const [submission, expected] of cases) {
+    await assert.rejects(() => validateSmartFormRelationships(submission, fighterReferenceData()), expected);
+  }
+
+  const outsider = fightPayload({ player: fighter('fighter-c', 'Fighter C') });
+  Object.assign(outsider.metadata!, { player: 'Fighter C', playerId: 'fighter-c', participantId: 'fighter-c' });
+  await assert.rejects(() => validateSmartFormRelationships(outsider, fighterReferenceData()), /fighter-c is not part of the structured matchup/);
+
+  const nobody = fightPayload({ player: null });
+  for (const key of ['player', 'playerId', 'participantId']) delete nobody.metadata![key];
+  await assert.rejects(() => validateSmartFormRelationships(nobody, fighterReferenceData()), /use explicit manual override/);
+});
+
 // ---------------------------------------------------------------------------
 // UTV2-1672: the manual override must prove the coverage gap it claims.
 //
@@ -3894,6 +3962,18 @@ test('Codex review r5: the exact reproduction is refused on both paths', async (
   }
 });
 
+test('a total for part of a game is held to the same selection, now that it settles too', async () => {
+  for (const market of ['1h_total_ou', '4q_total_ou', 'f5_total_ou']) {
+    const submission = r5Reproducer('event');
+    submission.market = market;
+    await assert.rejects(
+      () => validateSmartFormRelationships(submission, referenceData()),
+      /a game-total selection must be/,
+      market,
+    );
+  }
+});
+
 test('Codex review r5: end to end, the reproduction writes no pick, no outbox row and no settlement', async () => {
   for (const path of ['event', 'fallback'] as const) {
     const repositories = createInMemoryRepositoryBundle();
@@ -4119,11 +4199,21 @@ test('Codex review F1: end to end, an allow-listed capper submitting the reprodu
   }
   assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'no pick is written');
 
-  // Non-vacuity: the same capper, environment and repositories admit the pick once it names
-  // the event player -- so the refusal above is the player gate, not the setup.
-  const admitted = await withHumanDeliveryEnv(() =>
+  // Non-vacuity: once the pick names the event player it passes the player gate, so the refusal
+  // above is that gate, not the setup. College football is not open for official picks, so the
+  // official request stops at the sport and the same pick is saved as Track Only.
+  const official = await withHumanDeliveryEnv(() =>
     handleSubmitPick(
       { body: eventPlayerProp({ metadata: { distributionMode: 'delivery-eligible' } }), auth },
+      repositories,
+    ),
+  );
+  assert.equal(official.status, 403);
+  if (!official.body.ok) assert.equal(official.body.error.code, 'OFFICIAL_PICK_SPORT_NOT_TESTED');
+  assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'still no pick is written');
+  const admitted = await withHumanDeliveryEnv(() =>
+    handleSubmitPick(
+      { body: eventPlayerProp({ metadata: { distributionMode: 'track-only' } }), auth },
       repositories,
     ),
   );
@@ -4601,8 +4691,8 @@ const isMissingLine = (error: unknown) => {
 for (const path of ['listed game', 'built from teams', 'typed teams'] as const) {
   test(`WORK-2026121511 line check (${path}): spreads and totals need a line`, async () => {
     for (const [market, selection, line] of LINE_MARKETS) {
-      // The full-game totals are already refused by the selection check, with its own message.
-      const refusedEarlier = market === 'game_total' || market === 'team-total';
+      // Totals are already refused by the selection check, with its own message.
+      const refusedEarlier = /total/.test(market);
       await assert.rejects(
         () => validateSmartFormRelationships(linePick(path, market, selection), lineRepository(path)),
         refusedEarlier ? ApiError : isMissingLine,
@@ -4655,4 +4745,29 @@ test('WORK-2026121511 line check: a refused pick leaves nothing saved, and other
     repositories,
   );
   assert.equal(other.status, 201, JSON.stringify(other.body));
+});
+
+test('WORK-2026122802: a pick on each college game line is saved with its sport and teams', async () => {
+  for (const sport of ['NCAAF', 'NCAAB']) {
+    const repositories = createInMemoryRepositoryBundle();
+    (repositories as { referenceData: ReferenceDataRepository }).referenceData =
+      referenceData({ ...event, sportId: sport, leagueId: sport.toLowerCase() });
+    for (const [market, selection, line] of [
+      ['moneyline', 'TCU', undefined],
+      ['spread', 'TCU -3.5', -3.5],
+      ['game_total_ou', 'Over 150.5', 150.5],
+    ] as const) {
+      const pick = linePick('listed game', market, selection);
+      const resolution = { ...(pick.metadata?.['participantResolution'] as Record<string, unknown>), sportId: sport };
+      const body = {
+        ...pick,
+        ...(line === undefined ? {} : { line }),
+        metadata: { ...pick.metadata, sport, participantResolution: resolution },
+      };
+      const saved = await handleSubmitPick({ body }, repositories);
+      assert.equal(saved.status, 201, `${sport} ${market}: ${JSON.stringify(saved.body)}`);
+    }
+    const picks = await repositories.picks.listBySource('smart-form');
+    assert.deepEqual(picks.map((pick) => (pick.metadata as Record<string, unknown>)['sport']), [sport, sport, sport]);
+  }
 });

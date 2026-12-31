@@ -43,6 +43,7 @@ import {
   type SGOMarketScore,
   type SGOResolvedEvent,
 } from './sgo-fetcher.js';
+import { buildSgoOddsRequestUrl, buildSgoResultsRequestUrl } from './sgo-request-contract.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
 import {
   resolveAndInsertResults,
@@ -407,6 +408,30 @@ test('resolveActiveSgoApiKey selects the first working subscription and records 
   assert.equal(selection.probes[1]?.status, 'active');
 });
 
+test("WORK-2026122508: the feed's Clippers id becomes our catalog's id for the team and its players, and other ids stay as sent", async () => {
+  const event = createSgoApiEvent();
+  event.teams.home.teamID = 'LA_CLIPPERS_NBA';
+  event.players.JAYSON_TATUM_0_NBA.teamID = 'LA_CLIPPERS_NBA';
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-03-26T20:00:00.000Z',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ data: [event] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  });
+
+  const resolved = result.events[0];
+  assert.ok(resolved);
+  assert.equal(resolved.teams.home?.teamId, 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(resolved.teams.away?.teamId, 'NEW_YORK_KNICKS_NBA');
+  const teamOf = (playerId: string) => resolved.players.find((player) => player.playerId === playerId)?.teamId;
+  assert.equal(teamOf('JAYSON_TATUM_0_NBA'), 'LOS_ANGELES_CLIPPERS_NBA');
+  assert.equal(teamOf('JALEN_BRUNSON_1_NBA'), 'NEW_YORK_KNICKS_NBA');
+});
+
 test('fetchAndPairSGOProps includes recently started live games by default', async () => {
   let capturedUrl: URL | null = null;
 
@@ -484,7 +509,7 @@ test('fetchAndPairSGOProps historical mode can target provider event IDs for bou
 
   const requestedUrl = capturedUrl as URL | null;
   assert.ok(requestedUrl);
-  assert.equal(requestedUrl.searchParams.get('eventID'), 'evt-close-1,evt-close-2');
+  assert.equal(requestedUrl.searchParams.get('eventIDs'), 'evt-close-1,evt-close-2');
   assert.equal(requestedUrl.searchParams.get('finalized'), 'true');
   assert.equal(requestedUrl.searchParams.get('includeOpenCloseOdds'), 'true');
   assert.equal(requestedUrl.searchParams.get('startsAfter'), '2026-04-22T04:00:00.000Z');
@@ -1581,7 +1606,7 @@ test('runIngestorCycles repolls local in-progress events for finalized SGO resul
         });
       }
 
-      if (url.includes('eventID=evt-entity-1')) {
+      if (url.includes('eventIDs=evt-entity-1')) {
         return new Response(
           JSON.stringify({ data: [createCompletedSgoResultsEvent()] }),
           {
@@ -1602,57 +1627,62 @@ test('runIngestorCycles repolls local in-progress events for finalized SGO resul
   assert.equal(event?.status, 'completed');
   assert.equal(cycles[0]?.finalizedRepolls.length, 1);
   assert.equal(
-    fetchUrls.some((url) => url.includes('eventID=evt-entity-1')),
+    fetchUrls.some((url) => url.includes('eventIDs=evt-entity-1')),
     true,
   );
 });
 
-test('runIngestorCycles skips finalized repoll for stale events outside the lookback window', async () => {
+/** One started NBA game without a final, `hoursAgo` old, polled `cycles` times with `minutesApart` between polls. */
+async function pollOldGame(hoursAgo: number, cycles: number, minutesApart: number, finalFrom = Infinity) {
   const repositories = createInMemoryIngestorRepositoryBundle();
-  const staleStartsAt = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
   await resolveSgoEntities(
     [
       createResolvedEvent({
-        startsAt: staleStartsAt,
-        status: {
-          started: true,
-          completed: false,
-          cancelled: false,
-          ended: false,
-          live: true,
-          delayed: false,
-          finalized: false,
-          oddsAvailable: true,
-        },
+        startsAt: new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString(),
+        status: { started: true, completed: false, cancelled: false, ended: false, live: true, delayed: false, finalized: false, oddsAvailable: true },
       }),
     ],
     repositories,
   );
-
-  const fetchUrls: string[] = [];
-  const cycles = await runIngestorCycles({
+  let clock = 0;
+  let asked = 0;
+  await runIngestorCycles({
     repositories,
     leagues: ['NBA'],
     apiKey: 'test-key',
-    resultsLookbackHours: 24,
+    maxCycles: cycles,
+    now: () => clock,
+    sleep: async () => { clock += minutesApart * 60_000; },
     logger: { warn() {}, info() {} },
     fetchImpl: async (input) => {
-      const url = String(input);
-      fetchUrls.push(url);
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      const byId = String(input).includes('eventIDs=evt-entity-1');
+      if (byId) asked += 1;
+      return Response.json({ data: byId && asked >= finalFrom ? [createCompletedSgoResultsEvent()] : [] });
     },
   });
-
   const event = await repositories.events.findByExternalId('evt-entity-1');
-  assert.equal(event?.status, 'in_progress');
-  assert.equal(cycles[0]?.finalizedRepolls.length, 0);
-  assert.equal(
-    fetchUrls.some((url) => url.includes('eventID=evt-entity-1')),
-    false,
-  );
+  const saved = await repositories.gradeResults.listByEvent(event!.id);
+  return { asked, status: event?.status, results: saved.length };
+}
+
+test('WORK-2026122722: a game without a final is still asked for after the results window, once an hour', async () => {
+  const recent = await pollOldGame(24, 7, 10);
+  assert.equal(recent.asked, 7, 'inside the window: on every poll');
+
+  const late = await pollOldGame(72, 7, 10);
+  assert.equal(late.asked, 2, 'after the window: at 0 and 60 minutes, not on every poll');
+  assert.equal(late.status, 'in_progress');
+  assert.equal(late.results, 0);
+
+  assert.equal((await pollOldGame(29 * 24, 1, 10)).asked, 1);
+  assert.equal((await pollOldGame(31 * 24, 7, 10)).asked, 0, 'older than 30 days: never');
+});
+
+test('WORK-2026122722: a late final is saved, and the game is not asked for again', async () => {
+  const late = await pollOldGame(10 * 24, 25, 10, 2);
+  assert.equal(late.status, 'completed');
+  assert.ok(late.results > 0, 'the late final has results to grade from');
+  assert.equal(late.asked, 2, 'four hours of polls: asked until it was final, then left alone');
 });
 
 test('runIngestorCycles records rate limit backoff telemetry in quota summary', async () => {
@@ -2127,7 +2157,7 @@ test('fetchSGOResults can target provider event IDs for bounded repair', async (
 
   const url = new URL(capturedUrl);
   assert.equal(
-    url.searchParams.get('eventID'),
+    url.searchParams.get('eventIDs'),
     'evt-finalized-1,evt-finalized-2',
   );
   assert.equal(url.searchParams.get('finalized'), 'true');
@@ -2153,7 +2183,7 @@ test('fetchSGOResultsWithTelemetry uses the same finalized request contract as f
   });
 
   const url = new URL(capturedUrl);
-  assert.equal(url.searchParams.get('eventID'), 'evt-finalized-1,evt-finalized-2');
+  assert.equal(url.searchParams.get('eventIDs'), 'evt-finalized-1,evt-finalized-2');
   assert.equal(url.searchParams.get('finalized'), 'true');
   assert.equal(url.searchParams.get('startsAfter'), '2026-04-22T04:00:00.000Z');
   assert.equal(url.searchParams.get('startsBefore'), '2026-04-23T04:00:00.000Z');
@@ -2224,38 +2254,208 @@ test('fetchSGOResults follows nextCursor pagination and merges events from all p
   );
 });
 
-test('fetchSGOResults treats a 404 page as end-of-results instead of failing', async () => {
-  let fetchCount = 0;
+// WORK-2026122707: SGO's reference pages, read 2026-12-27. `eventIDs` is the list parameter,
+// explicit ids override every other filter, a successful page with no games ends paging, and
+// 404 only means that the requested resource doesn't exist.
+function scopedAnswer(
+  pages: Array<{ games?: unknown[]; nextCursor?: string; status?: number }>,
+  requests: URL[] = [],
+): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    requests.push(new URL(String(input)));
+    const page = pages[Math.min(requests.length, pages.length) - 1]!;
+    return new Response(
+      JSON.stringify({ success: true, data: page.games ?? [], ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }),
+      { status: page.status ?? 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as typeof fetch;
+}
 
-  const results = await fetchSGOResults({
-    apiKey: 'test-key',
-    league: 'NBA',
-    snapshotAt: '2026-03-25T12:00:00.000Z',
-    fetchImpl: async () => {
-      fetchCount += 1;
-      if (fetchCount === 1) {
-        return new Response(
-          JSON.stringify({
-            data: [createCompletedSgoResultsEvent()],
-            nextCursor: 'page-2',
-          }),
-          {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          },
-        );
-      }
-
-      return new Response('not found', {
-        status: 404,
-        statusText: 'Not Found',
-      });
+function finishedGame(eventID: string, change: { leagueID?: string; status?: Record<string, unknown>; aliases?: string[] } = {}) {
+  const game = createCompletedSgoResultsEvent() as Record<string, unknown>;
+  return {
+    ...game,
+    eventID,
+    leagueID: change.leagueID ?? 'NBA',
+    status: {
+      started: true, completed: true, ended: true, finalized: true, cancelled: false, live: false, delayed: false,
+      startsAt: '2026-03-25T00:00:00.000Z', ...change.status,
     },
+    ...(change.aliases ? { aliases: change.aliases } : {}),
+  };
+}
+
+const scopedResults = (ids: string[], fetchImpl: typeof fetch) =>
+  fetchSGOResultsWithTelemetry({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z', providerEventIds: ids, fetchImpl,
   });
 
-  assert.equal(fetchCount, 2);
-  assert.equal(results.length, 1);
-  assert.equal(results[0]?.providerEventId, 'evt-entity-1');
+test('a list of games is asked for with eventIDs, for one, two and five ids, in both requests', () => {
+  for (const ids of [['a'], ['a', 'b'], ['a', 'b', 'c', 'd', 'e']]) {
+    const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z', providerEventIds: ids };
+    for (const url of [buildSgoOddsRequestUrl(request), buildSgoResultsRequestUrl(request)]) {
+      assert.equal(url.searchParams.get('eventIDs'), ids.join(','));
+      assert.equal(url.searchParams.has('eventID'), false);
+    }
+  }
+});
+
+test('a whole answer to a list of games has no gap', async () => {
+  const fetched = await scopedResults(['a', 'b'], scopedAnswer([{ games: [finishedGame('b'), finishedGame('a')] }]));
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['b', 'a']);
+  assert.equal(fetched.gap, null);
+});
+
+test('a game SGO left out of a list is named, and the others are still used', async () => {
+  const fetched = await scopedResults(['a', 'b', 'c'], scopedAnswer([{ games: [finishedGame('a')] }]));
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: null, missingEventIds: ['b', 'c'], unexpectedEventIds: [] });
+});
+
+test('an empty answer to a list of games is not read as every game having no result', async () => {
+  const fetched = await scopedResults(['a', 'b'], scopedAnswer([{}]));
+  assert.deepEqual(fetched.results, []);
+  assert.deepEqual(fetched.gap?.missingEventIds, ['a', 'b']);
+});
+
+test('a game that was not asked for is never graded: another game, another league, or a renamed one', async () => {
+  const fetched = await scopedResults(
+    ['a', 'b', 'old'],
+    scopedAnswer([{ games: [finishedGame('a'), finishedGame('x'), finishedGame('b', { leagueID: 'NHL' }), finishedGame('new', { aliases: ['old'] })] }]),
+  );
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap?.unexpectedEventIds, ['x', 'b', 'new']);
+  assert.deepEqual(fetched.gap?.missingEventIds, ['old']);
+});
+
+test('SGO ignores finalized=true for a list of games, so an unfinished one is dropped here', async () => {
+  const fetched = await scopedResults(
+    ['a', 'live', 'ended', 'moved'],
+    scopedAnswer([{ games: [
+      finishedGame('a'),
+      finishedGame('live', { status: { finalized: false, ended: false, completed: false, live: true } }),
+      finishedGame('ended', { status: { finalized: false } }),
+      // Finished, but its start is now outside the window the request named.
+      finishedGame('moved', { status: { startsAt: '2026-03-20T00:00:00.000Z' } }),
+    ] }]),
+  );
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a', 'moved']);
+  // They were returned, so they are not missing.
+  assert.equal(fetched.gap, null);
+});
+
+test('WORK-2026122708: a cancelled game asked for by id is stored as cancelled, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const cancelled = { status: { started: false, completed: false, ended: false, finalized: false, cancelled: true } };
+  const poll = (games: unknown[]) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-25T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games }]), logger: { warn: () => {}, info: () => {} } as never,
+  });
+  const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
+  await poll([finishedGame('a', upcoming), finishedGame('b', upcoming), finishedGame('x', cancelled)]);
+  for (const id of ['a', 'b', 'x']) assert.equal(await repositories.events.findByExternalId(id), null, id);
+  await poll([finishedGame('a', cancelled), finishedGame('b', upcoming)]);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'cancelled');
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
+  assert.equal(await repositories.events.findByExternalId('b'), null);
+});
+
+test('a postponed game asked for by id is stored as last seen postponed, with no result', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const old = await repositories.events.upsertByExternalId({
+    externalId: 'a', sportId: 'NBA', eventName: 'a', eventDate: '2026-03-24', status: 'scheduled', metadata: {},
+  });
+  // The in-memory store hands out its own rows, so the last sighting can be moved back.
+  old.updated_at = '2026-03-24T00:00:00.000Z';
+  const status = { started: false, completed: false, ended: false, finalized: false };
+  const poll = (delayed: boolean) => ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-27T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a', { status: { ...status, delayed } })] }]),
+    logger: { warn: () => {}, info: () => {} } as never,
+  });
+  await poll(false);
+  assert.equal((await repositories.events.findByExternalId('a'))?.updated_at, old.updated_at);
+  await poll(true);
+  const stored = await repositories.events.findByExternalId('a');
+  assert.equal(stored?.status, 'postponed');
+  assert.ok(Date.parse(stored!.updated_at) > Date.parse('2026-03-27'));
+  assert.deepEqual(await repositories.gradeResults.listByEvent(stored!.id), []);
+});
+
+test('prices are held to the games that were asked for as well', async () => {
+  const request = { apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-24T20:00:00.000Z', providerEventIds: ['a', 'b'] };
+  const upcoming = { status: { started: false, completed: false, ended: false, finalized: false } };
+  const fetched = await fetchAndPairSGOProps({
+    ...request, fetchImpl: scopedAnswer([{ games: [finishedGame('a', upcoming), finishedGame('x', upcoming)] }]),
+  });
+  assert.deepEqual(fetched.events.map((e) => e.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: null, missingEventIds: ['b'], unexpectedEventIds: ['x'] });
+});
+
+test('a backfill by id takes no prices from a game that is not final', async () => {
+  const fetched = await fetchAndPairSGOProps({
+    apiKey: 'k', league: 'NBA', snapshotAt: '2026-03-26T00:00:00.000Z', startsAfter: '2026-03-25T00:00:00.000Z', historical: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a'), finishedGame('b', { status: { finalized: false } })] }]),
+  });
+  assert.deepEqual(fetched.events.map((e) => e.providerEventId), ['a']);
+});
+
+test('a backfill by id saves a game under its own day only', async () => {
+  const day = (startsAfter: string, startsBefore: string) =>
+    fetchAndPairSGOProps({
+      apiKey: 'k', league: 'NBA', snapshotAt: startsBefore, startsAfter, startsBefore, historical: true,
+      providerEventIds: ['a'], fetchImpl: scopedAnswer([{ games: [finishedGame('a')] }]),
+    });
+  assert.equal((await day('2026-03-25T00:00:00.000Z', '2026-03-26T00:00:00.000Z')).events.length, 1);
+  assert.equal((await day('2026-03-26T00:00:00.000Z', '2026-03-27T00:00:00.000Z')).events.length, 0);
+});
+
+test('a successful page with no games ends paging, also when it still carries a cursor', async () => {
+  const requests: URL[] = [];
+  const fetched = await fetchSGOResultsWithTelemetry({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z',
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a')], nextCursor: 'page-2' }, { nextCursor: 'page-3' }], requests),
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(fetched.results.length, 1);
+  assert.equal(fetched.gap, null);
+});
+
+test('404 on the first page is an error, not "no games", for results and for prices', async () => {
+  const request = { apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-03-25T12:00:00.000Z' };
+  await assert.rejects(fetchSGOResults({ ...request, fetchImpl: scopedAnswer([{ status: 404 }]) }), /results fetch failed: 404/);
+  await assert.rejects(fetchSGOResults({ ...request, providerEventIds: ['a'], fetchImpl: scopedAnswer([{ status: 404 }]) }), /404/);
+  await assert.rejects(fetchAndPairSGOProps({ ...request, fetchImpl: scopedAnswer([{ status: 404 }]) }), /odds fetch failed: 404/);
+});
+
+test('404 on a later page keeps the games already read but reports the fetch as cut short', async () => {
+  const requests: URL[] = [];
+  const fetched = await scopedResults(
+    ['a', 'b'],
+    scopedAnswer([{ games: [finishedGame('a')], nextCursor: 'page-2' }, { status: 404 }], requests),
+  );
+  assert.equal(requests[1]?.searchParams.get('cursor'), 'page-2');
+  assert.equal(requests[1]?.searchParams.get('eventIDs'), 'a,b');
+  assert.deepEqual(fetched.results.map((r) => r.providerEventId), ['a']);
+  assert.deepEqual(fetched.gap, { stoppedEarly: 'not_found', missingEventIds: ['b'], unexpectedEventIds: [] });
+});
+
+test('a game missing from a list is written to the run record and the log', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const details: unknown[] = [];
+  const completeRun = repositories.runs.completeRun.bind(repositories.runs);
+  repositories.runs.completeRun = async (input) => { details.push(input.details); return completeRun(input); };
+  const warnings: string[] = [];
+  await ingestLeague('NBA', 'test-key', repositories, {
+    snapshotAt: '2026-03-25T12:00:00.000Z', resultsOnly: true, providerEventIds: ['a', 'b'],
+    fetchImpl: scopedAnswer([{ games: [finishedGame('a')] }]),
+    logger: { warn: (m?: unknown) => warnings.push(String(m)), info: () => {} } as never,
+  });
+  assert.deepEqual((details[0] as { fetchGaps?: unknown }).fetchGaps, [
+    { fetch: 'results', stoppedEarly: null, missingEventIds: ['b'], unexpectedEventIds: [] },
+  ]);
+  assert.ok(warnings.some((w) => w.includes('results answer is not complete') && w.includes('"b"')), warnings.join('|'));
 });
 
 test('fetchSGOResults extracts scored markets from explicit SGO odd and participant fields', async () => {
@@ -3364,6 +3564,53 @@ test('ingestLeague extracts scored markets from finalized event odds', async () 
     'grade result for player_points_ou should exist (canonical ID, not SGO key)',
   );
   assert.equal(pointsRow.actual_value, 28);
+});
+
+test('WORK-2026122713: a live results reply is saved as a summary and still stores its scores', async () => {
+  const finalGame = {
+    eventID: 'evt-final',
+    leagueID: 'NBA',
+    teams: {
+      home: { teamID: 'NEW_YORK_KNICKS_NBA', names: { long: 'New York Knicks' } },
+      away: { teamID: 'BOSTON_CELTICS_NBA', names: { long: 'Boston Celtics' } },
+    },
+    status: {
+      startsAt: '2026-03-24T23:30:00.000Z',
+      started: true,
+      completed: true,
+      finalized: true,
+      oddsAvailable: false,
+    },
+    odds: {
+      'points-all-game-ou-over': { scoringSupported: true, score: 215, odds: -110 },
+    },
+  };
+  const collect = async (historical: boolean) => {
+    const repositories = await createBundleWithFeedTeams();
+    const saved: unknown[] = [];
+    const insert = repositories.rawPayloads.insert.bind(repositories.rawPayloads);
+    repositories.rawPayloads.insert = async (row) => {
+      if (row.kind === 'results') saved.push(row.payload);
+      return insert(row);
+    };
+    await ingestLeague('NBA', 'test-key', repositories, {
+      snapshotAt: '2026-03-25T12:00:00.000Z',
+      historical,
+      fetchImpl: async () => Response.json({ data: [finalGame] }),
+    });
+    const event = await repositories.events.findByExternalId('evt-final');
+    return { saved, scores: event ? await repositories.gradeResults.listByEvent(event.id) : [] };
+  };
+
+  const live = await collect(false);
+  assert.deepEqual(
+    live.saved.map((payload) => (payload as { reason?: string }).reason),
+    ['payload_too_large'],
+  );
+  assert.ok(live.scores.some((row) => row.market_key === 'game_total_ou' && row.actual_value === 215));
+
+  const backfill = await collect(true);
+  assert.deepEqual(backfill.saved, [[{ data: [finalGame] }]]);
 });
 
 test('results-resolver canonical alias maps include expanded player props and game lines', () => {
@@ -4893,6 +5140,7 @@ test('WORK-2026121522 rule 4: the live price stays current beside its open and c
     providerEventId: 'evt-1522',
     providerMarketKey: 'points-all-game-ou',
     providerParticipantId: 'JALEN_BRUNSON_1_NBA',
+    line: 27.5,
     sportKey: 'NBA',
     providerKey: 'sgo',
   });
@@ -5273,4 +5521,226 @@ test('WORK-2026121527: a finished game skipped as already stored still reports i
     assert.deepEqual(Object.keys(report?.unmatched ?? {}), unmatched, poll);
     assert.ok(infos.join('\n').includes(`games_already_stored=${alreadyStored} `), poll);
   }
+});
+
+const replayStart = '2026-12-28T18:00:00.000Z';
+const replayLeagues = [
+  { league: 'NHL', other: 'NBA', home: 4, away: 2, line: 5.5 },
+  { league: 'NBA', other: 'NHL', home: 112, away: 106, line: 217.5 },
+] as const;
+
+async function replayFeed({ league, other, home: finalHome, away: finalAway, line }: typeof replayLeagues[number]) {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const addTeam = (externalId: string, displayName: string, sport = league) =>
+    repositories.participants.upsertByExternalId({
+      externalId, displayName, participantType: 'team', sport, league: sport, metadata: {},
+    });
+  const hosts = await addTeam('hosts', 'Hosts');
+  const visitors = await addTeam('visitors', 'Visitors');
+  await addTeam('foreign', 'Foreign', other);
+  const scope = {
+    providerKey: 'sgo', sportKey: league, providerEventId: 'replay',
+    providerMarketKey: 'points-all-game-ou', providerParticipantId: null,
+  };
+  const poll = async (
+    hour: number,
+    phase: 'scheduled' | 'live' | 'unconfirmed' | 'final',
+    { price = -110, homeId = 'hosts', awayId = 'visitors', lower = false } = {},
+  ) => {
+    const finished = phase === 'final' || phase === 'unconfirmed';
+    const home = lower ? finalAway - 2 : finalHome;
+    const away = lower ? finalAway - 1 : finalAway;
+    const game = { home: { points: home }, away: { points: away } };
+    const scores = {
+      'points-home-game-ml-home': home, 'points-away-game-ml-away': away,
+      'points-home-game-sp-home': home, 'points-away-game-sp-away': away,
+      'points-all-game-ou-over': home + away, 'points-all-game-ou-under': home + away,
+    };
+    const odds = Object.fromEntries(Object.entries(scores).map(([oddID, score]) => {
+      const bookOdds = String(oddID.endsWith('over') ? price : -110);
+      return [oddID, {
+        oddID, scoringSupported: true, ...(phase === 'scheduled' ? {} : { score }),
+        ...(oddID.includes('-ou-') ? {
+          bookOdds, bookOverUnder: String(line),
+          byBookmaker: { fanduel: { odds: bookOdds, available: true, overUnder: String(line) } },
+        } : {}),
+      }];
+    }));
+    const event = {
+      eventID: scope.providerEventId, leagueID: league, odds,
+      ...(phase === 'scheduled' ? {} : { results: { game, reg: game } }),
+      teams: {
+        home: { teamID: homeId, names: { long: 'Hosts' } },
+        away: { teamID: awayId, names: { long: 'Visitors' } },
+      },
+      status: {
+        startsAt: replayStart, started: phase !== 'scheduled', live: phase === 'live',
+        ended: finished, completed: finished, finalized: phase === 'final', oddsAvailable: !finished,
+      },
+    };
+    await ingestLeague(league, 'test-key', repositories, {
+      snapshotAt: `2026-12-28T${hour}:00:00.000Z`,
+      sleep: async () => undefined,
+      logger: { warn() {}, info() {} },
+      fetchImpl: async (input) => {
+        const params = new URL(String(input)).searchParams;
+        const matches = params.get(finished ? 'finalized' : 'oddsAvailable') === 'true';
+        return Response.json({ data: matches ? [event] : [] });
+      },
+    });
+    const stored = await repositories.events.findByExternalId(scope.providerEventId);
+    assert.ok(stored);
+    return stored;
+  };
+  return { repositories, hosts, visitors, scope, poll };
+}
+
+for (const scenario of replayLeagues) {
+  test(`WORK-2026122843: ${scenario.league} links only catalog team IDs from its league`, async () => {
+    const { repositories, poll } = await replayFeed(scenario);
+    const event = await poll(16, 'scheduled', { homeId: 'unknown', awayId: 'foreign' });
+    assert.deepEqual(await repositories.eventParticipants.listByEvent(event.id), []);
+  });
+
+  test(`WORK-2026122843: ${scenario.league} ignores unfinalized scores in the finished feed`, async () => {
+    const { repositories, poll, scope } = await replayFeed(scenario);
+    // A completed event must not let an unconfirmed score through the separate results gate.
+    const event = await repositories.events.upsertByExternalId({
+      externalId: scope.providerEventId, sportId: scenario.league, eventName: 'Visitors vs Hosts',
+      eventDate: '2026-12-28', status: 'completed', metadata: {},
+    });
+    await poll(21, 'unconfirmed');
+    assert.deepEqual(await repositories.gradeResults.listByEvent(event.id), []);
+  });
+
+  test(`WORK-2026122843: ${scenario.league} keeps the final score, current price and pregame close on replay`, async () => {
+    const { repositories, hosts, visitors, scope, poll } = await replayFeed(scenario);
+    const { providerOffers, gradeResults } = repositories;
+    const event = await poll(17, 'scheduled');
+    assert.equal(event.status, 'scheduled');
+    const links = await repositories.eventParticipants.listByEvent(event.id);
+    assert.deepEqual(links.map(({ role, participant_id }) => [role, participant_id]).sort(), [
+      ['away', visitors.id], ['home', hosts.id],
+    ]);
+    const close = () => providerOffers.findClosingLine({ ...scope, before: replayStart });
+    const current = () => providerOffers.findLatestScopedOffer({ ...scope, line: scenario.line });
+    const results = () => gradeResults.listByEvent(event.id);
+    assert.equal((await close())?.over_odds, -110);
+
+    assert.equal((await poll(20, 'live', { price: -135 })).status, 'in_progress');
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+    assert.deepEqual(await results(), []);
+
+    const prices = structuredClone(await providerOffers.listAll());
+    assert.equal((await poll(23, 'final')).status, 'completed');
+    assert.deepEqual(await providerOffers.listAll(), prices);
+    const final = structuredClone(await results());
+    assert.deepEqual(final.map((row) => [row.market_key, Number(row.actual_value)]).sort(), [
+      ['game_moneyline_win', 0], ['game_moneyline_win', 1],
+      ['game_spread_margin', scenario.away - scenario.home],
+      ['game_spread_margin', scenario.home - scenario.away],
+      ['game_total_ou', scenario.home + scenario.away],
+      ['points-all-game-sp', scenario.away], ['points-all-game-sp', scenario.home],
+    ]);
+    assert.equal((await poll(23, 'final')).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.deepEqual(await providerOffers.listAll(), prices);
+
+    assert.equal((await poll(19, 'live', { lower: true, price: -120 })).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+    assert.equal((await poll(22, 'final', { lower: true })).status, 'completed');
+    assert.deepEqual(await results(), final);
+    assert.equal((await current())?.over_odds, -135);
+    assert.equal((await close())?.over_odds, -110);
+  });
+}
+
+/** A player over/under where each side of one book's price can be withdrawn. */
+function withdrawnPriceEvent(over: boolean | undefined, under: boolean | undefined, anyBook?: boolean) {
+  const side = (odds: string, available: boolean | undefined) => ({
+    playerID: 'PLAYER_1_NBA',
+    bookOdds: '-110',
+    ...(anyBook === undefined ? {} : { bookOddsAvailable: anyBook }),
+    bookOverUnder: '2.5',
+    byBookmaker: {
+      fanatics: {
+        odds,
+        overUnder: '2.5',
+        openOdds: '-120',
+        openOverUnder: '2.5',
+        ...(available === undefined ? {} : { available }),
+      },
+      draftkings: { odds: '-115', overUnder: '2.5', available: true },
+    },
+  });
+  return {
+    eventID: 'evt-withdrawn',
+    leagueID: 'NBA',
+    odds: {
+      'threePointersMade-PLAYER_1_NBA-game-ou-over': side('+105', over),
+      'threePointersMade-PLAYER_1_NBA-game-ou-under': side('-140', under),
+    },
+  };
+}
+
+async function fanaticsPrices(event: unknown, historical = false) {
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key',
+    league: 'NBA',
+    snapshotAt: '2026-12-27T15:00:00.000Z',
+    historical,
+    fetchImpl: async () => new Response(JSON.stringify({ data: [event] }), { status: 200 }),
+  });
+  const pick = (book: string, source: string) =>
+    result.pairedProps
+      .filter((prop) => prop.bookmakerKey === book && prop.priceSource === source)
+      .map((prop) => [prop.overOdds, prop.underOdds]);
+  return {
+    consensus: result.pairedProps.filter((prop) => !prop.bookmakerKey).map((prop) => [prop.overOdds, prop.underOdds]),
+    current: pick('fanatics', 'current'),
+    open: pick('fanatics', 'open'),
+    otherBook: pick('draftkings', 'current'),
+  };
+}
+
+test('WORK-2026122712: a price the book has withdrawn is not saved as a current price', async () => {
+  const prices = await fanaticsPrices(withdrawnPriceEvent(false, false));
+  assert.deepEqual(prices.current, []);
+  assert.deepEqual(prices.open, [[-120, -120]]);
+  assert.deepEqual(prices.otherBook, [[-115, -115]]);
+});
+
+test('WORK-2026122712: when one side is withdrawn, only the other side is saved', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(false, true))).current, [[null, -140]]);
+});
+
+test('WORK-2026122712: a price without the mark is saved as before', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(undefined, undefined))).current, [[105, -140]]);
+});
+
+test('WORK-2026122712: a historical fetch keeps the last price of a finished game', async () => {
+  assert.deepEqual((await fanaticsPrices(withdrawnPriceEvent(false, false), true)).current, [[105, -140]]);
+});
+
+test('WORK-2026122712: the consensus price is not saved when no book offers it, except for a finished game', async () => {
+  const consensus = async (anyBook: boolean | undefined, historical = false) =>
+    (await fanaticsPrices(withdrawnPriceEvent(true, true, anyBook), historical)).consensus;
+  assert.deepEqual(await consensus(false), []);
+  assert.deepEqual(await consensus(true), [[-110, -110]]);
+  assert.deepEqual(await consensus(undefined), [[-110, -110]]);
+  assert.deepEqual(await consensus(false, true), [[-110, -110]]);
+});
+
+test('WORK-2026122712: a moneyline no book offers saves no empty consensus price', async () => {
+  const side = { bookOdds: '-110', bookOddsAvailable: false, byBookmaker: { pinnacle: { odds: '-108', available: false } } };
+  const result = await fetchAndPairSGOProps({
+    apiKey: 'test-key', league: 'NBA', snapshotAt: '2026-12-27T15:00:00.000Z',
+    fetchImpl: async () => new Response(JSON.stringify({ data: [{
+      eventID: 'evt-ml', leagueID: 'NBA', odds: { 'points-home-game-ml-home': side, 'points-away-game-ml-away': side },
+    }] }), { status: 200 }),
+  });
+  assert.deepEqual(result.pairedProps, []);
 });

@@ -1,8 +1,8 @@
-import { isHumanCapperDeliveryAuthorized } from '@unit-talk/contracts';
-import type { RepositoryBundle } from '@unit-talk/db';
+import { isHumanCapperDeliveryAuthorized, isTrackOnlyPickMetadata } from '@unit-talk/contracts';
+import { PromotionPersistenceError, type RepositoryBundle } from '@unit-talk/db';
 import type { ApiResponse } from '../http.js';
 import { successResponse, errorResponse } from '../http.js';
-import { applyPromotionOverride } from '../promotion-service.js';
+import { applyPromotionOverride, PromotionOverrideTargetError } from '../promotion-service.js';
 
 const VALID_TARGETS = ['best-bets', 'trader-insights', 'exclusive-insights'];
 
@@ -41,7 +41,7 @@ export async function overridePromotionController(
   if (payload.action !== 'force_promote' && payload.action !== 'suppress') {
     return errorResponse(400, 'INVALID_ACTION', 'action must be force_promote or suppress');
   }
-  if (payload.action === 'force_promote' && payload.target && !VALID_TARGETS.includes(payload.target)) {
+  if (payload.target !== undefined && !VALID_TARGETS.includes(payload.target)) {
     return errorResponse(400, 'INVALID_TARGET', `target must be one of: ${VALID_TARGETS.join(', ')}`);
   }
 
@@ -52,6 +52,20 @@ export async function overridePromotionController(
 
   if (pick.status === 'settled' || pick.status === 'voided') {
     return errorResponse(400, 'TERMINAL_STATE', `Pick is in terminal state '${pick.status}' — override not allowed`);
+  }
+
+  // WORK-2026122106: a Track Only pick is internal evidence and is never
+  // delivered, so a board target on it would be a false record. The stored mode
+  // decides, never the request. Suppress stays allowed.
+  if (
+    payload.action === 'force_promote' &&
+    isTrackOnlyPickMetadata(pick.metadata as Record<string, unknown> | null)
+  ) {
+    return errorResponse(
+      409,
+      'TRACK_ONLY_PICK',
+      'A Track Only pick has no board promotion lane; force_promote is not applicable',
+    );
   }
 
   // UTV2-1902: a human capper delivery pick reaches official-picks through its
@@ -72,13 +86,26 @@ export async function overridePromotionController(
   const previousStatus = pick.promotion_status;
   const previousTarget = pick.promotion_target;
 
-  await applyPromotionOverride({
-    pickId,
-    actor: payload.actor.trim(),
-    action: payload.action,
-    reason: payload.reason.trim(),
-    target: payload.target as 'best-bets' | 'trader-insights' | 'exclusive-insights' | undefined,
-  }, repositories.picks, repositories.audit);
+  // The service resolves which board a suppress acts on from this read, and
+  // refuses the save if the pick changed after it.
+  try {
+    await applyPromotionOverride({
+      pickId,
+      actor: payload.actor.trim(),
+      action: payload.action,
+      reason: payload.reason.trim(),
+      target: payload.target as 'best-bets' | 'trader-insights' | 'exclusive-insights' | undefined,
+      expectedPick: pick,
+    }, repositories.picks, repositories.audit);
+  } catch (error) {
+    if (error instanceof PromotionOverrideTargetError) {
+      return errorResponse(error.code === 'INVALID_TARGET' ? 400 : 409, error.code, error.message);
+    }
+    if (error instanceof PromotionPersistenceError && error.code === 'PROMOTION_CONFLICT') {
+      return errorResponse(409, 'PROMOTION_CONFLICT', 'The pick changed after it was read; nothing was saved');
+    }
+    throw error;
+  }
 
   const updated = await repositories.picks.findPickById(pickId);
 

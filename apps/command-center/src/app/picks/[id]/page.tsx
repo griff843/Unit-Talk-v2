@@ -6,6 +6,7 @@ import { Table, TableHead, TableBody, Th, Td } from '@/components/ui/Table';
 import { CorrectionForm } from '@/components/CorrectionForm';
 import { effectiveSettlementLabel, effectiveSettlementTimestamp, getPickIdentity } from '@/lib/data/pick-identity';
 import { InterventionAction } from '@/components/InterventionAction';
+import { SavedOffer } from '@/components/SavedOffer';
 import { PickIdentityPanel } from '@/components/PickIdentityPanel';
 import { SettlementForm } from '@/components/SettlementForm';
 import { getAllowedActions } from '@/lib/pick-actions';
@@ -84,6 +85,7 @@ interface SettlementRow {
   clvPercent?: number | null;
   beatsClosingLine?: boolean | null;
   clvStatus?: string | null;
+  closeComparison?: string;
   clvUnavailableReason?: string | null;
   clvResolvedMarketKey?: string | null;
   clvAvailableMarkets?: string[];
@@ -333,6 +335,7 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
               settlementResult: correctionTarget?.settlement?.status === 'settled' ? correctionTarget.settlement.result : null,
             }}
           />
+          <SavedOffer pick={pick} />
           <div className="grid gap-3 md:grid-cols-4">
             <div className="rounded border border-gray-800 bg-gray-950/60 p-3">
               <p className="text-[11px] uppercase tracking-wide text-gray-500">Lifecycle</p>
@@ -663,6 +666,9 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
                 ) : null}
                 {row.reviewReason ? (
                   <p className="mt-1 text-xs text-yellow-400">Review reason: {row.reviewReason}</p>
+                ) : null}
+                {row.closeComparison ? (
+                  <p className="mt-1 text-xs text-gray-300">Closing price: {row.closeComparison}</p>
                 ) : null}
                 {row.clvUnavailableReason ? (
                   <p className="mt-1 text-xs text-amber-300">

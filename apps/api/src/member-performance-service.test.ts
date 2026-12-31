@@ -375,6 +375,40 @@ test('the service has matching complete behavior through actual Database reader 
   );
 });
 
+test('reading 301 settled picks takes a few database requests, not several for each pick', async () => {
+  const { repositories, pick, outbox, receipt, settlement } = await fixture();
+  const capper = await repositories.cappers!.findById('griff843');
+  const copies = Array.from({ length: 301 }, (_, index) => {
+    const pickId = randomUUID();
+    const outboxId = randomUUID();
+    return {
+      pick: { ...pick, id: pickId, created_at: new Date(Date.parse(at) + index).toISOString() },
+      outbox: { ...outbox, id: outboxId, pick_id: pickId },
+      receipt: { ...receipt, id: randomUUID(), outbox_id: outboxId, payload: { ...(receipt.payload as object), outboxId } },
+      settlement: { ...settlement, id: randomUUID(), pick_id: pickId, result: index % 3 ? 'loss' : 'win' },
+    };
+  });
+  const client = databaseReadClient({
+    picks: copies.map((row) => row.pick),
+    distribution_outbox: copies.map((row) => row.outbox),
+    distribution_receipts: copies.map((row) => row.receipt),
+    settlement_records: copies.map((row) => row.settlement),
+    cappers: [{ ...capper }],
+  });
+  const open = <T>(prototype: object) => Object.create(prototype, { client: { value: client } }) as T;
+  repositories.picks = open(DatabasePickRepository.prototype);
+  repositories.outbox = open(DatabaseOutboxRepository.prototype);
+  repositories.receipts = open(DatabaseReceiptRepository.prototype);
+  repositories.settlements = open(DatabaseSettlementRepository.prototype);
+  repositories.cappers = open(DatabaseCapperRepository.prototype);
+  const { stats } = await getMemberPerformance(repositories, options);
+  assert.equal(stats.picks, 301);
+  assert.equal(stats.wins, 101);
+  // Two full passes, each with one page of picks, one capper, and four groups of 100 picks
+  // for each of deliveries, receipts and settlements.
+  assert.equal(client.reads.length, 28);
+});
+
 for (const change of [
   { status: 'posted' },
   { status: 'queued' },
@@ -679,4 +713,42 @@ test('/recap data: a missing price on a win gives no profit figure instead of an
   pick.odds = null;
   const { picks } = await getCapperRecap(repositories, { capper: 'Griff', limit: 10 });
   assert.equal(picks[0]?.profitLossUnits, null);
+});
+
+test('WORK-2026122611: a result the feed later contradicted is not counted until a person settles it', async () => {
+  const { repositories, pick, settlement } = await fixture();
+  const event = randomUUID();
+  Object.assign(settlement, {
+    source: 'grading',
+    payload: {
+      gradingContext: { eventId: event, marketKey: 'game_moneyline_win', actualValue: 1, gameResultId: 'gone' },
+    },
+  });
+  const read = async () => [
+    (await getMemberPerformance(repositories, options)).stats.picks,
+    (await getCapperRecap(repositories, { capper: 'Griff', limit: 10 })).picks.map((row) => row.result),
+  ];
+  const details = {
+    eventId: event,
+    changes: [{ marketKey: 'game_moneyline_win', participantId: null, stored: 1, reported: 0 }],
+  };
+  assert.deepEqual(await read(), [1, ['win']]);
+  await repositories.runs.startRun({ runType: 'results.score_changed', details });
+  assert.deepEqual(await read(), [0, []]);
+  await repositories.settlements.record({
+    pickId: pick.id,
+    status: 'settled',
+    result: 'loss',
+    source: 'operator',
+    confidence: 'confirmed',
+    evidenceRef: 'https://example.test/score',
+    settledBy: 'operator',
+    settledAt: at,
+    correctsId: settlement.id,
+    payload: {},
+  });
+  // The in-memory store stamps rows with the clock, so put the answer after the change.
+  const answer = (await repositories.settlements.listByPick(pick.id)).find((row) => row.source === 'operator')!;
+  answer.created_at = new Date(Date.now() + 1000).toISOString();
+  assert.deepEqual(await read(), [1, ['loss']]);
 });

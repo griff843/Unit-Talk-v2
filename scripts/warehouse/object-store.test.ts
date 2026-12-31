@@ -8,12 +8,14 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { WAREHOUSE_ENV_KEYS } from './config.js';
-import { LocalObjectStore, createObjectStoreFromEnv, sha256Hex } from './object-store.js';
+import { LocalObjectStore, ObjectChangedError, S3ObjectStore, createObjectStoreFromEnv, sha256Hex } from './object-store.js';
 
 function tempRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'unit-talk-warehouse-store-'));
@@ -31,6 +33,7 @@ test('put/head/get round-trip', async () => {
     assert.deepEqual(head, {
       key: 'canonical/markets/nfl/2026/2026-01-02/part-0000.parquet',
       size: body.byteLength,
+      etag: `"${sha256Hex(body)}"`,
     });
     const fetched = await store.get('canonical/markets/nfl/2026/2026-01-02/part-0000.parquet');
     assert.ok(fetched);
@@ -77,6 +80,86 @@ test('overwriting a key replaces the whole object', async () => {
     assert.equal(body?.toString('utf8'), 'second');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a conditional write replaces only the object it names', async () => {
+  const root = tempRoot();
+  try {
+    const store = new LocalObjectStore(root);
+    const put = (body: string, etag: string | null) => store.put('a/b.json', Buffer.from(body), 'x', { etag });
+    await assert.rejects(put('early', '"unknown"'), ObjectChangedError);
+    const first = await put('first', null);
+    await assert.rejects(put('late', null), ObjectChangedError);
+    const second = await put('second', first);
+    await assert.rejects(put('late', first), ObjectChangedError);
+    assert.equal((await store.get('a/b.json'))!.toString(), 'second');
+    assert.equal((await store.head('a/b.json'))!.etag, second);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the S3 store sends the condition with the write and reports a refusal as a changed object', async () => {
+  const store = new S3ObjectStore({
+    endpoint: 'https://example.invalid', region: 'x', bucket: 'b', accessKeyId: 'k', secretAccessKey: 's', forcePathStyle: true,
+  });
+  const sent: Array<{ IfMatch?: string; IfNoneMatch?: string }> = [];
+  let status = 200;
+  const client = {
+    send: async (command: { input: (typeof sent)[number] }) => {
+      sent.push(command.input);
+      if (status !== 200) throw Object.assign(new Error('refused'), { $metadata: { httpStatusCode: status } });
+      return { ETag: '"new"' };
+    },
+  };
+  Object.assign(store, { client, commands: await import('@aws-sdk/client-s3') });
+  const put = (condition?: { etag: string | null }) => store.put('a/b.json', Buffer.from('x'), 'x', condition);
+  assert.equal(await put(), '"new"');
+  await put({ etag: null });
+  await put({ etag: '"old"' });
+  assert.deepEqual(sent.map(({ IfMatch, IfNoneMatch }) => [IfMatch, IfNoneMatch]), [[undefined, undefined], [undefined, '*'], ['old', undefined]]);
+  for (status of [404, 409, 412]) await assert.rejects(put({ etag: '"old"' }), ObjectChangedError);
+  for (status of [403, 500]) await assert.rejects(put({ etag: '"old"' }), /refused/);
+  status = 412;
+  await assert.rejects(put(), /refused/);
+});
+
+test('conditional writes work against a bucket that compares If-Match without quotes, as Hetzner does', async () => {
+  let stored: Buffer | null = null;
+  const etagOf = (body: Buffer) => sha256Hex(body).slice(0, 32);
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const ifMatch = request.headers['if-match'];
+      const refused =
+        (ifMatch !== undefined && (stored === null || ifMatch !== etagOf(stored))) ||
+        (request.headers['if-none-match'] === '*' && stored !== null);
+      if (refused) {
+        response.writeHead(412).end('<Error><Code>PreconditionFailed</Code></Error>');
+        return;
+      }
+      stored = Buffer.concat(chunks);
+      response.writeHead(200, { ETag: `"${etagOf(stored)}"` }).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const store = new S3ObjectStore({
+      endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      region: 'x', bucket: 'b', accessKeyId: 'k', secretAccessKey: 's', forcePathStyle: true,
+    });
+    const put = (body: string, etag: string | null) => store.put('a/b.json', Buffer.from(body), 'x', { etag });
+    const first = await put('first', null);
+    await assert.rejects(put('again', null), ObjectChangedError);
+    const second = await put('second', first);
+    await assert.rejects(put('late', first), ObjectChangedError);
+    await put('third', second);
+    assert.match(String(stored), /third/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 

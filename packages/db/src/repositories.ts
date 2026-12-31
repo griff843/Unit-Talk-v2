@@ -232,6 +232,12 @@ export interface PromotionDecisionPersistenceInput {
   overrideAction?: PromotionOverrideAction | null | undefined;
   metadataPatch?: Record<string, unknown> | undefined;
   payload: Record<string, unknown>;
+  /**
+   * The pick row the caller decided on. If any column of the stored pick differs,
+   * the save is refused as a conflict before anything is written. The whole row is
+   * compared because `updated_at` is the writer's transaction start and can repeat.
+   */
+  expectedPick?: PickRecord | undefined;
 }
 
 export interface PromotionPersistenceResult {
@@ -337,6 +343,17 @@ export interface OutboxRepository {
     statuses?: readonly string[] | undefined,
   ): Promise<OutboxRecord | null>;
   claimNext(target: string, workerId: string): Promise<OutboxRecord | null>;
+  /**
+   * Claim one known row for a single send: pending -> processing, only if it is
+   * still unclaimed at the attempt the caller checked. A sweep or retry can
+   * make the row pending again, so compare the attempt in the same write.
+   * The write also clears `last_error`: it describes the attempt before this one.
+   */
+  claimForSend?(
+    outboxId: string,
+    claimedBy: string,
+    expectedAttemptCount: number,
+  ): Promise<OutboxRecord | null>;
   touchClaim(outboxId: string, workerId: string): Promise<OutboxRecord | null>;
   reapStaleClaims(
     target: string,
@@ -354,6 +371,8 @@ export interface OutboxRepository {
     errorMessage: string,
   ): Promise<OutboxRecord>;
   listByPickId(pickId: string): Promise<OutboxRecord[]>;
+  /** `listByPickId` for many picks in few requests. Every asked pick has an entry, newest first. */
+  listByPickIds(pickIds: readonly string[]): Promise<Map<string, OutboxRecord[]>>;
   resetForRetry(outboxId: string): Promise<OutboxRecord>;
   /**
    * Failed/dead_letter rows eligible for automated recovery. When `targets` is
@@ -519,6 +538,11 @@ export interface ReceiptRepository {
     outboxId: string,
     receiptType?: string | undefined,
   ): Promise<ReceiptRecord | null>;
+  /** `findLatestByOutboxId` for many rows in few requests. No entry means there is no receipt. */
+  findLatestByOutboxIds(
+    outboxIds: readonly string[],
+    receiptType: string,
+  ): Promise<Map<string, ReceiptRecord>>;
 }
 
 export interface SettlementCreateInput {
@@ -574,6 +598,8 @@ export interface SettlementRepository {
     pickIds: readonly string[],
   ): Promise<Map<string, SettlementRecord>>;
   listByPick(pickId: string): Promise<SettlementRecord[]>;
+  /** `listByPick` for many picks in few requests. Every asked pick has an entry, newest first. */
+  listByPickIds(pickIds: readonly string[]): Promise<Map<string, SettlementRecord[]>>;
   listRecent(limit?: number | undefined, since?: string | undefined): Promise<SettlementRecord[]>;
 }
 
@@ -703,6 +729,12 @@ export interface ScopedProviderOfferLookup {
    * `undefined` is not admissible.
    */
   providerParticipantId: string | null;
+  /**
+   * The pick's line. Books quote the same market at different lines, and a
+   * price at another line says nothing about this pick. `null` matches only
+   * offers that carry no line, such as a moneyline.
+   */
+  line: number | null;
   /** Restrict to one book/provider when set. */
   providerKey?: string | undefined;
 }
@@ -768,6 +800,18 @@ export interface ProviderOfferRepository {
   findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
+  /**
+   * The named books' rows for one market of one game, from the current table. The caller judges age.
+   * Books are named because the table is only indexed by its whole identity: provider, game, market,
+   * player and book. Any other lookup reads all of it.
+   */
+  listCurrentMarketOffers?(criteria: {
+    providerKey: string;
+    providerEventId: string;
+    providerMarketKey: string;
+    providerParticipantId: string | null;
+    bookmakerKeys: readonly string[];
+  }): Promise<ProviderOfferRecord[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**
    * Without `scope` this reads every partition of provider_offer_history, so its
@@ -867,11 +911,27 @@ export interface ParticipantUpsertInput {
   sport?: string | null | undefined;
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
+  /**
+   * True when the caller made `displayName` up (for example from a provider id) because
+   * its source gave no name. A stored name is then kept; a new participant still gets it.
+   */
+  displayNameIsPlaceholder?: boolean | undefined;
+  /**
+   * For a write planned from an earlier read: what the sent `metadata` keys held then, plus any
+   * other key the plan relied on, or null when the participant did not exist. If the stored row
+   * has moved on, the write throws rather than replace the newer values. Left out, the values
+   * sent always win.
+   */
+  expectedMetadata?: Record<string, unknown> | null | undefined;
 }
 
 export interface ParticipantRepository {
   upsertByExternalId(input: ParticipantUpsertInput): Promise<ParticipantRow>;
-  /** Same rules as `upsertByExternalId`, saved together: all of them or none. */
+  /**
+   * Same rules as `upsertByExternalId`, for many at once. Not all-or-none: new rows are saved in
+   * one request and changed rows one request each, so a failure can leave some of them saved.
+   * It then throws, and calling it again with the same inputs is safe.
+   */
   upsertManyByExternalId(inputs: ParticipantUpsertInput[]): Promise<ParticipantRow[]>;
   findById(participantId: string): Promise<ParticipantRow | null>;
   findByExternalId(externalId: string): Promise<ParticipantRow | null>;
@@ -889,6 +949,13 @@ export interface EventUpsertInput {
   metadata: Record<string, unknown>;
 }
 
+/** Limits a search by name. Dates are event dates (YYYY-MM-DD), both included. */
+export interface EventNameBounds {
+  sportId?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
 export interface EventRepository {
   upsertByExternalId(input: EventUpsertInput): Promise<EventRow>;
   findById(eventId: string): Promise<EventRow | null>;
@@ -900,13 +967,18 @@ export interface EventRepository {
    */
   listByIds(eventIds: readonly string[]): Promise<EventRow[]>;
   listUpcoming(sportId?: string, windowDays?: number): Promise<EventRow[]>;
-  /** Returns all events whose event_name matches the given name (case-insensitive). */
-  listByName(eventName: string): Promise<EventRow[]>;
+  /**
+   * Returns all events whose event_name matches the given name (case-insensitive).
+   * Names have no index: pass what is known in `within`, so the sport and date index is used.
+   */
+  listByName(eventName: string, within?: EventNameBounds): Promise<EventRow[]>;
   /**
    * Returns all events whose event_date is on or before the given snapshotAt timestamp.
-   * Used by the ingestor to identify started events for closing line detection.
+   * Used by the ingestor to find games whose final it still has to ask for.
+   * With `sinceDate` (YYYY-MM-DD), older events are left out. Every event in the range
+   * comes back, also past the database's 1,000-row reply limit. (WORK-2026122722)
    */
-  listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]>;
+  listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]>;
 }
 
 export interface EventParticipantUpsertInput {
@@ -1445,6 +1517,8 @@ export interface RepositoryBundle {
   executionIntents?: ExecutionIntentRepository;
   /** UTV2-1262: closing_for_clv snapshot evidence writes at settlement time. */
   pickOfferSnapshots?: PickOfferSnapshotRepository;
+  /** WORK-2026122995: results and updates on published picks. Only a real database has them. */
+  pickNotices?: import('./pick-notice-repository.js').PickNoticeRepository;
   /** UTV2-1427: live delivery kill switch, read by the worker before dequeue. */
   killSwitch?: DeliveryKillSwitchRepository;
   /**

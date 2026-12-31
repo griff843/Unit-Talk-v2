@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createPrivilegedClient } from './privileged-client-boundary.js';
 import { canonicalTables } from './index.js';
 import { canonicalSchema } from './schema.js';
 
@@ -38,6 +39,7 @@ test('canonical schema metadata includes expected owners for backbone tables', (
 });
 
 import {
+  DatabaseParticipantRepository,
   DatabaseReferenceDataRepository,
   InMemoryReferenceDataRepository,
   createInMemoryRepositoryBundle,
@@ -87,6 +89,7 @@ function harness(from: (table: string) => unknown): SearchHarness {
 function recordingBuilder(
   calls: Array<[string, unknown[]]>,
   rows: Array<Record<string, unknown>>,
+  maxRows = 1000,
 ): unknown {
   // PostgREST semantics are emulated for exactly one predicate: the
   // `metadata->>proofIssue IS NULL` proof-fixture exclusion. Recording the call
@@ -107,9 +110,22 @@ function recordingBuilder(
     'in',
     'is',
     'limit',
+    'gt',
+    'range',
   ]) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, args]);
+      if (method === 'order' && args[0] === 'id') {
+        current = [...current].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      }
+      if (method === 'gt') {
+        const [column, after] = args as [string, string];
+        current = current.filter((row) => String(row[column]) > after);
+      }
+      if (method === 'range') {
+        const [from, to] = args as [number, number];
+        current = current.slice(from, Math.min(to + 1, from + maxRows));
+      }
       if (
         method === 'is' &&
         args[0] === 'metadata->>proofIssue' &&
@@ -140,7 +156,8 @@ test('searchTeams reads participants scoped by sport and answers with participan
 
   const results = await repository.searchTeams('NBA', 'knick', 10);
 
-  assert.deepEqual(tables, ['participants']);
+  // Read until a page comes back empty, so more than once.
+  assert.deepEqual([...new Set(tables)], ['participants']);
   assert.deepEqual(results, [
     {
       participantId: 'participant-knicks',
@@ -1082,6 +1099,7 @@ type NcaafRosterRow = {
   id: string;
   externalId: string;
   displayName: string;
+  commonName: string;
   ncaaOrgId: number;
   subdivision: 'FBS' | 'FCS';
   abbreviation: string;
@@ -1219,6 +1237,126 @@ test('the NCAAF catalog migration is participants-only, additive, and conflict-r
   assert.match(rollback, /metadata->>'seedIssue' = 'UTV2-1971'/);
   assert.match(rollback, /rollback refused: seeded participant is referenced/);
   assert.doesNotMatch(rollback, /\b(?:CREATE|ALTER)\s+TABLE\b/i);
+});
+
+type NcaabRoster = Pick<NcaafRoster, 'season' | 'academicYear' | 'sources'> & {
+  participants: Array<Omit<NcaafRosterRow, 'subdivision' | 'commonName'> & { institutionName: string }>;
+};
+
+const ncaabRoster = JSON.parse(
+  readFileSync(
+    new URL('./ncaab-participant-roster.json', import.meta.url),
+    'utf8',
+  ),
+) as NcaabRoster;
+
+test('the frozen 2026-27 Division I basketball roster is the NCAA list, with unique schools', () => {
+  assert.equal(ncaabRoster.season, 2027);
+  assert.equal(ncaabRoster.academicYear, 2027);
+  assert.equal(ncaabRoster.sources.length, 1);
+  assert.equal(ncaabRoster.sources[0]?.count, 365);
+  assert.match(
+    ncaabRoster.sources[0]?.url ?? '',
+    /^https:\/\/web3\.ncaa\.org\/directory\/api\/.*sportCode=MBB/,
+  );
+  assert.equal(ncaabRoster.participants.length, 365);
+  for (const key of [
+    'id',
+    'externalId',
+    'displayName',
+    'abbreviation',
+  ] as const) {
+    const values = ncaabRoster.participants.map((row) =>
+      row[key].trim().toLowerCase(),
+    );
+    assert.ok(values.every((value) => value.length > 1));
+    assert.equal(new Set(values).size, 365, `duplicate ${key}`);
+  }
+  for (const row of ncaabRoster.participants) {
+    assert.equal(row.externalId, `unit-talk:ncaab:ncaa:${row.ncaaOrgId}`);
+    assert.ok(row.institutionConference.length > 0);
+  }
+});
+
+test('a school in both college sports has the same everyday, NCAA and search name', () => {
+  const basketball = new Map(ncaabRoster.participants.map((row) => [row.ncaaOrgId, row]));
+  for (const row of ncaafRoster.participants) {
+    const same = basketball.get(row.ncaaOrgId);
+    assert.equal(same?.displayName, row.commonName);
+    assert.equal(same?.institutionName, row.displayName);
+    assert.equal(same?.abbreviation, row.abbreviation);
+    assert.notEqual(same?.id, row.id);
+  }
+});
+
+test('the NCAAB catalog migration carries the frozen roster and is participants-only', () => {
+  const migration = readFileSync(
+    new URL(
+      '../../../supabase/migrations/20261230220000_ncaab_participant_catalog.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const rollback = readFileSync(
+    new URL(
+      '../../../db/migrations-rollback/20261230220000_ncaab_participant_catalog.down.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const catalog: unknown = JSON.parse(
+    /\$catalog\$(\[.*\])\$catalog\$/.exec(migration)?.[1] ?? 'null',
+  );
+  assert.deepEqual(catalog, ncaabRoster.participants);
+  assert.deepEqual(
+    [...migration.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(\S+)/g)].map(
+      (match) => match[1],
+    ),
+    ['public.participants'],
+  );
+  assert.doesNotMatch(migration, /ON\s+CONFLICT|NCAAF|UTV2-1971/i);
+  assert.match(migration, /'seedIssue', 'WORK-2026122594'/);
+  assert.match(rollback, /metadata->>'seedIssue' = 'WORK-2026122594'/);
+  assert.match(rollback, /rollback refused: seeded participant is referenced/);
+  assert.doesNotMatch(rollback, /UTV2-1971/);
+});
+
+test('the football rename carries the roster and only changes names', () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+  const migration = read('supabase/migrations/20261230220100_ncaaf_everyday_team_names.sql');
+  const rollback = read('db/migrations-rollback/20261230220100_ncaaf_everyday_team_names.down.sql');
+  assert.equal(new Set(ncaafRoster.participants.map((row) => row.commonName.toLowerCase())).size, 266);
+  assert.deepEqual(
+    JSON.parse(/\$names\$(\[.*\])\$names\$/.exec(migration)?.[1] ?? 'null'),
+    ncaafRoster.participants.map((row) => ({
+      externalId: row.externalId,
+      institutionName: row.displayName,
+      commonName: row.commonName,
+    })),
+  );
+  for (const sql of [migration, rollback]) {
+    assert.deepEqual(
+      [...sql.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(\S+)/g)].map((match) => match[0]),
+      ['UPDATE public.participants'],
+    );
+  }
+});
+
+test('a college is found by its everyday, search and NCAA name', async () => {
+  const repository = harness(() =>
+    recordingBuilder([], [
+      {
+        id: 'uconn',
+        external_id: 'unit-talk:ncaab:ncaa:164',
+        display_name: 'UConn',
+        metadata: { abbreviation: 'UConn', institutionName: 'University of Connecticut' },
+      },
+    ]),
+  );
+  for (const query of ['uconn', 'connecticut', 'University of Conn']) {
+    const teams = (await repository.searchTeams('NCAAB', query, 10)) as Array<{ participantId: string }>;
+    assert.deepEqual(teams.map((team) => team.participantId), ['uconn'], query);
+  }
 });
 
 const wnbaFranchises = [
@@ -1812,3 +1950,425 @@ test(
     }
   },
 );
+
+// ---------------------------------------------------------------------------
+// WORK-2026122402 — two writers of one participant must not undo each other
+//
+// `metadata` is saved whole, and the ingestor, the API's enrichment passes and the
+// roster import each own different keys of it. The table below behaves like Postgres:
+// every update gives the row a new `xmin`, and an update filtered on an old one
+// matches nothing. `beforeWrite` lets another writer finish between a read and a write.
+// ---------------------------------------------------------------------------
+
+type StoredParticipant = Record<string, unknown> & { id: string; external_id: string; xmin: string };
+
+function participantTable(seed: Array<{ id: string; metadata: Record<string, unknown> }>) {
+  let version = 100;
+  const rows: StoredParticipant[] = seed.map((row) => ({
+    ...row,
+    external_id: `ext-${row.id}`,
+    display_name: `Player ${row.id}`,
+    participant_type: 'player',
+    sport: 'NBA',
+    league: 'NBA',
+    xmin: String((version += 1)),
+  }));
+  const state = { rows, writes: 0, beforeWrite: null as null | (() => void) };
+  const write = (row: StoredParticipant, values: Record<string, unknown>) =>
+    Object.assign(row, structuredClone(values), { xmin: String((version += 1)) });
+
+  function from() {
+    const filters: Array<(row: StoredParticipant) => boolean> = [];
+    let columns = '*';
+    let run = (): StoredParticipant[] => rows.filter((row) => filters.every((keep) => keep(row)));
+    const reply = () => ({
+      data: run().map(({ xmin, ...row }) => structuredClone(columns.includes('xmin') ? { ...row, xmin } : row)),
+      error: null,
+    });
+    const intervene = () => {
+      const other = state.beforeWrite;
+      state.beforeWrite = null;
+      other?.();
+    };
+    const builder: Record<string, unknown> = {
+      select: (value = '*') => ((columns = value), builder),
+      eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), builder),
+      in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), builder),
+      update: (values: Record<string, unknown>) => {
+        const matching = run;
+        run = () => {
+          intervene();
+          return matching().map((row) => ((state.writes += 1), write(row, values)));
+        };
+        return builder;
+      },
+      upsert: (values: Array<Record<string, unknown>>, options: { ignoreDuplicates?: boolean }) => {
+        assert.equal(options.ignoreDuplicates, true, 'a bulk write must never replace a stored row');
+        run = () => {
+          intervene();
+          return values.flatMap((value) => {
+            if (rows.some((row) => row.external_id === value['external_id'])) return [];
+            const row = write({ id: randomUUID() } as StoredParticipant, value);
+            rows.push(row);
+            state.writes += 1;
+            return [row];
+          });
+        };
+        return builder;
+      },
+      maybeSingle: async () => ({ data: reply().data[0] ?? null, error: null }),
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve().then(reply).then(resolve),
+    };
+    return builder;
+  }
+  const repository = Object.create(DatabaseParticipantRepository.prototype, {
+    client: { value: { from } },
+  }) as DatabaseParticipantRepository;
+  /** A complete write by another process: it reads the row as it is now and saves it. */
+  const otherWriter = (id: string, metadata: Record<string, unknown>) => {
+    const row = rows.find((entry) => entry.id === id)!;
+    write(row, { metadata: { ...(row['metadata'] as object), ...metadata } });
+  };
+  return { state, repository, otherWriter };
+}
+
+const rosterInput = (id: string, metadata: Record<string, unknown>) => ({
+  externalId: `ext-${id}`,
+  displayName: `Player ${id}`,
+  participantType: 'player' as const,
+  sport: 'NBA',
+  league: 'NBA',
+  metadata,
+});
+const OUT = { status: 'out', lastUpdatedAt: '2026-12-24T18:00:00Z' };
+
+test('WORK-2026122402: a transfer and an injury report that overlap both survive, in either order', async () => {
+  const stored = { team_external_id: 'A', headshot_url: 'h', availability: { status: 'questionable' } };
+  const expected = { team_external_id: 'B', headshot_url: 'h', availability: OUT };
+
+  const rosterLast = participantTable([{ id: 'p1', metadata: stored }]);
+  rosterLast.state.beforeWrite = () => rosterLast.otherWriter('p1', { availability: OUT });
+  const [moved] = await rosterLast.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]);
+  assert.deepEqual(rosterLast.state.rows[0]!['metadata'], expected, 'roster saved last');
+  assert.deepEqual(moved!.metadata, expected);
+  assert.equal(moved!.id, 'p1');
+
+  const injuryLast = participantTable([{ id: 'p1', metadata: stored }]);
+  injuryLast.state.beforeWrite = () => injuryLast.otherWriter('p1', { team_external_id: 'B' });
+  await injuryLast.repository.updateMetadata('p1', { availability: OUT });
+  assert.deepEqual(injuryLast.state.rows[0]!['metadata'], expected, 'injury report saved last');
+});
+
+test('WORK-2026122402: only changed rows are written, and results keep the order sent', async () => {
+  const table = participantTable([
+    { id: 'p1', metadata: { team_external_id: 'A', availability: OUT } },
+    { id: 'p2', metadata: { team_external_id: 'A' } },
+  ]);
+  const inputs = [
+    rosterInput('new', { team_external_id: 'A' }),
+    rosterInput('p2', { team_external_id: 'B' }),
+    rosterInput('p1', { team_external_id: 'A' }),
+  ];
+  const first = await table.repository.upsertManyByExternalId(inputs);
+  assert.deepEqual(first.map((row) => row.external_id), ['ext-new', 'ext-p2', 'ext-p1']);
+  assert.ok(first.every((row) => !('xmin' in row)), 'the version is not part of the returned row');
+  assert.equal(table.state.writes, 2, 'one new row and one transfer');
+
+  const again = await table.repository.upsertManyByExternalId(inputs);
+  assert.deepEqual(again, first);
+  assert.equal(table.state.writes, 2, 'a repeat writes nothing');
+});
+
+test('WORK-2026122402: a player another writer creates first is merged, not replaced', async () => {
+  const table = participantTable([]);
+  table.state.beforeWrite = () => {
+    table.state.rows.push({
+      ...participantTable([{ id: 'p1', metadata: { availability: OUT } }]).state.rows[0]!,
+    });
+  };
+  const [row] = await table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'A' })]);
+  assert.equal(row!.id, 'p1');
+  assert.deepEqual(row!.metadata, { availability: OUT, team_external_id: 'A' });
+  assert.equal(table.state.rows.length, 1);
+});
+
+test('a planned write is refused when the stored row moved on after it was planned', async () => {
+  const planned = { ...rosterInput('p1', { team_external_id: 'B' }), expectedMetadata: { team_external_id: 'A' } };
+  const moved = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  moved.state.beforeWrite = () => moved.otherWriter('p1', { team_external_id: 'C' });
+  await assert.rejects(moved.repository.upsertManyByExternalId([planned]), /ext-p1 was not written: it changed/);
+  assert.deepEqual(moved.state.rows[0]!['metadata'], { team_external_id: 'C' });
+
+  const injured = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  injured.state.beforeWrite = () => injured.otherWriter('p1', { availability: OUT });
+  await injured.repository.upsertManyByExternalId([planned]);
+  assert.deepEqual(injured.state.rows[0]!['metadata'], { team_external_id: 'B', availability: OUT });
+
+  const created = participantTable([]);
+  created.state.beforeWrite = () => {
+    created.state.rows.push(participantTable([{ id: 'p1', metadata: { team_external_id: 'C' } }]).state.rows[0]!);
+  };
+  await assert.rejects(
+    created.repository.upsertManyByExternalId([{ ...planned, expectedMetadata: null }]),
+    /ext-p1 was not written/,
+  );
+  await assert.rejects(participantTable([]).repository.upsertManyByExternalId([planned]), /ext-p1 was not written/);
+});
+
+test('a failed write is reported only after the writes sent with it have finished', async () => {
+  const table = participantTable([
+    { id: 'p1', metadata: { team_external_id: 'A' } },
+    { id: 'p2', metadata: { team_external_id: 'A' } },
+  ]);
+  const other = table.repository as unknown as { updateAtVersion(row: { id: string }, values: unknown): Promise<unknown> };
+  const save = other.updateAtVersion.bind(table.repository);
+  other.updateAtVersion = async (row, values) => {
+    if (row.id === 'p1') throw new Error('connection lost');
+    await new Promise((done) => setTimeout(done, 20));
+    return save(row, values);
+  };
+  await assert.rejects(
+    table.repository.upsertManyByExternalId([
+      rosterInput('p1', { team_external_id: 'B' }),
+      rosterInput('p2', { team_external_id: 'B' }),
+    ]),
+    /connection lost/,
+  );
+  assert.deepEqual(table.state.rows[1]!['metadata'], { team_external_id: 'B' }, 'nothing is still in flight');
+});
+
+test('WORK-2026122402: a row that never stops changing is reported, never overwritten', async () => {
+  const table = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  let count = 0;
+  const keepChanging = () => {
+    table.otherWriter('p1', { availability: { count: (count += 1) } });
+    table.state.beforeWrite = keepChanging;
+  };
+  table.state.beforeWrite = keepChanging;
+  await assert.rejects(
+    table.repository.upsertManyByExternalId([rosterInput('p1', { team_external_id: 'B' })]),
+    /0 of 1 rows returned after 5 attempts/,
+  );
+  await assert.rejects(table.repository.updateMetadata('p1', { headshot_url: 'h' }), /kept changing/);
+  assert.equal(table.state.writes, 0);
+});
+
+// PostgREST caps one response at max_rows (1000 on Supabase). Shared staging holds more
+// than 1000 NBA team rows, and an unpaged read dropped the rest.
+const TEAMS_PAST_ONE_PAGE = Array.from({ length: 1500 }, (_, i) => ({
+  id: `t-${String(i).padStart(4, '0')}`,
+  display_name: i === 1200 ? 'Late Club' : `Leftover ${i}`,
+  external_id: `CLUB_${i}`,
+  sport: 'NBA',
+  metadata: {},
+}));
+
+/** The id each page after the first starts from: a position, never a row count. */
+const pageStarts = (calls: Array<[string, unknown[]]>) => {
+  assert.ok(calls.filter(([method]) => method === 'range').every(([, args]) => args[0] === 0));
+  return calls.filter(([method]) => method === 'gt').map(([, args]) => args);
+};
+
+/** The search and the catalog over the teams above, on a server that returns at most `maxRows` rows at a time. */
+function teamReads(calls: Array<[string, unknown[]]>, maxRows: number) {
+  return harness((table) => {
+    if (table === 'participants') return recordingBuilder(calls, TEAMS_PAST_ONE_PAGE, maxRows);
+    return recordingBuilder([], table === 'sports' ? [{ id: 'NBA', display_name: 'NBA' }] : []);
+  }) as SearchHarness & Pick<DatabaseReferenceDataRepository, 'getCatalog'>;
+}
+
+// 400 is a server cap below our own page size: every page comes back short, and none of them is the last.
+for (const [maxRows, starts] of [
+  [1000, ['t-0999', 't-1499']],
+  [400, ['t-0399', 't-0799', 't-1199', 't-1499']],
+] as const) {
+  const expected = starts.map((id) => ['id', id]);
+
+  test(`WORK-2026122410: searchTeams finds a team past the first page when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const results = (await teamReads(calls, maxRows).searchTeams('NBA', 'late club', 25)) as Array<{ participantId: string }>;
+    assert.deepEqual(results.map((row) => row.participantId), ['t-1200']);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+
+  test(`WORK-2026122410: the catalog lists every team when the server returns ${maxRows} rows at a time`, async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const { sports } = await teamReads(calls, maxRows).getCatalog();
+    assert.deepEqual(sports.map((sport) => sport.teams), [TEAMS_PAST_ONE_PAGE.map((team) => team.display_name)]);
+    assert.deepEqual(pageStarts(calls), expected);
+  });
+}
+
+test('WORK-2026122410: a page that does not move past the last team is an error, not an endless read', async () => {
+  const calls: Array<[string, unknown[]]> = [];
+  const stuck = () => {
+    const builder = recordingBuilder(calls, TEAMS_PAST_ONE_PAGE) as Record<string, unknown>;
+    builder['gt'] = () => builder; // the server ignores where to start
+    return builder;
+  };
+  await assert.rejects(harness(stuck).searchTeams('NBA', 'late club', 25), /did not move past team t-0999/);
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026122716 — a day whose games link hundreds of players must still list
+//
+// On 2026-12-27 nine NFL games linked 827 participants. Every id went into one
+// URL, the gateway answered "Bad Request", and Browse offers showed no games.
+// These tests drive the real supabase-js client, so the URL measured is the one
+// that is sent, against a stand-in that refuses a long URL and caps a response.
+// The real limit is not known: production took 206 ids that day and refused 827.
+// ---------------------------------------------------------------------------
+
+type GatewayRow = Record<string, string | null | Record<string, unknown>>;
+
+function gatewayRepository(tables: Record<string, GatewayRow[]>) {
+  const requests: Array<{ table: string; length: number }> = [];
+  const compare = (left: GatewayRow, right: GatewayRow, columns: string[]) => {
+    for (const column of columns) {
+      if (left[column] !== right[column]) return String(left[column]) < String(right[column]) ? -1 : 1;
+    }
+    return 0;
+  };
+  const fetchStub = async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const table = url.pathname.split('/').at(-1)!;
+    requests.push({ table, length: url.href.length });
+    if (url.href.length > 16_000) {
+      return new Response('Bad Request', { status: 400, statusText: 'Bad Request' });
+    }
+    let rows = [...(tables[table] ?? [])];
+    let limit = 1_000;
+    for (const [key, value] of url.searchParams) {
+      if (key === 'select' || key === 'offset') continue;
+      if (key === 'limit') limit = Math.min(limit, Number(value));
+      else if (key === 'order') {
+        rows.sort((a, b) => compare(a, b, value.split(',').map((part) => part.split('.')[0]!)));
+      } else if (key === 'or') {
+        const cursor = /^\(created_at\.gt\.([^,]+),and\(created_at\.eq\.[^,]+,id\.gt\.([^)]+)\)\)$/u.exec(value);
+        assert.ok(cursor, `unexpected or filter: ${value}`);
+        const after = { created_at: cursor[1]!, id: cursor[2]! };
+        rows = rows.filter((row) => compare(row, after, ['created_at', 'id']) > 0);
+      } else if (value.startsWith('in.(')) {
+        const wanted = new Set(value.slice(4, -1).split(',').map((item) => item.replace(/^"|"$/gu, '')));
+        rows = rows.filter((row) => wanted.has(String(row[key])));
+      } else if (value.startsWith('eq.')) rows = rows.filter((row) => row[key] === value.slice(3));
+      else if (value.startsWith('gte.')) rows = rows.filter((row) => String(row[key]) >= value.slice(4));
+      else if (value === 'is.null') rows = rows.filter((row) => row[key] === null);
+      else assert.fail(`unexpected filter: ${key}=${value}`);
+    }
+    return Response.json(rows.slice(0, limit));
+  };
+  const repository = Object.create(DatabaseReferenceDataRepository.prototype, {
+    client: {
+      value: createPrivilegedClient('http://127.0.0.1:9', 'unit-test-key', {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: fetchStub },
+      }),
+    },
+  }) as DatabaseReferenceDataRepository;
+  return { repository, requests };
+}
+
+const rowId = (kind: number, index: number) =>
+  `${String(kind).padStart(8, '0')}-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+/** The teams of each game are linked last, so a truncated read loses them first. */
+function gameDay(sport: string, games: number, playersPerGame: number) {
+  const events: GatewayRow[] = [];
+  const participants: GatewayRow[] = [];
+  const event_participants: GatewayRow[] = [];
+  const link = (eventId: string, participantId: string, role: string) =>
+    event_participants.push({
+      id: rowId(9, event_participants.length),
+      created_at: '2026-12-27T17:43:33.013528+00:00',
+      event_id: eventId,
+      participant_id: participantId,
+      role,
+    });
+  for (let game = 0; game < games; game += 1) {
+    events.push({
+      id: rowId(1, game),
+      event_name: `Away ${game} vs. Home ${game}`,
+      event_date: '2026-12-27',
+      status: 'scheduled',
+      sport_id: sport,
+      external_id: `GAME-${game}`,
+      metadata: {},
+    });
+    for (let player = 0; player < playersPerGame; player += 1) {
+      const index = game * playersPerGame + player;
+      participants.push({
+        id: rowId(2, index),
+        external_id: `PLAYER-${index}`,
+        participant_type: 'player',
+        sport,
+        display_name: `Player ${game}-${player}`,
+        metadata: { team_external_id: `HOME-${game}` },
+      });
+      link(rowId(1, game), rowId(2, index), 'competitor');
+    }
+  }
+  for (let game = 0; game < games; game += 1) {
+    for (const [kind, role] of [[3, 'away'], [4, 'home']] as const) {
+      participants.push({
+        id: rowId(kind, game),
+        external_id: `${role.toUpperCase()}-${game}`,
+        participant_type: 'team',
+        sport,
+        display_name: `${role === 'home' ? 'Home' : 'Away'} ${game}`,
+        metadata: {},
+      });
+      link(rowId(1, game), rowId(kind, game), role);
+    }
+  }
+  return { events, participants, event_participants };
+}
+
+for (const [label, sport, games, playersPerGame] of [
+  ['nine NFL games with 90 players each', 'NFL', 9, 90],
+  ['sixteen NFL games linking more than one response carries', 'NFL', 16, 92],
+  ['twelve NBA games', 'NBA', 12, 15],
+] as const) {
+  test(`listMatchups lists both teams of every game: ${label}`, async () => {
+    const { repository, requests } = gatewayRepository(gameDay(sport, games, playersPerGame));
+
+    const matchups = await repository.listMatchups(sport, '2026-12-27');
+
+    assert.equal(matchups.length, games);
+    for (const matchup of matchups) {
+      const game = matchup.eventName.match(/\d+/u)![0];
+      assert.deepEqual(
+        matchup.teams.map((team) => [team.role, team.displayName]),
+        [['home', `Home ${game}`], ['away', `Away ${game}`]],
+      );
+    }
+    assert.equal(
+      requests.filter((request) => request.table === 'event_participants').length,
+      1,
+      'the players are not read to list games',
+    );
+  });
+
+  test(`searchBrowse finds a player of the last game: ${label}`, async () => {
+    const { repository } = gatewayRepository(gameDay(sport, games, playersPerGame));
+    const name = `Player ${games - 1}-${playersPerGame - 1}`;
+
+    const results = await repository.searchBrowse(sport, '2026-12-27', name);
+
+    assert.deepEqual(
+      results.map((result) => [result.resultType, result.displayName, result.teamName]),
+      [['player', name, `Home ${games - 1}`]],
+    );
+  });
+}
+
+test('getEventBrowse lists every player of a game with more players than one URL can name', async () => {
+  const { events, ...rest } = gameDay('NFL', 1, 450);
+  // No feed id, so no prices are read.
+  const { repository } = gatewayRepository({ ...rest, events: [{ ...events[0]!, external_id: null }] });
+
+  const browse = await repository.getEventBrowse(rowId(1, 0));
+
+  assert.equal(browse?.participants.length, 452);
+  assert.ok(browse?.participants.every((participant) => participant.participantType === 'team' || participant.teamName === 'Home 0'));
+});

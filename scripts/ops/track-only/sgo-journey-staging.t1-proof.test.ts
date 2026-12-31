@@ -167,6 +167,14 @@ let spoolDir: string;
 let network: ReturnType<typeof blockOutsideCalls>;
 let budgetRowBefore: SgoBudgetState | null;
 let odds: SgoOddsJourneyReport;
+/** Every ingest this file started, so the last test can look for what it left behind. */
+const fixtureRunIds: string[][] = [];
+
+function scopeFixture(games: OddsFixtureGame[]) {
+  const scoped = scopeIngestorToGames(ingestor, games);
+  fixtureRunIds.push(scoped.runIds);
+  return scoped;
+}
 
 before(async () => {
   if (skipReason) return;
@@ -217,6 +225,7 @@ before(async () => {
     spoolDir,
     fixtureNamespace: RUN_NAMESPACE,
   });
+  fixtureRunIds.push(odds.runIds);
 });
 
 after(() => {
@@ -517,7 +526,7 @@ async function runFixtureCycles(input: {
   maxCycles?: number;
 }) {
   for (const game of input.games) await seedFixtureTeams(ingestor.participants, game);
-  const scoped = scopeIngestorToGames(ingestor, input.games);
+  const scoped = scopeFixture(input.games);
   let gradingCalls = 0;
   const summaries = await runIngestorCycles({
     ...fixtureIngestOptions(spoolDir),
@@ -604,7 +613,7 @@ test('WORK-2026121531 objective 2: a backfill stores the opener SGO sent and nev
   const summary = await ingestLeague(
     'MLB',
     'fixture-key-not-a-credential',
-    scopeIngestorToGames(ingestor, [game]).repositories,
+    scopeFixture([game]).repositories,
     {
       ...fixtureIngestOptions(spoolDir),
       snapshotAt,
@@ -671,6 +680,32 @@ test('WORK-2026121563 AC12: a worse price than the close is below 0, and a moved
   assert.deepEqual([Number(payload['clvPickLine']), Number(payload['clvClosingLine'])], [6.5, FULL_TOTAL_PRICES.line]);
 });
 
+test('WORK-2026122511: moneyline and spread picks are compared with their own team\'s close', { skip: skipReason }, () => {
+  const { moneyline, awaySpread, homeSpread, movedSpread } = odds.picks;
+  for (const [label, pick, result, closingOdds, closingLine, clvRaw] of [
+    // The away team won 5-3. Closes: moneyline -152/+132, spread home -1.5 at -114, away +1.5 at -106.
+    ['away moneyline +125', moneyline, 'win', 132, null, -0.01341],
+    ['away +1.5 at +100', awaySpread, 'win', -106, 1.5, 0.014563],
+    ['home -1.5 at -120', homeSpread, 'loss', -114, -1.5, -0.012744],
+  ] as const) {
+    assert.equal(pick.settlement?.result, result, label);
+    const payload = pick.settlement.payload as Record<string, unknown>;
+    assert.equal(payload['clvStatus'], 'computed', label);
+    assert.equal(payload['closingSourceType'], 'pinnacle_closing', label);
+    const clv = payload['clv'] as Record<string, unknown>;
+    assert.equal(Number(clv['closingOdds']), closingOdds, label);
+    assert.equal(clv['closingLine'] === null ? null : Number(clv['closingLine']), closingLine, label);
+    assert.equal(Number(clv['clvRaw']), clvRaw, label);
+    assert.equal(clv['beatsClosingLine'], clvRaw > 0, label);
+    assert.equal(payload['clvVersion'], 2, label);
+  }
+  assert.equal(movedSpread.settlement?.result, 'win');
+  const moved = movedSpread.settlement.payload as Record<string, unknown>;
+  assert.equal(moved['clvStatus'], 'closing_line_moved');
+  assert.equal(moved['clv'], null);
+  assert.deepEqual([Number(moved['clvPickLine']), Number(moved['clvClosingLine'])], [2.5, 1.5]);
+});
+
 test('WORK-2026121531 objective 3: an opening price alone gives no CLV', { skip: skipReason }, () => {
   const stored = offersFor(odds.offers, odds.games.openonly, 'points-all-game-ou');
   assert.ok(stored.length > 0, 'the opening price must be stored, or this proves nothing');
@@ -724,7 +759,7 @@ test('WORK-2026121531 objective 5: an abort part-way ends the run with nothing w
     odds: [buildOddsEvent(game, inTwoHours())],
     onOddsPage: () => controller.abort(new Error('fixture abort')),
   });
-  const scoped = scopeIngestorToGames(ingestor, [game]);
+  const scoped = scopeFixture([game]);
   await assert.rejects(
     ingestLeague('MLB', 'fixture-key-not-a-credential', scoped.repositories, {
       ...fixtureIngestOptions(spoolDir),
@@ -745,7 +780,7 @@ test('WORK-2026121531 objective 5: an abort part-way ends the run with nothing w
 });
 
 test('WORK-2026121531 objective 6: a pick settles on its own team and date only', { skip: skipReason }, () => {
-  assert.deepEqual(odds.grading, { attempted: 6, graded: 5, errors: 0 });
+  assert.deepEqual(odds.grading, { attempted: 9, graded: 8, errors: 0 });
   assert.equal(odds.picks.moneyline.settlement?.result, 'win');
   assert.equal(odds.picks.wrongDate.settlement, null, 'a pick for another date was settled');
 });
@@ -841,7 +876,7 @@ test('WORK-2026121531 objective 10: the monitor reports late odds, and an empty 
   assert.match(late[0] ?? '', /no good MLB ingestion/);
 
   // A normal answer with no games in it, through the real ingestion path.
-  const scoped = scopeIngestorToGames(ingestor, []);
+  const scoped = scopeFixture([]);
   await ingestLeague('MLB', 'fixture-key-not-a-credential', scoped.repositories, {
     ...fixtureIngestOptions(spoolDir),
     skipResults: true,
@@ -968,7 +1003,7 @@ test('WORK-2026121531 objectives 5 and 10: a recorded stop is saved, and the rea
 test('WORK-2026121531 objective 7: no delivery row, and no call to any outside host', { skip: skipReason }, () => {
   assert.deepEqual(
     Object.values(odds.picks).map((pick) => pick.deliveryRows),
-    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
   assert.deepEqual(network.refused, []);
 });
@@ -981,4 +1016,21 @@ test('WORK-2026121531 objective 13: the shared budget row is left as it was foun
   }
   assert.deepEqual(now, budgetRowBefore);
   t.diagnostic(`shared budget row before and after: ${now ? 'unchanged' : 'absent'}`);
+});
+
+test('no fixture ingest wrote a cycle status row, so the real MLB history schedule is untouched', { skip: skipReason }, async () => {
+  const runIds = fixtureRunIds.flat();
+  assert.ok(runIds.length >= 7, `only ${runIds.length} fixture ingests were recorded`);
+  const { data, error } = await createDatabaseClientFromConnection(connection)
+    .from('provider_cycle_status')
+    .select('run_id')
+    .in('run_id', runIds);
+  assert.equal(error, null);
+  assert.deepEqual(data, []);
+
+  const latest = await ingestor.providerOffers.getLatestMergedCycleStatus('sgo', 'MLB');
+  assert.ok(
+    !JSON.stringify(latest?.metadata ?? {}).includes(RUN_NAMESPACE.toUpperCase()),
+    'the newest MLB cycle carries this run\'s fixture games',
+  );
 });

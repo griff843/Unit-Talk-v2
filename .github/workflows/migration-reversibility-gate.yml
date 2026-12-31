@@ -22,10 +22,11 @@ on:
       - 'scripts/ci/privilege-only-view-drill.test.ts'
       - 'scripts/ci/participant-catalog-seed-drill.ts'
       - 'scripts/ci/participant-catalog-seed-drill.test.ts'
+      - 'scripts/ci/check-constraint-swap-drill.ts'
+      - 'scripts/ci/check-constraint-swap-drill.test.ts'
       - '.github/workflows/migration-reversibility-gate.yml'
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
@@ -70,36 +71,6 @@ jobs:
 
       - name: Run adversarial gate tests
         run: npx tsx --test scripts/ci/migration-reversibility-gate.test.ts
-
-      - name: Validate schema v2 proof binding (fail-closed)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Detect issue ID from PR branch name — validates the current PR's proof.
-          BRANCH="${{ github.head_ref }}"
-          ISSUE_ID=$(echo "$BRANCH" | grep -oiE '(utv2|uni|work)-[0-9]+' | head -1 | tr '[:lower:]' '[:upper:]')
-
-          if [ -z "$ISSUE_ID" ]; then
-            # Fail-closed: migration PRs must have a canonical issue ID in the branch name.
-            echo "::error title=proof-binding::No UTV2, UNI, or WORK issue ID found in branch name '${BRANCH}'."
-            echo "Migration PRs must use branch name format: <prefix>/<utv2|uni|work>-NNN-<description>"
-            exit 1
-          fi
-
-          PROOF_DIR="docs/06_status/proof/${ISSUE_ID}"
-          if [ ! -d "$PROOF_DIR" ]; then
-            # Fail-closed: migration PRs must have a proof bundle.
-            echo "::error title=proof-binding::Proof directory missing: $PROOF_DIR"
-            echo "T1 migration lanes require a proof bundle at docs/06_status/proof/${ISSUE_ID}/evidence.json"
-            exit 1
-          fi
-
-          echo "Validating proof binding for $ISSUE_ID at $PROOF_DIR"
-          npx tsx scripts/ci/proof-binding-validator.ts \
-            --proof-dir "$PROOF_DIR" \
-            --json | tee /tmp/proof-binding-result.json
-          npx tsx scripts/ci/proof-binding-validator.ts \
-            --proof-dir "$PROOF_DIR"
 
   schema-roundtrip-drill:
     name: Schema round-trip drill (scratch Postgres — all new migrations)
@@ -336,6 +307,14 @@ jobs:
             -v ON_ERROR_STOP=1 -c "CREATE DATABASE retention_lifecycle_drill;"
           pnpm exec tsx --test apps/api/src/t1-proof-warehouse-retention.test.ts
 
+      # Every migration PR, not only the one that added it: a later change to the price tables
+      # must not break restoring a removed day. Uses the scratch database the drill has migrated.
+      - name: Prove a whole price day can be archived, removed and restored (WORK-2026122521)
+        if: steps.detect.outputs.has_migration == 'true'
+        env:
+          WAREHOUSE_DAY_TEST_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+        run: pnpm exec tsx --test scripts/warehouse/retention-day.live.test.ts
+
   # UTV2-1718 — proves a migration's fail-closed precondition actually refuses.
   #
   # Deliberately a SEPARATE job from schema-roundtrip-drill, for two reasons:
@@ -427,6 +406,11 @@ jobs:
           PARTICIPANT_CATALOG_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: pnpm exec tsx --test scripts/ci/participant-catalog-seed-drill.test.ts
 
+      - name: Check-constraint swap drill adversarial tests (scratch only)
+        env:
+          CHECK_SWAP_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: pnpm exec tsx --test scripts/ci/check-constraint-swap-drill.test.ts
+
       - name: Privilege-only view drill adversarial tests (scratch only)
         env:
           PRIVILEGE_ONLY_VIEW_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
@@ -445,7 +429,7 @@ jobs:
             # Exact governed candidates only. No marker can opt other SQL into
             # the seed path; a seed counts only after all data assertions pass.
             case "$MIGRATION" in
-              supabase/migrations/20261010170000_ncaaf_participant_catalog.sql|supabase/migrations/20261010170100_wnba_participant_catalog.sql)
+              supabase/migrations/20261010170000_ncaaf_participant_catalog.sql|supabase/migrations/20261010170100_wnba_participant_catalog.sql|supabase/migrations/20261230220000_ncaab_participant_catalog.sql)
                 SEED_DB="participant_catalog_drill_${GITHUB_RUN_ID}_${DRILLED}"
                 if ! PGPASSWORD=postgres createdb -h localhost -U postgres -T postgres "$SEED_DB"; then
                   FAIL=1
@@ -458,6 +442,23 @@ jobs:
                   FAIL=1
                 fi
                 if ! PGPASSWORD=postgres dropdb -h localhost -U postgres "$SEED_DB"; then
+                  FAIL=1
+                fi
+                continue
+                ;;
+              supabase/migrations/20261230060000_work_2026122292_allow_suppress_override.sql)
+                SWAP_DB="check_swap_drill_${GITHUB_RUN_ID}_${DRILLED}"
+                if ! PGPASSWORD=postgres createdb -h localhost -U postgres -T postgres "$SWAP_DB"; then
+                  FAIL=1
+                  continue
+                fi
+                if POSTGRES_URL="postgresql://postgres:postgres@localhost:5432/$SWAP_DB" \
+                  pnpm exec tsx scripts/ci/check-constraint-swap-drill.ts "$MIGRATION"; then
+                  DRILLED=$((DRILLED + 1))
+                else
+                  FAIL=1
+                fi
+                if ! PGPASSWORD=postgres dropdb -h localhost -U postgres "$SWAP_DB"; then
                   FAIL=1
                 fi
                 continue

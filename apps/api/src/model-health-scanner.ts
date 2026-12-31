@@ -112,8 +112,11 @@ const SCHEMA_DRIFT_REMEDIATION =
 
 function createSchemaDriftProbe(client: UnitTalkSupabaseClient): (table: string) => Promise<SchemaDriftProbeResult> {
   return async (table: string) => {
-    // count: 'planned' uses query-planner statistics (no table scan) — safe on large tables
-    const { count, error } = await client.from(table).select('*', { count: 'planned', head: true });
+    // count: 'planned' uses query-planner statistics (no table scan) — safe on large tables.
+    // limit(0) reads no rows; without it PostgREST runs the query up to its row cap.
+    // GET, not HEAD: a HEAD reply has no body, and postgrest-js turns a 404 with an
+    // empty body into "no error", so a missing table would read as reachable.
+    const { count, error } = await client.from(table).select('*', { count: 'planned' }).limit(0);
     return {
       count: count ?? null,
       error: error ? { code: error.code, message: error.message } : null,
@@ -156,7 +159,7 @@ export async function checkSchemaDrift(options: SchemaDriftCheckOptions = {}): P
     }
   };
 
-  // Probes are independent HEAD requests; run them in bounded parallel rather
+  // Probes are independent requests; run them in bounded parallel rather
   // than one after another. Results keep canonical-table order.
   const concurrency = Math.max(1, options.probeConcurrency ?? SCHEMA_DRIFT_PROBE_CONCURRENCY);
   const tables = new Array<SchemaDriftTableStatus>(tableNames.length);

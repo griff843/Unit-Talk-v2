@@ -3,6 +3,10 @@ import { join, basename, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 export const VALID_MODELS = [
+  // An alias follows the newest model of its family, so a definition can't fall behind.
+  'sonnet',
+  'opus',
+  'haiku',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
   'claude-opus-4-8',
@@ -13,12 +17,7 @@ export type ClaudeModel = (typeof VALID_MODELS)[number];
 
 export const GOVERNANCE_FORBIDDEN_TOOLS = ['Edit', 'Write', 'Agent'] as const;
 
-export const KNOWN_GOVERNANCE_AGENTS = [
-  'codex-return-reviewer',
-  'db-proof-reviewer',
-  'lane-reconciler',
-  'pr-risk-reviewer',
-] as const;
+export const KNOWN_GOVERNANCE_AGENTS = ['ci-triage'] as const;
 
 export const SKILL_CATEGORIES = [
   'implementation',

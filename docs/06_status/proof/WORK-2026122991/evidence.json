@@ -1,0 +1,92 @@
+{
+  "schema_version": 2,
+  "issue_id": "WORK-2026122991",
+  "tier": "T1",
+  "lane_type": "runtime",
+  "proof_profile": "app-runtime",
+  "status": "ready_for_review",
+  "pr_number": 2084,
+  "pr_url": "https://github.com/griff843/Unit-Talk-v2/pull/2084",
+  "sha_binding": {
+    "merge_sha": "c9a90ed449a5220acd69bf75aa5a35380b2210c2",
+    "verified_source_sha": "a57ff119c903478e0aefc667fb24838824ea0e45",
+    "evidence_commit_sha": "set-by-ci",
+    "current_pr_head_sha": "set-by-ci",
+    "ci_sentinels": {
+      "evidence_commit_sha": "set-by-ci",
+      "current_pr_head_sha": "set-by-ci"
+    },
+    "sha_type": "merge_sha",
+    "bound_at": "2026-12-30T01:20:02.798Z"
+  },
+  "source_sha256": {
+    ".gitattributes": "6a0f88e4e6b033689c37b9542f69ab4c47c18298bc3c2c183e3814bcab0293ca",
+    ".github/workflows/business-backup.yml": "4cc78976e99d7918115d38b595a776dbb61d717a26bb2b05d0eaa6e66b6cec51",
+    ".github/workflows/deploy-monitoring.yml": "5f97a88b3b428cafd1f6347b1846c92f4d675624d9a402d2e3731eea65f1886e",
+    ".ops/work/WORK-2026122991.md": "86f99623dab6e02241dd876af4ea0685eaa21a3733f87b47bb1ec2d27ea7f2c2",
+    "deploy/monitoring/business-backup-watch.sh": "6940f5493fb77ae88b928680c0fde10cb026f479e71c2c4c149869e60c03de12",
+    "docs/05_operations/BUSINESS_BACKUP_RUNBOOK.md": "85fe0f8d78db3f1749897ea53322815f3df10e7f98551150c76c71c0826a0aa9",
+    "docs/05_operations/REQUIRED_SECRETS.md": "9ba0b8d99ba8773de03eed75a5c2ea9327732cede8e9174c406abd9e6cf80a8e",
+    "scripts/backup/business-backup-cases.ts": "b0456daed0cb353a2dc353db59f256baa2a0041715db8bef8f9cbb45216ebc1f",
+    "scripts/backup/business-backup-drill.sh": "01b34ec6da8c4116e613ec5abcb256c2691cc20c500a416e0689fc99eedf4d51",
+    "scripts/backup/business-backup-role.sql": "a59c7d3165292fb7aa6d638fe7b46e3e3b6c3c51daeba3fc35af73ea4a40e59e",
+    "scripts/backup/business-backup-setup.mjs": "3abd27cd0d9c0c3a8db71bb0ad02e3da580c4609c1537e3f6d7ba048244de8a4",
+    "scripts/backup/business-backup-watch-cases.ts": "53ef9c6066f647540855436856fc7ed334ee8451db98d5a4b37542e64aae69eb",
+    "scripts/backup/business-backup.sh": "278d6dc92884bc392ffac4175057258a3910388c4f74df7577139e8a262f914f",
+    "scripts/backup/business-facts.sql": "aea85a6f60a1af1534b88a69faf2c1508ee44770c9dd77a4d6535681848a6891",
+    "scripts/backup/business-platform-stub.sql": "a7ec3ee90626cda1e80a6192c8ecc3e04028c6023d7e44b6f70f26268b485edb",
+    "scripts/backup/business-restore-test.sh": "29bd559246d324b587e2d21ef02445b142c7f4cec2a43e1b08e6d9820e606bec",
+    "scripts/backup/business-restore.sh": "e844ea0dbced72989fc2c6f10f0cdff2e23a82eb099ae1092e004da72a7bca1a",
+    "scripts/backup/business-scope.sh": "3d85a9220f5d1b79997577232185202dcca779dd6e08c6c45cb20130e2c756bc",
+    "scripts/backup/restore-drill.test.ts": "6a5b13c0df1d454124ed0b9186a0e6b3abe09ab96bbf948526b1262f5b8d4e52"
+  },
+  "static_proof": {
+    "status": "PASS_LOCAL_FOCUSED",
+    "head_sha": "a57ff119c903478e0aefc667fb24838824ea0e45",
+    "command": "restore-drill.test.ts (loads the backup and watcher cases), pnpm type-check, eslint on scripts/backup, pnpm ops:automation-coverage-check, pnpm ci:db-client-boundary",
+    "note": "Run in a cloud session on this commit. pnpm verify was not run in full there. CI on this commit: pr-static success.",
+    "focused_tests": [
+      {
+        "suite": "scripts/backup/restore-drill.test.ts",
+        "tests": 13,
+        "pass": 13,
+        "fail": 0,
+        "skipped": 0
+      }
+    ],
+    "type_check": "pass",
+    "eslint": "pass"
+  },
+  "runtime_proof": {
+    "kind": "disposable-database-drill",
+    "claimed": true,
+    "ci_run": "https://github.com/griff843/Unit-Talk-v2/actions/runs/52624835912",
+    "target": "a throwaway PostgreSQL 17 container with no network, in a cloud session; not staging or production",
+    "note": "The drill ran on 581210cf08b7ec61dd71e2210fad1028a3dc41be. The backup, restore, login and drill scripts are identical on the verified source commit. No backup of production has run. The first one, and a restore of the file downloaded from R2, can only follow the merge, because the secrets are limited to main.",
+    "queries": [
+      {
+        "target": "disposable PostgreSQL 17 container",
+        "query": "business-backup-drill.sh: replay 141 migrations, back up as business_backup_reader, restore into an empty database, compare structure, permissions, counts and contents, then break things on purpose and expect a refusal"
+      }
+    ],
+    "row_counts": [
+      {
+        "target": "disposable PostgreSQL 17 container",
+        "table": "business-backup-drill checks",
+        "filter": "all",
+        "count": 27,
+        "status": "pass",
+        "source": "drill output: 27 checks passed"
+      },
+      {
+        "target": "disposable PostgreSQL 17 container",
+        "table": "business tables restored and compared",
+        "filter": "126 tables, 3,436 comparisons",
+        "count": 126,
+        "status": "pass",
+        "source": "drill output: Restore matches production: 126 tables, 3436 checks (made-up data)"
+      }
+    ]
+  },
+  "generated_at": "2026-12-29T22:22:31Z"
+}

@@ -6,6 +6,7 @@ import {
   DatabasePickRepository,
   DatabaseSettlementRepository,
   DatabaseOutboxRepository,
+  DatabaseReceiptRepository,
   InMemoryPickRepository,
   InMemorySettlementRepository,
   InMemoryOutboxRepository,
@@ -847,4 +848,104 @@ test('WORK-2026121581: a participant with more games than one response holds kee
   ).listByParticipant('team-1');
   assert.deepEqual(links, population);
   assert.equal(requests.length, 2);
+});
+
+test('a name shared by more games than one response holds keeps every game, within the same bounds', async () => {
+  const population = Array.from({ length: POSTGREST_MAX_ROWS + 8 }, (_, index) => ({
+    id: `event-${String(index).padStart(5, '0')}`,
+    event_name: 'Away @ Home',
+    created_at: '2026-11-03T12:34:56.123456+00:00',
+  }));
+  const { requests, repository } = await eventReaderSdk((url) => {
+    assert.equal(url.searchParams.get('event_name'), 'ilike.Away @ Home');
+    assert.equal(url.searchParams.get('sport_id'), 'eq.NBA');
+    assert.deepEqual(url.searchParams.getAll('event_date'), ['gte.2026-11-01', 'lte.2026-11-05']);
+    const after = url.searchParams.get('or')?.match(/id\.gt\.([^)]+)/)?.[1];
+    return population.filter((row) => !after || row.id > after).slice(0, POSTGREST_MAX_ROWS);
+  });
+  const events = await repository<DatabaseEventRepository>(DatabaseEventRepository.prototype).listByName(
+    ' Away @ Home ',
+    { sportId: 'NBA', from: '2026-11-01', to: '2026-11-05' },
+  );
+  assert.deepEqual(events, population);
+  assert.equal(requests.length, 2);
+});
+
+// One batch read must give the same rows as one read per pick, or nothing at all.
+const batchReaders = [
+  { name: 'settlements', prototype: DatabaseSettlementRepository.prototype, single: 'listByPick' },
+  { name: 'outbox rows', prototype: DatabaseOutboxRepository.prototype, single: 'listByPickId' },
+] as const;
+
+function manyPicks(): { ids: string[]; population: Row[] } {
+  const ids = Array.from({ length: 250 }, (_, index) => `pick-${String(index).padStart(3, '0')}`);
+  // One pick alone has more rows than a response carries, and the last pick has none.
+  const population = rows(POSTGREST_MAX_ROWS + 750).map((row, index) => ({
+    ...row,
+    pick_id: index < POSTGREST_MAX_ROWS + 5 ? ids[7]! : ids[index % 249]!,
+  }));
+  return { ids, population };
+}
+
+for (const { name, prototype, single } of batchReaders) {
+  const open = (c: ReturnType<typeof client>) =>
+    Object.create(prototype, { client: { value: c } }) as {
+      listByPickIds(ids: readonly string[]): Promise<Map<string, Row[]>>;
+    } & Record<string, (id: string) => Promise<Row[]>>;
+
+  test(`${name} for many picks match the reads for each pick, in few requests`, async () => {
+    const { ids, population } = manyPicks();
+    const source = client(population);
+    const batch = await open(source).listByPickIds([...ids, ids[0]!]);
+    assert.deepEqual([...batch.keys()], ids);
+    assert.equal(source.requests.length, 4, 'three groups of picks, one of them with two pages');
+    const each = open(client(population));
+    for (const id of ids) assert.deepEqual(batch.get(id), await each[single]!(id), id);
+    assert.deepEqual(batch.get(ids[249]!), []);
+  });
+
+  test(`${name} for many picks fail closed instead of leaving rows out`, async () => {
+    const { ids, population } = manyPicks();
+    const read = (options: Options) => open(client(population, options)).listByPickIds(ids);
+    await assert.rejects(read({ cap: 500 }), /truncated page/);
+    await assert.rejects(read({ mutate: (result) => ({ ...result, count: null }) }), /missing row count/);
+    await assert.rejects(read({ mutate: (result) => ({ ...result, error: { message: 'boom' } }) }), /boom/);
+    await assert.rejects(
+      read({ mutate: (result, { from }) => (from > 0 ? { ...result, count: result.count! + 1 } : result) }),
+      /changed while paging/,
+    );
+    await assert.rejects(
+      read({ mutate: (result) => ({ ...result, data: result.data!.map((row) => ({ ...row, pick_id: 'other' })) }) }),
+      /does not match/,
+    );
+    await assert.rejects(
+      read({ mutate: (result) => ({ ...result, data: result.data!.map((row) => ({ ...row, id: 'same' })) }) }),
+      /repeated row id/,
+    );
+  });
+}
+
+test('a batch read of no picks makes no request', async () => {
+  const source = client(rows(3));
+  const repo = Object.create(DatabaseSettlementRepository.prototype, {
+    client: { value: source },
+  }) as DatabaseSettlementRepository;
+  assert.equal((await repo.listByPickIds([])).size, 0);
+  assert.equal(source.requests.length, 0);
+});
+
+test('the latest receipt of each outbox row comes from its own rows, newest first', async () => {
+  const receipt = (id: string, outbox: string, type: string, recorded: string) =>
+    ({ id, outbox_id: outbox, receipt_type: type, recorded_at: recorded }) as unknown as Row;
+  const source = client([
+    receipt('a', 'out-1', 'discord.message', '2026-11-01T00:00:00Z'),
+    receipt('b', 'out-1', 'discord.message', '2026-11-02T00:00:00Z'),
+    receipt('c', 'out-1', 'other', '2026-11-03T00:00:00Z'),
+    receipt('d', 'out-2', 'other', '2026-11-03T00:00:00Z'),
+  ]);
+  const repo = Object.create(DatabaseReceiptRepository.prototype, {
+    client: { value: source },
+  }) as DatabaseReceiptRepository;
+  const latest = await repo.findLatestByOutboxIds(['out-1', 'out-2'], 'discord.message');
+  assert.deepEqual([...latest].map(([outbox, row]) => [outbox, row.id]), [['out-1', 'b']]);
 });

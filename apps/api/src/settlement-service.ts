@@ -22,6 +22,7 @@ import { parseStartTime } from '@unit-talk/db';
 import type {
   AuditLogRecord,
   AuditLogRepository,
+  ClosingPriceRepository,
   EventParticipantRepository,
   EventRepository,
   IMarketUniverseRepository,
@@ -39,6 +40,7 @@ import { ApiError } from './errors.js';
 import {
   computeCLVOutcome,
   isCLVFallbackSource,
+  resolvePickTeamSide,
   type CLVComputationOutcome,
   type CLVPreResolvedContext,
   type ResolvedClosingLine,
@@ -74,6 +76,7 @@ export async function recordPickSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const validation = validateSettlementRequest(request);
@@ -148,15 +151,40 @@ export async function recordPickSettlement(
   );
 }
 
+export type AutomaticSettlementResult = 'win' | 'loss' | 'push' | 'void';
+
+export interface GradingContext {
+  [detail: string]: unknown;
+  actualValue: number;
+  marketKey: string;
+  eventId: string;
+  gameResultId: string;
+}
+
+/** Why a bet has no result. A called-off game has no stored result to point at. */
+export interface VoidContext {
+  [detail: string]: unknown;
+  voidReason: 'player_did_not_play' | 'event_called_off';
+  eventId: string;
+  gameResultId?: string;
+}
+
+/** The stored fact an automatic settlement rests on. */
+function automaticEvidenceRef(context: GradingContext | VoidContext): string {
+  return context.gameResultId ? `game-result:${context.gameResultId}` : `event:${context.eventId}`;
+}
+
+/** A voided bet was never decided, so no price is compared with the close. */
+const VOID_CLV_PAYLOAD = {
+  clvStatus: 'not_applicable',
+  clvUnavailableReason: 'voided',
+  clvSkipReason: 'A voided bet has no closing-line value',
+};
+
 export async function recordGradedSettlement(
   pickId: string,
-  result: 'win' | 'loss' | 'push',
-  gradingContext: {
-    actualValue: number;
-    marketKey: string;
-    eventId: string;
-    gameResultId: string;
-  },
+  result: AutomaticSettlementResult,
+  gradingContext: GradingContext | VoidContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -166,6 +194,7 @@ export async function recordGradedSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -188,17 +217,19 @@ export async function recordGradedSettlement(
   // says the closing-line value is unavailable and why.
   let clvOutcome: CLVComputationOutcome | null = null;
   let clvLookupError: string | null = null;
-  try {
-    const clvContext = await buildCLVContextFromGradingEvent(
-      gradingContext.eventId,
-      pick,
-      repositories,
-    );
-    clvOutcome = await computeCLVOutcome(pick, repositories, {
-      ...(clvContext ? { preResolvedContext: clvContext } : {}),
-    });
-  } catch (err: unknown) {
-    clvLookupError = err instanceof Error ? err.message : String(err);
+  if (result !== 'void') {
+    try {
+      const clvContext = await buildCLVContextFromGradingEvent(
+        gradingContext.eventId,
+        pick,
+        repositories,
+      );
+      clvOutcome = await computeCLVOutcome(pick, repositories, {
+        ...(clvContext ? { preResolvedContext: clvContext } : {}),
+      });
+    } catch (err: unknown) {
+      clvLookupError = err instanceof Error ? err.message : String(err);
+    }
   }
   // Non-blocking: audit failure must never break settlement (observability-only path).
   if (clvOutcome) {
@@ -215,11 +246,13 @@ export async function recordGradedSettlement(
     clv: clv ?? null,
     ...(clvOutcome
       ? buildClvDiagnosticPayload(clvOutcome)
-      : {
-          clvStatus: 'lookup_failed',
-          clvUnavailableReason: 'lookup_failed',
-          clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
-        }),
+      : result === 'void'
+        ? VOID_CLV_PAYLOAD
+        : {
+            clvStatus: 'lookup_failed',
+            clvUnavailableReason: 'lookup_failed',
+            clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
+          }),
   };
 
   if (clv) {
@@ -228,7 +261,8 @@ export async function recordGradedSettlement(
     payload['beatsClosingLine'] = clv.beatsClosingLine;
   }
 
-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
+  const profitLossUnits =
+    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -240,8 +274,8 @@ export async function recordGradedSettlement(
     status: 'settled' as const,
     result,
     source: 'grading' as const,
-    confidence: 'confirmed' as const,
-    evidenceRef: `game-result:${gradingContext.gameResultId}`,
+    confidence: gradedSettlementConfidence(pick),
+    evidenceRef: automaticEvidenceRef(gradingContext),
     notes: null,
     reviewReason: null,
     settledBy: 'grading-service',
@@ -452,13 +486,8 @@ export function isEvidencePlanePick(
 
 export async function recordEvidenceSettlement(
   pickId: string,
-  result: 'win' | 'loss' | 'push',
-  gradingContext: {
-    actualValue: number;
-    marketKey: string;
-    eventId: string;
-    gameResultId: string;
-  },
+  result: AutomaticSettlementResult,
+  gradingContext: GradingContext | VoidContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -468,6 +497,7 @@ export async function recordEvidenceSettlement(
     events: EventRepository;
     eventParticipants: EventParticipantRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
   },
 ): Promise<RecordSettlementResult> {
@@ -482,16 +512,19 @@ export async function recordEvidenceSettlement(
     );
   }
 
-  const clvContext = await buildCLVContextFromGradingEvent(
-    gradingContext.eventId,
-    pick,
-    repositories,
-  );
-  const clvOutcome = await computeCLVOutcome(pick, repositories, {
-    ...(clvContext ? { preResolvedContext: clvContext } : {}),
-  });
-  emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
-  const clv = clvOutcome.result;
+  let clvOutcome: CLVComputationOutcome | null = null;
+  if (result !== 'void') {
+    const clvContext = await buildCLVContextFromGradingEvent(
+      gradingContext.eventId,
+      pick,
+      repositories,
+    );
+    clvOutcome = await computeCLVOutcome(pick, repositories, {
+      ...(clvContext ? { preResolvedContext: clvContext } : {}),
+    });
+    emitClvFallbackAuditIfNeeded(clvOutcome, pick, repositories.audit).catch(() => undefined);
+  }
+  const clv = clvOutcome?.result ?? null;
 
   const payload: Record<string, unknown> = {
     gradingContext,
@@ -499,8 +532,8 @@ export async function recordEvidenceSettlement(
     evidencePlane: true,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
-    clv: clv ?? null,
-    ...buildClvDiagnosticPayload(clvOutcome),
+    clv,
+    ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : VOID_CLV_PAYLOAD),
   };
 
   if (clv) {
@@ -509,7 +542,8 @@ export async function recordEvidenceSettlement(
     payload['beatsClosingLine'] = clv.beatsClosingLine;
   }
 
-  const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
+  const profitLossUnits =
+    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -523,8 +557,8 @@ export async function recordEvidenceSettlement(
       status: 'settled',
       result,
       source: 'grading',
-      confidence: 'confirmed',
-      evidenceRef: `game-result:${gradingContext.gameResultId}`,
+      confidence: gradedSettlementConfidence(pick),
+      evidenceRef: automaticEvidenceRef(gradingContext),
       notes: null,
       reviewReason: null,
       settledBy: 'grading-service',
@@ -553,7 +587,7 @@ export async function recordEvidenceSettlement(
   writeClosingClvSnapshot(
     pick.id,
     settlementRecord.id,
-    clvOutcome.resolvedClosingLine,
+    clvOutcome?.resolvedClosingLine,
     repositories.pickOfferSnapshots,
     repositories.audit,
     { context: 'evidence', pickId: pick.id, settlementRecordId: settlementRecord.id },
@@ -863,6 +897,7 @@ async function recordInitialSettlement(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
   auditAction: 'settlement.recorded' | 'settlement.repaired' = 'settlement.recorded',
   /** The manual review this result answers, whoever recorded it. */
@@ -897,6 +932,7 @@ async function recordInitialSettlement(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on manual settlement
@@ -1082,6 +1118,7 @@ async function recordSettlementCorrection(
     eventParticipants?: EventParticipantRepository;
     pickOfferSnapshots?: PickOfferSnapshotRepository;
     marketUniverse?: IMarketUniverseRepository;
+    closingPrices?: ClosingPriceRepository;
   },
 ): Promise<RecordSettlementResult> {
   const latest = await repositories.settlements.findLatestForPick(pick.id);
@@ -1103,6 +1140,7 @@ async function recordSettlementCorrection(
         events: repositories.events,
         eventParticipants: repositories.eventParticipants,
         ...(repositories.marketUniverse ? { marketUniverse: repositories.marketUniverse } : {}),
+        ...(repositories.closingPrices ? { closingPrices: repositories.closingPrices } : {}),
       });
     } catch {
       // CLV is fail-open on correction
@@ -1193,6 +1231,21 @@ async function recordSettlementCorrection(
     finalLifecycleState: pick.status,
     downstream,
   };
+}
+
+/**
+ * WORK-2026121530, T2_STALE_DATA_BEHAVIOR_CONTRACT §8A / AC-10: a pick made from stale data
+ * settles as `estimated`, never `confirmed`, whatever the provider says about the result.
+ * `fresh` or no marker (older picks) stays `confirmed`. Any other value, an explicit null
+ * included, fails closed to `estimated`: an unknown freshness is not a confirmed one.
+ */
+export function gradedSettlementConfidence(pick: Pick<PickRecord, 'metadata'>): 'confirmed' | 'estimated' {
+  const metadata = pick.metadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 'confirmed';
+  const record = metadata as Record<string, unknown>;
+  // Only a missing key is "no marker". An explicit null is a marker with an unknown value.
+  if (!Object.hasOwn(record, 'data_freshness') || record['data_freshness'] === undefined) return 'confirmed';
+  return record['data_freshness'] === 'fresh' ? 'confirmed' : 'estimated';
 }
 
 const CLV_SKIP_REASON_MAP: Record<string, string> = {
@@ -1392,6 +1445,7 @@ async function buildCLVContextFromGradingEvent(
   repositories: {
     events: EventRepository;
     participants: ParticipantRepository;
+    eventParticipants: EventParticipantRepository;
   },
 ): Promise<CLVPreResolvedContext | null> {
   const event = await repositories.events.findById(eventId);
@@ -1405,6 +1459,17 @@ async function buildCLVContextFromGradingEvent(
     parseStartTime(asRecord(event.metadata)?.['starts_at']) ??
     parseStartTime(pickMeta?.['eventStartTime']) ??
     parseStartTime(pickMeta?.['eventTime']);
+
+  // A moneyline or spread close is stored per game, with one price for each team.
+  const participantSide = await resolvePickTeamSide(pick, event.id, repositories);
+  if (participantSide) {
+    return {
+      providerEventId: event.external_id,
+      eventStartTime,
+      participantExternalId: null,
+      participantSide,
+    };
+  }
 
   // For game-line markets there is no participant — CLV lookup uses null participant.
   if (!pick.participant_id && !asRecord(pick.metadata)?.['player']) {

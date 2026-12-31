@@ -5,6 +5,7 @@ import {
   loadAlertAgentConfig,
   type AlertAgentConfig,
 } from './alert-agent-service.js';
+import { openScoreReview, type ScoreReviewRepositories } from './score-dispute.js';
 import { readTrustedClvPercent } from '@unit-talk/db';
 import type {
   AlertDetectionRepository,
@@ -195,17 +196,23 @@ export async function getAlertSignalQuality(
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
-  },
+  } & ScoreReviewRepositories,
   now: Date = new Date(),
 ): Promise<AlertSignalQualityResponse> {
   const picks = (await repositories.picks.listBySource('alert-agent')).filter(
     (pick) => !isTestFixturePick(pick),
   );
+  const scoreReview = openScoreReview(repositories);
   const settled = (
     await Promise.all(
       picks.map(async (pick) => {
-        const settlement = await resolveLatestSettlement(repositories.settlements, pick.id);
+        const history = await repositories.settlements.listByPick(pick.id);
+        const settlement = history[0];
         if (!settlement || settlement.status !== 'settled') {
+          return null;
+        }
+        // WORK-2026122611: not counted while the feed contradicts the result.
+        if ((await scoreReview.forPick(pick, history))()) {
           return null;
         }
 
@@ -240,14 +247,6 @@ export function resolveAlertAgentConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): AlertAgentConfig {
   return loadAlertAgentConfig(env);
-}
-
-async function resolveLatestSettlement(
-  repository: SettlementRepository,
-  pickId: string,
-): Promise<SettlementRecord | null> {
-  const settlements = await repository.listByPick(pickId);
-  return settlements[0] ?? null;
 }
 
 function settleWithinDays(

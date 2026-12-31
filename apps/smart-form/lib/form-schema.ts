@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { goodDownToProblem } from './good-down-to';
 import {
   isValidPickUnits,
   PICK_UNITS_MAX,
@@ -14,6 +15,11 @@ import {
 } from './market-types';
 export { MARKET_TYPE_IDS, MARKET_TYPE_LABELS };
 export type { MarketTypeId };
+
+/** A yes/no bet the form takes as over or under 0.5, the way sportsbooks also list it. */
+export function isYesNoStat(statType: string | undefined): boolean {
+  return /^(double-double|triple-double)$/iu.test(statType?.trim() ?? '');
+}
 
 /**
  * Operator numeric guardrails for the units field, declared once so the schema and every
@@ -38,6 +44,17 @@ export function clampUnits(value: number): number {
   return Math.min(UNITS_MAX, Math.max(UNITS_MIN, snapped));
 }
 
+const AMERICAN_ODDS_MESSAGE = 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)';
+
+function isAmericanOdds(value: number): boolean {
+  return Math.abs(value) >= 100 && Math.abs(value) <= 50000;
+}
+
+/** A blank optional number stays blank. Plain coercion would read '' as 0. */
+function blankToUndefined(value: unknown): unknown {
+  return value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value;
+}
+
 export const betFormSchema = z
   .object({
     sport: z.string().min(1, 'Sport is required'),
@@ -57,14 +74,29 @@ export const betFormSchema = z
     odds: z.coerce
       .number({ invalid_type_error: 'Odds must be a number' })
       .int('Odds must be a whole number')
-      .refine((v) => v !== 0 && ((v >= 100 && v <= 50000) || (v <= -100 && v >= -50000)), {
-        message: 'American odds: integer, \xB1100 to \xB150000 (e.g. -110 or +150)',
-      }),
+      .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE }),
+    // The worst number the capper would still take. Optional, and only ever set by the capper.
+    goodDownToLine: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ invalid_type_error: 'Line must be a number' })
+        .min(-999.5, 'Line must be between -999.5 and +999.5')
+        .max(999.5, 'Line must be between -999.5 and +999.5')
+        .optional(),
+    ),
+    goodDownToOdds: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ invalid_type_error: 'Odds must be a number' })
+        .int('Odds must be a whole number')
+        .refine(isAmericanOdds, { message: AMERICAN_ODDS_MESSAGE })
+        .optional(),
+    ),
     units: z.coerce
       .number({ invalid_type_error: 'Units must be a number' })
       .refine(isValidPickUnits, { message: `Units must be ${PICK_UNITS_RULE}` }),
     capperConviction: z.coerce
-      .number({ invalid_type_error: 'Conviction must be a number' })
+      .number({ invalid_type_error: 'Choose a conviction from 1 to 10' })
       .int('Conviction must be a whole number')
       .min(1, 'Conviction must be between 1 and 10')
       .max(10, 'Conviction must be between 1 and 10'),
@@ -79,6 +111,8 @@ export const betFormSchema = z
     if (marketFamily === 'player-prop') {
       if (!data.playerName?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Player name is required', path: ['playerName'] });
+      } else if (isYesNoStat(data.statType) && data.line !== 0.5) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use 0.5: over is Yes, under is No', path: ['line'] });
       }
       if (!data.statType?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Stat type is required', path: ['statType'] });
@@ -133,6 +167,12 @@ export const betFormSchema = z
       if (!data.team?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Team is required', path: ['team'] });
       }
+    }
+
+    // Odds that already failed their own rule get that message only.
+    const limitProblem = isAmericanOdds(data.goodDownToOdds ?? data.odds) ? goodDownToProblem(data) : null;
+    if (limitProblem) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: limitProblem.message, path: [limitProblem.field] });
     }
   });
 

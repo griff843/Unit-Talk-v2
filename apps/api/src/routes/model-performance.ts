@@ -69,6 +69,8 @@ export async function handleModelPerformance(
       {
         picks: runtime.repositories.picks,
         settlements: runtime.repositories.settlements,
+        runs: runtime.repositories.runs,
+        gradeResults: runtime.repositories.gradeResults,
       },
       filters,
     );

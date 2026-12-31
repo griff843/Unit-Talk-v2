@@ -19,9 +19,11 @@ import { fileURLToPath } from 'node:url';
 
 import { BACKFILL_SOURCES } from './backfill.js';
 import { DEFAULT_RETENTION_POLICY, planConveyorRun } from './conveyor.js';
+import { DAYS_PER_SCHEDULED_RUN } from './retention.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/warehouse-archive-conveyor.yml');
+const REMOVAL_WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/warehouse-price-removal.yml');
 const CLI_PATH = path.join(REPO_ROOT, 'scripts/warehouse/cli.ts');
 
 // Normalise CRLF: a core.autocrlf=true checkout (Git for Windows default)
@@ -48,21 +50,21 @@ test('the schedule is daily, and each day archives one window per table at its o
   assert.match(hour ?? '', /^\d+$/);
   assert.deepEqual([dayOfMonth, month, dayOfWeek], ['*', '*', '*'], 'the conveyor must run every day');
 
-  // Hot ages are the architecture's retention windows: offer history 45 days,
+  // Hot ages are the architecture's retention windows: offer history 14 days,
   // raw payloads 21, run telemetry 90. Offer snapshots follow offer history.
   assert.deepEqual(
     DEFAULT_RETENTION_POLICY.map((entry) => [entry.relation, entry.hotRetentionDays]),
     [
-      ['public.provider_offer_history', 45],
+      ['public.provider_offer_history', 14],
       ['public.raw_payloads', 21],
-      ['public.odds_snapshots', 45],
+      ['public.odds_snapshots', 14],
       ['public.system_runs', 90],
     ],
   );
   const plan = planConveyorRun({ policy: DEFAULT_RETENTION_POLICY, today: '2026-09-24' });
   assert.deepEqual(
     plan.items.map((item) => item.date),
-    ['2026-08-09', '2026-09-02', '2026-08-09', '2026-06-25'],
+    ['2026-09-09', '2026-09-02', '2026-09-09', '2026-06-25'],
     'today - hotRetentionDays - 1',
   );
 });
@@ -100,6 +102,46 @@ test('nothing reachable from the schedule can delete production data', () => {
   assert.equal(/case 'prune'/.test(cli), false, 'the CLI must have no prune subcommand');
   assert.equal(/\bDELETE\s+FROM\b/i.test(cli), false);
   assert.equal(/\bDROP\s+(TABLE|PARTITION)\b/i.test(cli), false);
+});
+
+test('price removal is off until switched on, proves before it removes, and separates its logins', () => {
+  const removal = fs.readFileSync(REMOVAL_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(
+    removal.includes("if: ${{ github.event_name == 'workflow_dispatch' || vars.UNIT_TALK_PRICE_REMOVAL == 'daily' }}"),
+    'the schedule must do nothing without the repository variable',
+  );
+  assert.match(removal, /action:[\s\S]*?default: check\n/, 'a run started by hand only checks unless told to remove');
+  assert.ok(removal.includes('group: warehouse-archive-conveyor'), 'it must never overlap an archive run');
+  assert.ok(
+    removal.includes(
+      "environment: ${{ github.event_name == 'schedule' && 'warehouse-retention-daily' || inputs.action == 'remove' && 'warehouse-retention-remove' || 'warehouse-retention-check' }}",
+    ),
+    'a removal started by hand must go through the environment the owner approves',
+  );
+
+  const steps = removal.split(/\n {6}- name: /).slice(1);
+  const order = ['plan-days', 'prove-days', 'execute-days'].map((mode) => steps.findIndex((step) => step.includes(` ${mode}`)));
+  assert.ok(order.every((index, i) => index > (order[i - 1] ?? -1)), `plan, prove, execute: ${order.join(', ')}`);
+  const last = steps[order[2]!]!;
+  assert.ok(last.includes("if: ${{ github.event_name == 'schedule' || inputs.action == 'remove' }}"));
+  assert.equal(/always\(\)|continue-on-error/.test(removal), false, 'a failed proof must stop the run');
+  // The scheduled run names itself, with the same key it planned under. A run by hand doesn't.
+  assert.ok(steps[order[0]!]!.includes('RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}'));
+  assert.ok(
+    last.includes("SCHEDULED_RUN_KEY: ${{ github.event_name == 'schedule' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}"),
+  );
+  assert.ok(last.includes('${SCHEDULED_RUN_KEY:+--scheduled-run-key "$SCHEDULED_RUN_KEY"}'));
+  assert.equal(DAYS_PER_SCHEDULED_RUN, 1, 'one day a run: more keeps the production disk busy');
+
+  // Each login reaches one step, and none of the broad credentials reaches any.
+  for (const [i, phase] of (['PLAN', 'RECOVERY', 'EXECUTE'] as const).entries()) {
+    const holders = steps.flatMap((step, at) => (step.includes(`secrets.UNIT_TALK_WAREHOUSE_RETENTION_${phase}_DSN`) ? [at] : []));
+    assert.deepEqual(holders, [order[i]], phase);
+    assert.equal(removal.split(`secrets.UNIT_TALK_WAREHOUSE_RETENTION_${phase}_DSN`).length, 2, phase);
+  }
+  for (const forbidden of ['UNIT_TALK_WAREHOUSE_S3_ACCESS_KEY_ID', 'UNIT_TALK_WAREHOUSE_SOURCE_DSN', 'SUPABASE_', 'POSTGRES_URL']) {
+    assert.equal(removal.includes(forbidden), false, forbidden);
+  }
 });
 
 test('the workflow holds no secret values, only references to the secret store', () => {
@@ -245,7 +287,7 @@ test('a backfill dry run prints its windows and keys and writes nothing', () => 
     assert.equal(result.status, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.equal(out.dry_run, true);
-    assert.equal(out.prune_hold, true);
+    assert.equal(out.prune_hold, false);
     assert.equal(out.windows.length, 7);
     assert.equal(out.windows[0].data_key, 'raw/provider_offers_legacy/all/2026/2026-04-23/part-0000.parquet');
     assert.equal(out.ledger_key, 'manifests/_backfill/provider_offers_legacy_quarantine/2026-04-23_2026-04-29.json');

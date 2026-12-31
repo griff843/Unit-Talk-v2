@@ -15,6 +15,8 @@
  *
  * FIXTURES
  * --------
+ * WORK-2026122292 added the promotion-write cases at the end of this file.
+ *
  * Every pick is Track Only, so no outbox row is written, and is tagged
  * `proof_issue: UTV2-1954` plus a run id. The picks are evidence and are NOT
  * deleted. No row this file did not create is read for an assertion or mutated.
@@ -29,14 +31,19 @@ import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { loadEnvironment } from '@unit-talk/config';
-import { parsePromotionSnapshot, type SubmissionPayload } from '@unit-talk/contracts';
+import { parsePromotionSnapshot, promotionOverrideActions, type SubmissionPayload } from '@unit-talk/contracts';
 import {
   createDatabaseRepositoryBundle,
   createServiceRoleDatabaseConnectionConfig,
+  PromotionPersistenceError,
+  type PickRecord,
+  type PromotionPersistenceResult,
   type RepositoryBundle,
 } from '@unit-talk/db';
 import { replayRecordedPromotion } from '@unit-talk/domain';
+import { overridePromotionController } from './controllers/override-promotion-controller.js';
 import { submitPickController } from './controllers/submit-pick-controller.js';
+import { applyPromotionOverride, evaluateAllPoliciesEagerAndPersist } from './promotion-service.js';
 
 function hasSupabaseEnv(): boolean {
   try {
@@ -94,6 +101,7 @@ async function submitTrackOnly(
   market: string,
   sport: string,
   promotionScores: Record<string, number>,
+  submitter = 'utv2-1954',
 ): Promise<{ pickId: string; rows: HistoryRow[] }> {
   const payload: SubmissionPayload = {
     source: 'api',
@@ -103,7 +111,7 @@ async function submitTrackOnly(
     // database. On a populated database that budget is already spent, and every
     // pick here is exposure-suppressed at score 0 with no scoring snapshot to
     // replay. The gate still runs; it now counts only this run's picks.
-    submittedBy: `system:t1-proof-utv2-1954-${RUN_ID}`,
+    submittedBy: `system:t1-proof-${submitter}-${RUN_ID}`,
     market,
     selection: `UTV2-1954 ${label} ${RUN_ID} Over 25.5`,
     odds: -110,
@@ -299,4 +307,528 @@ test('UTV2-1954 live-DB: a persisted row whose score column disagrees with its p
       `column-drift/${row.target}: a null column is not reproducible`,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// WORK-2026122292: Suppress is saved, and a failed or contested promotion write
+// never loses the pick's earlier or newer state. Same database, same fixtures
+// (Track Only, synthetic, tagged with this run). Faults are injected between the
+// real repository and the real database by wrapping fetch, and every test asserts
+// that its fault actually fired.
+// ---------------------------------------------------------------------------
+
+type Row = Record<string, unknown>;
+type Override = Parameters<typeof applyPromotionOverride>[0];
+
+const realFetch = globalThis.fetch;
+// The one column a trigger rewrites on every update of picks (set_updated_at).
+const TRIGGER_COLUMNS = ['updated_at'];
+const UNKNOWN_ACTION = 'work-2026122292-unknown-word' as Override['action'];
+
+async function restWrite(method: 'POST' | 'PATCH', path: string, body: Row) {
+  const resp = await realFetch(`${supabaseUrl}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: resp.status, body: (await resp.json()) as unknown };
+}
+
+async function interveneOnPick(pickId: string, change: Row) {
+  const written = await restWrite('PATCH', `picks?id=eq.${pickId}`, change);
+  assert.equal(written.status, 200, `the intervening change was written: ${JSON.stringify(written.body)}`);
+  assert.equal((written.body as Row[]).length, 1);
+}
+
+interface PickState {
+  pick: Row;
+  history: Row[];
+  audit: Row[];
+  lifecycle: Row[];
+  outbox: Row[];
+  receipts: Row[];
+}
+
+async function readState(pickId: string): Promise<PickState> {
+  const [picks, history, audit, lifecycle, outbox, receipts] = await Promise.all([
+    restQuery<Row>(`picks?id=eq.${pickId}`),
+    restQuery<Row>(`pick_promotion_history?pick_id=eq.${pickId}&order=created_at.asc,id.asc`),
+    restQuery<Row>(`audit_log?entity_ref=eq.${pickId}&order=created_at.asc,id.asc`),
+    restQuery<Row>(`pick_lifecycle?pick_id=eq.${pickId}&order=created_at.asc,id.asc`),
+    restQuery<Row>(`distribution_outbox?pick_id=eq.${pickId}`),
+    restQuery<Row>(`distribution_receipts?select=id,distribution_outbox!inner(pick_id)&distribution_outbox.pick_id=eq.${pickId}`),
+  ]);
+  assert.equal(picks.length, 1);
+  return { pick: picks[0]!, history, audit, lifecycle, outbox, receipts };
+}
+
+function without(row: Row, columns: string[]): Row {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !columns.includes(key)));
+}
+
+function addedRows(before: Row[], after: Row[]): Row[] {
+  const known = new Set(before.map((row) => row['id']));
+  for (const row of before) {
+    assert.deepEqual(after.find((candidate) => candidate['id'] === row['id']), row, 'an earlier row is never rewritten');
+  }
+  return after.filter((row) => !known.has(row['id']));
+}
+
+type Send = () => Promise<Response>;
+type Fault = (method: string, url: URL, send: Send) => Promise<Response> | undefined;
+
+/** Runs `work` with every request offered to `fault` first; returns the requests made. */
+async function withFault<T>(fault: Fault, work: () => Promise<T>) {
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = (init?.method ?? 'GET').toUpperCase();
+    requests.push(`${method} ${url.pathname.split('/').pop()}`);
+    const send: Send = () => realFetch(input, init);
+    return (await fault(method, url, send)) ?? send();
+  }) as typeof fetch;
+  try {
+    const [outcome] = await Promise.allSettled([work()]);
+    return { outcome: outcome!, requests };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const isPickUpdate = (method: string, url: URL) => method === 'PATCH' && url.pathname.endsWith('/picks');
+const isHistoryInsert = (method: string, url: URL) =>
+  method === 'POST' && url.pathname.endsWith('/pick_promotion_history');
+const lostReply = () => new TypeError('fetch failed (injected lost reply)');
+
+function rejection(outcome: PromiseSettledResult<unknown>): PromotionPersistenceError {
+  assert.equal(outcome.status, 'rejected', 'the write reports a failure');
+  const error = (outcome as PromiseRejectedResult).reason as unknown;
+  assert.ok(error instanceof PromotionPersistenceError, `a typed persistence error, got ${String(error)}`);
+  return error;
+}
+
+const count = (requests: string[], request: string) => requests.filter((made) => made === request).length;
+
+const QUALIFYING = { edge: 80, trust: 80, readiness: 85, uniqueness: 82, boardFit: 83 };
+const FAILING = { edge: 30, trust: 30, readiness: 35, uniqueness: 30, boardFit: 35 };
+
+// One submitter per pick: these cases need more picks than one submitter's daily exposure limit.
+function submitSynthetic(label: string, market: string, sport: string, scores: Record<string, number>) {
+  return submitTrackOnly(`WORK-2026122292 ${label}`, market, sport, scores, `work-2026122292-${randomUUID().slice(0, 8)}`);
+}
+
+function submitQualified(label: string) {
+  return submitSynthetic(label, 'player.points', 'NBA', QUALIFYING);
+}
+
+function override(pickId: string, action: Override['action'], target?: Override['target'], audit = repositories.audit) {
+  return applyPromotionOverride(
+    { pickId, actor: `operator-${RUN_ID}`, action, reason: `reason ${RUN_ID}`, target },
+    repositories.picks,
+    audit,
+  );
+}
+
+/** Exactly one failure audit, no success audit, for one failed override. */
+function assertFailureAudit(before: PickState, after: PickState, action: string, recovery: string) {
+  const added = addedRows(before.audit, after.audit);
+  assert.deepEqual(added.map((row) => row['action']), ['promotion.override_failed']);
+  const row = added[0]!;
+  assert.equal(row['entity_type'], 'pick');
+  assert.equal(row['entity_id'], before.pick['id']);
+  assert.equal(row['entity_ref'], before.pick['id']);
+  assert.equal(row['actor'], `operator-${RUN_ID}`);
+  const payload = row['payload'] as Row;
+  assert.equal(payload['overrideAction'], action);
+  assert.equal(payload['target'], 'best-bets');
+  assert.equal(payload['reason'], `reason ${RUN_ID}`);
+  assert.equal(payload['recovery'], recovery);
+  return payload['cause'] as Row;
+}
+
+test('WORK-2026122292 live-DB S01: suppress is saved on every board, with no target or the board it names', { skip: skipReason }, async () => {
+  const boards = ['best-bets', 'trader-insights', 'exclusive-insights'] as const;
+  for (const [board, target] of boards.flatMap((b) => [[b, undefined], [b, b]] as const)) {
+    const label = `${target ?? 'no target'} on ${board}`;
+    const { pickId } = await submitQualified(`suppress ${label}`);
+    // Put the pick on the board first: a suppress acts on the board the pick is on. This calls the
+    // service, because the controller refuses to force-promote a Track Only pick (WORK-2026122106).
+    await applyPromotionOverride(
+      { pickId, actor: `operator-${RUN_ID}`, action: 'force_promote', target: board, reason: `place ${RUN_ID}` },
+      repositories.picks,
+      repositories.audit,
+    );
+    const before = await readState(pickId);
+    assert.equal(before.pick['promotion_target'], board, `${label}: the pick is on ${board}`);
+    assert.notEqual(before.pick['promotion_target'], null, `${label}: the pick holds a target to clear`);
+
+    const response = await overridePromotionController(
+      pickId,
+      { action: 'suppress', reason: `reason ${RUN_ID}`, actor: `operator-${RUN_ID}`, ...(target ? { target } : {}) },
+      repositories,
+    );
+    assert.equal(response.status, 200, `${label}: ${JSON.stringify(response.body)}`);
+
+    const after = await readState(pickId);
+    // The domain records an operator suppress as not_eligible; 'suppressed' means a score below threshold.
+    assert.equal(after.pick['promotion_status'], 'not_eligible', label);
+    assert.equal(after.pick['promotion_target'], null, label);
+    for (const column of ['status', 'approval_status', 'posted_at', 'settled_at', 'submission_id', 'source']) {
+      assert.deepEqual(after.pick[column], before.pick[column], `${label}: ${column} unchanged`);
+    }
+    assert.equal((after.pick['metadata'] as Row)['distributionMode'], 'track-only', `${label}: mode unchanged`);
+    assert.deepEqual(after.lifecycle, before.lifecycle, `${label}: lifecycle unchanged`);
+    assert.deepEqual(after.outbox, [], `${label}: no outbox row, so no delivery attempt`);
+    assert.deepEqual(after.receipts, [], `${label}: no receipt`);
+
+    const history = addedRows(before.history, after.history);
+    assert.equal(history.length, 1, `${label}: one history row`);
+    const saved = history[0]!;
+    assert.equal(saved['override_action'], 'suppress', label);
+    assert.equal(saved['status'], 'not_eligible', label);
+    assert.equal(saved['target'], board, label);
+    assert.equal(saved['decided_by'], `operator-${RUN_ID}`, label);
+    assert.match(String(saved['reason']), new RegExp(`reason ${RUN_ID}`), label);
+
+    const audit = addedRows(before.audit, after.audit);
+    assert.deepEqual(audit.map((row) => row['action']).sort(), ['promotion.override.suppress', 'promotion.suppress'], label);
+    const linked = Object.fromEntries(audit.map((row) => [row['action'], [row['entity_type'], row['entity_id']]]));
+    assert.deepEqual(linked, {
+      'promotion.suppress': ['pick_promotion_history', saved['id']],
+      'promotion.override.suppress': ['pick', pickId],
+    }, label);
+  }
+});
+
+test('WORK-2026122292 live-DB S02: the constraint accepts every action the code can send, and nothing unknown', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('constraint');
+  const insert = (action: string | null) =>
+    restWrite('POST', 'pick_promotion_history', {
+      pick_id: pickId,
+      target: 'best-bets',
+      status: 'suppressed',
+      version: 'work-2026122292-constraint-probe',
+      decided_at: new Date().toISOString(),
+      decided_by: `probe-${RUN_ID}`,
+      override_action: action,
+      payload: {},
+    });
+  // The code list drives this, so a word added there without a migration fails here.
+  const accepted = [...promotionOverrideActions, null, 'suppress_from_best_bets', 'suppress_from_trader_insights'];
+  for (const action of accepted) {
+    const { status, body } = await insert(action);
+    assert.equal(status, 201, `${action}: ${JSON.stringify(body)}`);
+  }
+  const refused = await insert(UNKNOWN_ACTION);
+  assert.equal(refused.status, 400);
+  assert.equal((refused.body as Row)['code'], '23514');
+  assert.match(String((refused.body as Row)['message']), /pick_promotion_history_override_action_check/);
+});
+
+test('WORK-2026122292 live-DB S03: force_promote still qualifies the pick and is audited', { skip: skipReason }, async () => {
+  const { pickId } = await submitSynthetic('force', 'moneyline', 'MLB', FAILING);
+  const before = await readState(pickId);
+  assert.equal(before.pick['promotion_target'], null);
+  const result = await override(pickId, 'force_promote', 'best-bets');
+  const after = await readState(pickId);
+  assert.equal(after.pick['promotion_status'], 'qualified');
+  assert.equal(after.pick['promotion_target'], 'best-bets');
+  const history = addedRows(before.history, after.history);
+  assert.equal(history.length, 1);
+  assert.equal(history[0]!['override_action'], 'force_promote');
+  assert.equal(result.history.id, history[0]!['id']);
+  assert.equal('xmin' in result.pickRecord, false, 'the row version does not leak into the pick record');
+  assert.deepEqual(addedRows(before.audit, after.audit).map((row) => row['action']), ['promotion.force_promote']);
+});
+
+test('WORK-2026122292 live-DB S04/S10: a rejected history row puts the whole pick back and is audited once', { skip: skipReason }, async () => {
+  const picks = {
+    qualified: (await submitQualified('restore qualified')).pickId,
+    suppressed: (await submitSynthetic('restore suppressed', 'moneyline', 'MLB', FAILING)).pickId,
+  };
+  for (const [status, pickId] of Object.entries(picks)) {
+    const before = await readState(pickId);
+    assert.equal(before.pick['promotion_status'], status);
+    const { outcome, requests } = await withFault(() => undefined, () => override(pickId, UNKNOWN_ACTION, 'best-bets'));
+    const error = rejection(outcome);
+    assert.match(error.message, /pick_promotion_history_override_action_check/, 'the original database error is kept');
+    assert.equal(error.recovery, 'restored');
+    assert.equal(count(requests, 'PATCH picks'), 2, 'the pick was really changed and put back');
+
+    const after = await readState(pickId);
+    assert.deepEqual(without(after.pick, TRIGGER_COLUMNS), without(before.pick, TRIGGER_COLUMNS), `${status}: full row restored`);
+    assert.deepEqual(after.history, before.history);
+    assert.deepEqual(after.lifecycle, before.lifecycle);
+    assert.deepEqual(after.outbox, []);
+    const cause = assertFailureAudit(before, after, UNKNOWN_ACTION, 'restored');
+    assert.deepEqual(cause, {
+      stage: 'history_insert',
+      code: 'PROMOTION_PERSISTENCE_FAILED',
+      causeCode: '23514',
+      undoCauseCode: null,
+    });
+  }
+});
+
+test('WORK-2026122292 live-DB S10: the original error survives a failed failure-audit', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('audit down');
+  const before = await readState(pickId);
+  let attempts = 0;
+  const audit = Object.create(repositories.audit) as RepositoryBundle['audit'];
+  audit.record = async () => {
+    attempts += 1;
+    throw new Error('audit store unavailable');
+  };
+  const { outcome } = await withFault(() => undefined, () => override(pickId, UNKNOWN_ACTION, 'best-bets', audit));
+  const error = rejection(outcome);
+  assert.match(error.message, /pick_promotion_history_override_action_check/);
+  assert.equal(attempts, 1);
+  const after = await readState(pickId);
+  assert.deepEqual(after.audit, before.audit);
+  assert.deepEqual(without(after.pick, TRIGGER_COLUMNS), without(before.pick, TRIGGER_COLUMNS));
+});
+
+const INTERVENING_CHANGES: Record<string, Row> = {
+  promotion: { promotion_reason: 'an intervening decision' },
+  metadata: { metadata: { distributionMode: 'track-only', intervening: true } },
+  approval: { approval_status: 'rejected' },
+  status: { status: 'voided' },
+};
+
+test('WORK-2026122292 live-DB S05: a change made before our update is a conflict that writes nothing', { skip: skipReason }, async () => {
+  for (const [kind, change] of Object.entries(INTERVENING_CHANGES)) {
+    const { pickId } = await submitQualified(`stale ${kind}`);
+    const before = await readState(pickId);
+    let fired = 0;
+    const { outcome, requests } = await withFault((method, url, send) => {
+      if (!isPickUpdate(method, url) || fired++) return undefined;
+      return interveneOnPick(pickId, change).then(send);
+    }, () => override(pickId, 'suppress', 'best-bets'));
+    const error = rejection(outcome);
+    assert.ok(fired >= 1, `${kind}: the change really intervened`);
+    assert.equal(error.code, 'PROMOTION_CONFLICT', kind);
+    assert.equal(error.recovery, 'unchanged', kind);
+    assert.equal(count(requests, 'PATCH picks'), 1, `${kind}: no second write to the pick`);
+    assert.equal(count(requests, 'POST pick_promotion_history'), 0, kind);
+
+    const after = await readState(pickId);
+    assert.deepEqual(without(after.pick, TRIGGER_COLUMNS), without({ ...before.pick, ...change }, TRIGGER_COLUMNS), kind);
+    assert.deepEqual(after.history, before.history, kind);
+    assertFailureAudit(before, after, 'suppress', 'unchanged');
+  }
+});
+
+test('WORK-2026122292 live-DB S13: a decision made on a different row is refused even when updated_at matches', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('same timestamp');
+  const found = await repositories.picks.findPickById(pickId);
+  assert.ok(found);
+  const read: PickRecord = found;
+  const before = await readState(pickId);
+  const save = (expectedPick: PickRecord): Promise<PromotionPersistenceResult> => repositories.picks.persistPromotionDecision({
+    pickId,
+    target: 'best-bets',
+    approvalStatus: 'approved',
+    promotionStatus: 'not_eligible',
+    promotionTarget: null,
+    promotionVersion: 'work-2026122292',
+    promotionDecidedAt: new Date().toISOString(),
+    promotionDecidedBy: `operator-${RUN_ID}`,
+    expectedPick,
+    payload: {},
+  });
+  const earlier: Record<string, Partial<PickRecord>> = {
+    'promotion status': { promotion_status: 'suppressed' },
+    'promotion target': { promotion_target: 'exclusive-insights' },
+    'promotion score': { promotion_score: 1.5 },
+    status: { status: 'voided' },
+    metadata: { metadata: { intervening: true } },
+  };
+  for (const [kind, difference] of Object.entries(earlier)) {
+    const { outcome, requests } = await withFault(() => undefined, () => save({ ...read, ...difference }));
+    assert.equal(rejection(outcome).code, 'PROMOTION_CONFLICT', kind);
+    assert.deepEqual(requests, ['GET picks'], `${kind}: read once, wrote nothing`);
+  }
+  assert.deepEqual(await readState(pickId), before);
+
+  // Control: the row exactly as read is accepted.
+  assert.equal((await save(read)).pick.promotion_status, 'not_eligible');
+});
+
+test('WORK-2026122292 live-DB S05: a change made after our update is never undone', { skip: skipReason }, async () => {
+  for (const [kind, change] of Object.entries(INTERVENING_CHANGES)) {
+    const { pickId } = await submitQualified(`undo ${kind}`);
+    const before = await readState(pickId);
+    let atIntervention: Row | undefined;
+    const { outcome } = await withFault((method, url, send) => {
+      if (!isHistoryInsert(method, url)) return undefined;
+      return interveneOnPick(pickId, change)
+        .then(async () => {
+          atIntervention = (await readState(pickId)).pick;
+        })
+        .then(send);
+    }, () => override(pickId, UNKNOWN_ACTION, 'best-bets'));
+    const error = rejection(outcome);
+    assert.ok(atIntervention, `${kind}: the change really intervened`);
+    assert.equal(error.recovery, 'not_restored', kind);
+    assert.match(error.message, /override_action_check.*it changed after this attempt/, kind);
+
+    const after = await readState(pickId);
+    // updated_at included: the undo did not touch the row at all.
+    assert.deepEqual(after.pick, atIntervention, `${kind}: the newer row is exactly as it was left`);
+    assert.deepEqual(after.history, before.history, kind);
+    assertFailureAudit(before, after, UNKNOWN_ACTION, 'not_restored');
+  }
+});
+
+test('WORK-2026122292 live-DB S05: a failed undo names both failures', { skip: skipReason }, async () => {
+  const cases = [
+    {
+      recovery: 'not_restored',
+      reply: () => Promise.resolve(new Response(JSON.stringify({ code: '55P03', message: 'injected undo refusal' }), { status: 400 })),
+      message: /override_action_check.*injected undo refusal/,
+      undoCauseCode: '55P03',
+    },
+    {
+      recovery: 'unknown',
+      reply: () => Promise.reject(lostReply()),
+      message: /override_action_check.*injected lost reply/,
+      undoCauseCode: null,
+    },
+  ];
+  for (const { recovery, reply, message, undoCauseCode } of cases) {
+    const { pickId } = await submitQualified(`undo fails ${recovery}`);
+    const before = await readState(pickId);
+    let updates = 0;
+    const { outcome } = await withFault((method, url) => {
+      if (!isPickUpdate(method, url)) return undefined;
+      updates += 1;
+      return updates === 2 ? reply() : undefined;
+    }, () => override(pickId, UNKNOWN_ACTION, 'best-bets'));
+    const error = rejection(outcome);
+    assert.equal(updates, 2, `${recovery}: one update, one undo, no retry`);
+    assert.equal(error.recovery, recovery);
+    assert.match(error.message, message);
+    const cause = assertFailureAudit(before, await readState(pickId), UNKNOWN_ACTION, recovery);
+    assert.equal(cause['causeCode'], '23514');
+    assert.equal(cause['undoCauseCode'], undoCauseCode);
+  }
+});
+
+test('WORK-2026122292 live-DB S11: a lost reply after a saved history row is one success', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('lost history reply');
+  const before = await readState(pickId);
+  let fired = 0;
+  const { outcome, requests } = await withFault((method, url, send) => {
+    if (!isHistoryInsert(method, url)) return undefined;
+    fired += 1;
+    return send().then(() => Promise.reject(lostReply()));
+  }, () => override(pickId, 'suppress', 'best-bets'));
+  assert.equal(fired, 1);
+  assert.equal(outcome.status, 'fulfilled', JSON.stringify(outcome));
+  assert.equal(count(requests, 'PATCH picks'), 1);
+  const after = await readState(pickId);
+  assert.equal(after.pick['promotion_status'], 'not_eligible');
+  const history = addedRows(before.history, after.history);
+  assert.equal(history.length, 1);
+  assert.equal(history[0]!['decided_by'], after.pick['promotion_decided_by']);
+  assert.equal(history[0]!['decided_at'], after.pick['promotion_decided_at']);
+  assert.deepEqual(addedRows(before.audit, after.audit).map((row) => row['action']), ['promotion.suppress']);
+});
+
+test('WORK-2026122292 live-DB S11: an unconfirmed history write leaves the pick alone and reports unknown', { skip: skipReason }, async () => {
+  for (const mode of ['failed lookup', 'delayed commit'] as const) {
+    const { pickId } = await submitQualified(mode);
+    const before = await readState(pickId);
+    let delayed: Send | undefined;
+    let lookups = 0;
+    const { outcome, requests } = await withFault((method, url, send) => {
+      if (isHistoryInsert(method, url)) {
+        if (mode === 'delayed commit') {
+          delayed = send;
+          return Promise.reject(lostReply());
+        }
+        return send().then(() => Promise.reject(lostReply()));
+      }
+      if (method === 'GET' && url.pathname.endsWith('/pick_promotion_history')) {
+        lookups += 1;
+        return mode === 'failed lookup' ? Promise.reject(lostReply()) : undefined;
+      }
+      return undefined;
+    }, () => override(pickId, 'suppress', 'best-bets'));
+    const error = rejection(outcome);
+    assert.equal(lookups, 1, `${mode}: looked up once`);
+    assert.equal(error.recovery, 'unknown', mode);
+    assert.equal(count(requests, 'PATCH picks'), 1, `${mode}: the pick is not changed again`);
+    assert.equal(count(requests, 'POST pick_promotion_history'), 1, `${mode}: the insert is not retried`);
+    if (delayed) assert.equal((await delayed()).status, 201, 'the delayed insert commits after the lookup');
+
+    const after = await readState(pickId);
+    const history = addedRows(before.history, after.history);
+    assert.equal(history.length, 1, `${mode}: the row did commit`);
+    assert.equal(history[0]!['decided_at'], after.pick['promotion_decided_at'], `${mode}: pick and history agree`);
+    assertFailureAudit(before, after, 'suppress', 'unknown');
+  }
+});
+
+test('WORK-2026122292 live-DB S11: a lost reply to the pick update is unknown, with no history and no second write', { skip: skipReason }, async () => {
+  const { pickId } = await submitQualified('lost pick reply');
+  const before = await readState(pickId);
+  const { outcome, requests } = await withFault((method, url, send) =>
+    isPickUpdate(method, url) ? send().then(() => Promise.reject(lostReply())) : undefined,
+  () => override(pickId, 'suppress', 'best-bets'));
+  const error = rejection(outcome);
+  assert.equal(error.recovery, 'unknown');
+  assert.equal(error.stage, 'pick_update');
+  assert.equal(count(requests, 'PATCH picks'), 1);
+  assert.equal(count(requests, 'POST pick_promotion_history'), 0);
+  const after = await readState(pickId);
+  assert.deepEqual(after.history, before.history);
+  assertFailureAudit(before, after, 'suppress', 'unknown');
+});
+
+test('WORK-2026122292 live-DB condition 1: ordinary scoring reports a conflict and writes nothing when the pick changed', { skip: skipReason }, async () => {
+  const score = (pickId: string) =>
+    evaluateAllPoliciesEagerAndPersist(pickId, 'system', repositories.picks, repositories.audit, repositories.settlements);
+  for (const [kind, change] of Object.entries(INTERVENING_CHANGES)) {
+    const { pickId } = await submitQualified(`scoring ${kind}`);
+    const before = await readState(pickId);
+    let fired = 0;
+    const { outcome, requests } = await withFault((method, url, send) => {
+      if (!isPickUpdate(method, url) || fired++) return undefined;
+      return interveneOnPick(pickId, change).then(send);
+    }, () => score(pickId));
+    const error = rejection(outcome);
+    assert.equal(fired, 1, `${kind}: the change really intervened, and scoring tried once`);
+    assert.equal(error.code, 'PROMOTION_CONFLICT', kind);
+    assert.equal(requests.filter((made) => made.startsWith('POST')).length, 0, `${kind}: nothing was inserted`);
+
+    const after = await readState(pickId);
+    assert.deepEqual(without(after.pick, TRIGGER_COLUMNS), without({ ...before.pick, ...change }, TRIGGER_COLUMNS), kind);
+    assert.deepEqual(without(after as unknown as Row, ['pick']), without(before as unknown as Row, ['pick']), kind);
+  }
+
+  // An approval change between scoring's read and the save is also a conflict, not a revert.
+  const early = await submitQualified('scoring early approval');
+  let reads = 0;
+  const { outcome } = await withFault((method, url, send) => {
+    if (method !== 'GET' || !url.pathname.endsWith('/picks') || !url.searchParams.get('select')?.includes('xmin')) return undefined;
+    reads += 1;
+    return interveneOnPick(early.pickId, INTERVENING_CHANGES['approval']!).then(send);
+  }, () => score(early.pickId));
+  assert.equal(rejection(outcome).code, 'PROMOTION_CONFLICT');
+  assert.equal(reads, 1);
+  assert.equal((await readState(early.pickId)).pick['approval_status'], 'rejected');
+
+  // Control: with no intervening change the same scoring succeeds as before.
+  const { pickId } = await submitQualified('scoring unchanged');
+  const before = await readState(pickId);
+  const scored = await score(pickId);
+  const after = await readState(pickId);
+  assert.equal(scored.resolvedTarget, after.pick['promotion_target']);
+  assert.equal(addedRows(before.history, after.history).length, 3, 'one history row per policy');
 });

@@ -50,6 +50,7 @@ const GOLDEN_SCENARIOS: GoldenScenario[] = [
       source: 'api',
       market: 'NBA assists',
       selection: 'Player Over 8.5',
+      line: 8.5,
       odds: 150,
       stakeUnits: 1,
       confidence: 0.65,

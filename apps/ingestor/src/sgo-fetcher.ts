@@ -1,3 +1,4 @@
+import type { BookTimeMemory } from './book-time-memory.js';
 import type { SGOPairedProp } from './sgo-normalizer.js';
 import {
   buildSgoOddsRequestUrl,
@@ -59,6 +60,8 @@ export interface SGOFetchOptions {
    * are read, and `rawPayloads` and `rawBodies` come back empty. (WORK-2026121527)
    */
   onRawPage?: SGORawPageSink;
+  /** Refuses a book's price when the book itself dates it earlier than one already seen. */
+  bookTimes?: BookTimeMemory;
 }
 
 export type SGORawPageSink = (payload: unknown, rawBody: string) => Promise<void>;
@@ -72,6 +75,18 @@ export interface SGOFetchResult {
   requestTelemetry: SGORequestTelemetry;
   /** Prices refused because they had no trustworthy line. (WORK-2026121522) */
   lineDrops: SgoLineDrops;
+  /** What the answer left out, or null when it was whole. */
+  gap?: SGOFetchGap | null;
+}
+
+/** Why a fetch can't be read as "this is everything". (WORK-2026122707) */
+export interface SGOFetchGap {
+  /** Paging stopped before SGO said it was finished. The pages already read are kept. */
+  stoppedEarly: 'not_found' | 'time_budget' | null;
+  /** Games asked for by id that SGO did not return. */
+  missingEventIds: string[];
+  /** Games returned that were not asked for. They are not used. */
+  unexpectedEventIds: string[];
 }
 
 export type SgoLineMarketKind = 'spread' | 'total' | 'player-prop';
@@ -90,7 +105,26 @@ export interface SgoLineDrops {
   bySource: Record<string, SgoLineDropCount>;
   /** Team-total markets skipped: they have no market key of their own yet. */
   teamTotals: number;
+  /**
+   * Prices skipped per book because the book dated them earlier than one already seen.
+   * Absent when there were none.
+   */
+  olderByBook?: Record<string, number>;
+  /** A few of them. A line that changed here may be a real move, not an older price. */
+  olderSamples?: SgoOlderPriceSample[];
 }
+
+export interface SgoOlderPriceSample {
+  book: string;
+  /** SGO's id for the side whose time went back. */
+  oddId: string;
+  keptTime: string;
+  keptLine: number | null;
+  skippedTime: string;
+  skippedLine: number | null;
+}
+
+const OLDER_SAMPLE_LIMIT = 3;
 
 export function createEmptyLineDrops(): SgoLineDrops {
   return { bySource: {}, teamTotals: 0 };
@@ -104,6 +138,12 @@ export function mergeLineDrops(a: SgoLineDrops, b: SgoLineDrops): SgoLineDrops {
       target.prices += count.prices;
       target.missingLine += count.missingLine;
       target.mismatchedSpread += count.mismatchedSpread;
+    }
+    for (const [book, count] of Object.entries(drops.olderByBook ?? {})) {
+      merged.olderByBook = { ...merged.olderByBook, [book]: (merged.olderByBook?.[book] ?? 0) + count };
+    }
+    if (drops.olderSamples) {
+      merged.olderSamples = [...(merged.olderSamples ?? []), ...drops.olderSamples].slice(0, OLDER_SAMPLE_LIMIT);
     }
   }
   return merged;
@@ -273,6 +313,11 @@ export interface SGOEventResult {
   playerStats: SGOPlayerStatRow[];
   scoredMarkets: SGOMarketScore[];
   /**
+   * Players with a prop SGO grades but sent no score for. Since November 2026 SGO leaves the
+   * score out, instead of sending 0, when the player did not play. (WORK-2026122708)
+   */
+  unscoredPlayerIds?: string[];
+  /**
    * The score at the end of regulation, from `results.reg`. SGO's full-game score adds
    * overtime and every shootout goal, so this is the only sign of a shootout.
    */
@@ -307,6 +352,8 @@ interface FlatSGOOddsRow {
   side: 'over' | 'under';
   /** True for a spread, total or prop price that came without its own line. */
   missingLine: boolean;
+  /** SGO says no book offers this side now. The price it still sends is an old one. */
+  withdrawn: boolean;
   byBookmaker?: Record<string, unknown>;
 }
 
@@ -330,15 +377,22 @@ export async function fetchAndPairSGOProps(
   const events: SGOResolvedEvent[] = [];
   const pairedProps: SGOPairedProp[] = [];
   const lineDrops = createEmptyLineDrops();
+  const scope = createRequestScope(url, { startWindow: true });
   // One page at a time: each is read and paired, then released. (WORK-2026121527)
   // Yield after every event, so the per-league timeout can fire mid-page. (UTV2-1283)
   const readPage = async (payload: unknown) => {
-    const rawEvents = extractEvents(payload);
+    const rawEvents = extractEvents(payload).filter(scope.accept);
     eventsCount += rawEvents.length;
     await mapCooperatively(
       rawEvents,
       (event) => {
-        const paired = pairEventOdds(event, options.snapshotAt, lineDrops);
+        const paired = pairEventOdds(
+          event,
+          options.snapshotAt,
+          lineDrops,
+          options.historical ?? false,
+          options.bookTimes,
+        );
         const resolved = extractResolvedEvent(event, paired);
         if (resolved) events.push(resolved);
         for (const prop of paired) pairedProps.push(prop);
@@ -347,7 +401,7 @@ export async function fetchAndPairSGOProps(
     );
   };
 
-  const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+  const { payloads, rawBodies, telemetry, stoppedEarly } = await fetchSgoPages({
     readPage,
     ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'odds',
@@ -369,12 +423,13 @@ export async function fetchAndPairSGOProps(
     rawBodies,
     requestTelemetry: telemetry,
     lineDrops,
+    gap: scope.gap(stoppedEarly),
   };
 }
 
 function extractResolvedEvent(
   event: Record<string, unknown>,
-  pairedProps: SGOPairedProp[] = pairEventOdds(event, new Date().toISOString()),
+  pairedProps: SGOPairedProp[] = pairEventOdds(event, new Date().toISOString(), undefined, true),
 ): SGOResolvedEvent | null {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -426,22 +481,38 @@ export async function fetchSGOResultsWithTelemetry(
   rawPayloads: unknown[];
   rawBodies: string[];
   requestTelemetry: SGORequestTelemetry;
+  gap?: SGOFetchGap | null;
+  /**
+   * Games asked for by id that SGO has cancelled or still lists as postponed. Neither is final,
+   * so neither is among `results`. (WORK-2026122708)
+   */
+  calledOffGames?: SGOResolvedEvent[];
 }> {
   const url = buildSgoResultsRequestUrl(options);
 
   const results: SGOEventResult[] = [];
+  const scope = createRequestScope(url, { startWindow: false });
+  const calledOffGames: SGOResolvedEvent[] = [];
   const readPage = async (payload: unknown) => {
     await mapCooperatively(
-      extractEvents(payload),
+      extractEvents(payload).filter(scope.accept),
       (event) => {
         const result = extractEventResult(event);
         if (result) results.push(result);
       },
       { chunkSize: 1, signal: options.signal },
     );
+    for (const event of extractEvents(payload)) {
+      const status = extractStatus(event.status);
+      const calledOff = status?.cancelled || (status?.delayed && !status.started);
+      if (!calledOff || status?.finalized || !scope.wasReturned(event)) continue;
+      const game = extractResolvedEvent(event, []);
+      // Only the game's own status is news. Its players are left as they are stored.
+      if (game) calledOffGames.push({ ...game, players: [], providerParticipantIds: [] });
+    }
   };
 
-  const { payloads, rawBodies, telemetry } = await fetchSgoPages({
+  const { payloads, rawBodies, telemetry, stoppedEarly } = await fetchSgoPages({
     readPage,
     ...(options.onRawPage ? { onRawPage: options.onRawPage } : {}),
     endpoint: 'results',
@@ -461,6 +532,55 @@ export async function fetchSGOResultsWithTelemetry(
     rawPayloads: payloads,
     rawBodies,
     requestTelemetry: telemetry,
+    gap: scope.gap(stoppedEarly),
+    calledOffGames,
+  };
+}
+
+/**
+ * Holds an answer to the request that was sent. (WORK-2026122707)
+ *
+ * With explicit ids SGO ignores every other filter, so the league and `finalized` are applied
+ * here instead. So is the start window for prices, because a backfill stamps each day's prices
+ * with that day. A finished game's result is good whenever it started. SGO also returns a replacement when an old id was
+ * merged into another game. That game is refused, because its own id is not one we asked
+ * about, and the old id is reported as missing.
+ */
+function createRequestScope(url: URL, options: { startWindow: boolean }) {
+  const requested = new Set((url.searchParams.get('eventIDs') ?? '').split(',').filter(Boolean));
+  const league = url.searchParams.get('leagueID');
+  const startsAfter = Date.parse(url.searchParams.get('startsAfter') ?? '');
+  const startsBefore = Date.parse(url.searchParams.get('startsBefore') ?? '');
+  const finalizedOnly = url.searchParams.get('finalized') === 'true';
+  const returned = new Set<string>();
+  const unexpected = new Set<string>();
+
+  return {
+    accept(event: Record<string, unknown>): boolean {
+      if (requested.size === 0) return true;
+      const id = firstString(event.eventID, event.eventId, event.id);
+      const eventLeague = firstString(event.leagueID, event.leagueId);
+      if (!id || !requested.has(id) || (eventLeague && eventLeague !== league)) {
+        unexpected.add(id ?? 'no id');
+        return false;
+      }
+      returned.add(id);
+      if (finalizedOnly && extractStatus(event.status)?.finalized !== true) return false;
+      if (!options.startWindow) return true;
+      const start = Date.parse(getNestedString(event, ['status', 'startsAt']) ?? '');
+      // `NaN` compares false, so a game or a request without a time is not refused for it.
+      return !(start < startsAfter || start > startsBefore);
+    },
+    /** Whether this is a game that was asked for by id, final or not. */
+    wasReturned(event: Record<string, unknown>): boolean {
+      return returned.has(firstString(event.eventID, event.eventId, event.id) ?? '');
+    },
+    gap(stoppedEarly: SGOFetchGap['stoppedEarly']): SGOFetchGap | null {
+      const missingEventIds = [...requested].filter((id) => !returned.has(id) && !unexpected.has(id));
+      return stoppedEarly || missingEventIds.length > 0 || unexpected.size > 0
+        ? { stoppedEarly, missingEventIds, unexpectedEventIds: [...unexpected] }
+        : null;
+    },
   };
 }
 
@@ -500,7 +620,7 @@ async function fetchSgoPages(input: {
       console.warn(
         `[sgo-fetcher] ${input.endpoint} fetch budget exhausted after ${Math.round(elapsedMs / 1000)}s — returning ${page} pages (page ${page}/${MAX_SGO_PAGINATION_PAGES})`,
       );
-      return { payloads, rawBodies, telemetry };
+      return { payloads, rawBodies, telemetry, stoppedEarly: 'time_budget' as const };
     }
     const pageUrl = new URL(input.url.toString());
     if (nextCursor) {
@@ -516,7 +636,7 @@ async function fetchSgoPages(input: {
     });
     mergeTelemetry(telemetry, result.telemetry);
     if (result.endOfResults) {
-      return { payloads, rawBodies, telemetry };
+      return { payloads, rawBodies, telemetry, stoppedEarly: 'not_found' as const };
     }
     if (input.onRawPage) {
       await input.onRawPage(result.payload, result.rawBody ?? '');
@@ -526,9 +646,10 @@ async function fetchSgoPages(input: {
     }
     await input.readPage(result.payload);
 
+    // SGO ends paging with no cursor, or with a successful page that has no games.
     nextCursor = extractNextCursor(result.payload);
-    if (!nextCursor) {
-      return { payloads, rawBodies, telemetry };
+    if (!nextCursor || extractEvents(result.payload).length === 0) {
+      return { payloads, rawBodies, telemetry, stoppedEarly: null };
     }
     if (seenCursors.has(nextCursor)) {
       throw new Error(
@@ -632,7 +753,10 @@ async function fetchSgoJson(input: {
       };
     }
 
-    if (response.status === 404) {
+    // SGO documents 404 as "the requested resource doesn't exist", never as "no games". On
+    // the first page it fails like any other error. After a page was read, paging stops and
+    // the fetch is reported as cut short. (WORK-2026122707)
+    if (response.status === 404 && input.cursor !== null) {
       const completedAtMs = Date.now();
       const payload = { data: [] };
       await input.requestObserver?.({
@@ -980,10 +1104,62 @@ function dropMismatchedSpreads(
   return [...props.values()].filter((prop) => !rejected.has(prop));
 }
 
+/** One book's two-sided price: the over and under of one market. */
+function bookPriceKey(marketKey: string, participantId: string | null, bookId: string): string {
+  return JSON.stringify([marketKey, participantId, bookId]);
+}
+
+/**
+ * The book prices whose own time went back since an earlier reply. When one side did, the
+ * whole price is skipped: the two sides are from different moments, and a one-sided price
+ * gives no edge and no closing value. A withdrawn side is not saved anyway, so it can't
+ * take the other side with it.
+ */
+function findOlderBookPrices(
+  rows: FlatSGOOddsRow[],
+  bookTimes: BookTimeMemory | undefined,
+  poll: string,
+  lineDrops: SgoLineDrops | undefined,
+): Set<string> {
+  const older = new Set<string>();
+  if (!bookTimes) return older;
+  for (const row of rows) {
+    const marketKey = normalizeSgoProviderMarketKey(row.marketKey, {
+      statEntityId: row.providerParticipantId,
+    });
+    if (marketKey === null || isTeamTotalMarketKey(row.marketKey)) continue;
+    for (const bookId of PRIORITY_BOOKMAKERS) {
+      const bookData = row.byBookmaker?.[bookId];
+      if (!isRecord(bookData)) continue;
+      const line = firstNumber(bookData.spread, bookData.overUnder);
+      // Times are kept per side, under SGO's own id for it.
+      const newer = bookTimes.newerThan(
+        row.providerEventId,
+        JSON.stringify([row.marketKey, row.providerParticipantId, bookId]),
+        { bookTime: bookData.lastUpdatedAt, line, poll },
+      );
+      if (!newer || bookData.available === false) continue;
+      older.add(bookPriceKey(marketKey, row.providerParticipantId, bookId));
+      if (!lineDrops || (lineDrops.olderSamples?.length ?? 0) >= OLDER_SAMPLE_LIMIT) continue;
+      (lineDrops.olderSamples ??= []).push({
+        book: bookId,
+        oddId: row.marketKey,
+        keptTime: new Date(newer.time).toISOString(),
+        keptLine: newer.line,
+        skippedTime: String(bookData.lastUpdatedAt),
+        skippedLine: line,
+      });
+    }
+  }
+  return older;
+}
+
 function pairEventOdds(
   event: Record<string, unknown>,
   snapshotAt: string,
   lineDrops?: SgoLineDrops,
+  historical = false,
+  bookTimes?: BookTimeMemory,
 ) {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -994,6 +1170,8 @@ function pairEventOdds(
     firstString(event.leagueID, event.leagueId, event.sportKey) ?? null;
   const rows: FlatSGOOddsRow[] = [];
   collectOddsRows(event.odds, providerEventId, sportKey, rows);
+
+  const older = historical ? new Set<string>() : findOlderBookPrices(rows, bookTimes, snapshotAt, lineDrops);
 
   // Top-level paired props (consensus SGO odds)
   const grouped = new Map<string, SGOPairedProp>();
@@ -1033,10 +1211,14 @@ function pairEventOdds(
       snapshotAt,
     };
 
-    if (row.odds !== null) {
+    // The consensus follows the same rule as a book's own price, further down.
+    const consensusWithdrawn = !historical && row.withdrawn;
+    if (row.odds !== null && !consensusWithdrawn) {
       countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'prices');
     }
-    if (row.missingLine) {
+    if (consensusWithdrawn) {
+      // Not saved: this poll's time would make an old price look current.
+    } else if (row.missingLine) {
       countLineDrop(lineDrops, baseMarketKey, row.providerParticipantId, 'consensus', 'missingLine');
     } else if (!isLineMarket || row.odds !== null) {
       if (row.side === 'over') {
@@ -1052,7 +1234,19 @@ function pairEventOdds(
       for (const bookId of PRIORITY_BOOKMAKERS) {
         const bookData = row.byBookmaker[bookId];
         if (!isRecord(bookData)) continue;
-        const bookOdds = firstNumber(bookData.odds as unknown);
+        // SGO keeps a price in the reply after the book withdraws it, marked
+        // `available: false`. Saving it would stamp it with this poll's time and make
+        // it look fresh. Its open and close prices stay valid. A historical fetch reads
+        // finished games, where every price is withdrawn. (WORK-2026122712)
+        let bookOdds =
+          !historical && bookData.available === false ? null : firstNumber(bookData.odds as unknown);
+        if (bookOdds !== null && older.has(bookPriceKey(baseMarketKey, row.providerParticipantId, bookId))) {
+          bookOdds = null;
+          if (lineDrops) {
+            const counts = (lineDrops.olderByBook ??= {});
+            counts[bookId] = (counts[bookId] ?? 0) + 1;
+          }
+        }
         // This book's own line. Never the consensus line: the price was not
         // offered at it. No line of its own means no row.
         const bookLine =
@@ -1330,6 +1524,7 @@ function collectOddsRows(
         ) ?? inferSgoParticipantId(marketKey),
       sportKey,
       ...resolveConsensusPrice(node, marketKey),
+      withdrawn: node.bookOddsAvailable === false,
       side,
       ...(isRecord(node.byBookmaker)
         ? { byBookmaker: node.byBookmaker as Record<string, unknown> }
@@ -1363,6 +1558,16 @@ function extractTeams(value: unknown): SGOResolvedEvent['teams'] {
   };
 }
 
+/** Feed team ids that differ from our catalog's id for the same team. Exact ids only, never names. */
+const CATALOG_TEAM_ID_BY_FEED_ID: ReadonlyMap<string, string> = new Map([
+  ['LA_CLIPPERS_NBA', 'LOS_ANGELES_CLIPPERS_NBA'],
+]);
+
+function catalogTeamId(feedTeamId: string | null | undefined): string | null {
+  const id = feedTeamId?.trim();
+  return id ? (CATALOG_TEAM_ID_BY_FEED_ID.get(id) ?? id) : null;
+}
+
 function extractTeam(value: unknown): SGOResolvedTeam | null {
   if (!isRecord(value)) {
     return null;
@@ -1375,7 +1580,7 @@ function extractTeam(value: unknown): SGOResolvedTeam | null {
   }
 
   return {
-    teamId: firstString(value.teamID, value.teamId, value.id) ?? null,
+    teamId: catalogTeamId(firstString(value.teamID, value.teamId, value.id)),
     displayName,
     abbreviation: firstString(names.short) ?? null,
     city: firstString(names.location) ?? null,
@@ -1404,7 +1609,7 @@ function extractPlayers(value: unknown): SGOResolvedPlayer[] {
 
     players.push({
       playerId: resolvedPlayerId,
-      teamId: firstString(playerValue.teamID, playerValue.teamId) ?? null,
+      teamId: catalogTeamId(firstString(playerValue.teamID, playerValue.teamId)),
       displayName,
       firstName,
       lastName,
@@ -1431,11 +1636,13 @@ function extractEventResult(
     return null;
   }
 
+  const unscoredPlayerIds = new Set<string>();
   return {
     providerEventId,
     status,
     playerStats: extractPlayerStatRows(event.results),
-    scoredMarkets: extractScoredMarkets(event.odds),
+    scoredMarkets: extractScoredMarkets(event.odds, unscoredPlayerIds),
+    unscoredPlayerIds: [...unscoredPlayerIds],
     regulationScore: extractRegulationScore(event.results),
     resolvedEvent: extractResolvedEvent(event),
   };
@@ -1451,12 +1658,12 @@ function extractRegulationScore(results: unknown): { home: number; away: number 
   return homeScore === null || awayScore === null ? null : { home: homeScore, away: awayScore };
 }
 
-function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
+function extractScoredMarkets(odds: unknown, unscoredPlayerIds: Set<string>): SGOMarketScore[] {
   const markets: SGOMarketScore[] = [];
 
   if (Array.isArray(odds)) {
     for (const item of odds) {
-      markets.push(...extractScoredMarkets(item));
+      markets.push(...extractScoredMarkets(item, unscoredPlayerIds));
     }
     return markets;
   }
@@ -1494,6 +1701,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
       ? null
       : resolveTeamSideEntity(explicitEntityId, selfOddId);
     const baseMarketKey = normalizeMarketKey(selfOddId, providerParticipantId);
+    if (score === null && providerParticipantId) unscoredPlayerIds.add(providerParticipantId);
     if (score !== null && baseMarketKey !== null) {
       markets.push({
         oddId: selfOddId,
@@ -1509,7 +1717,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
 
   for (const [oddId, oddValue] of Object.entries(odds)) {
     if (Array.isArray(oddValue)) {
-      markets.push(...extractScoredMarkets(oddValue));
+      markets.push(...extractScoredMarkets(oddValue, unscoredPlayerIds));
       continue;
     }
 
@@ -1528,7 +1736,7 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     // Recursively handle nested market groups (e.g. odds.market.{oddId: ...})
     // If the value doesn't have scoringSupported, it may be a group — recurse into it
     if (!('scoringSupported' in oddValue)) {
-      const nested = extractScoredMarkets(oddValue);
+      const nested = extractScoredMarkets(oddValue, unscoredPlayerIds);
       markets.push(...nested);
       continue;
     }
@@ -1541,10 +1749,6 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     }
 
     const score = firstNumber(oddValue.score);
-    if (score === null) {
-      continue;
-    }
-
     const explicitEntityId = firstString(
       oddValue.playerID,
       oddValue.playerId,
@@ -1558,6 +1762,10 @@ function extractScoredMarkets(odds: unknown): SGOMarketScore[] {
     const providerParticipantId =
       normalizeExplicitParticipantId(explicitEntityId) ??
       inferSgoParticipantId(explicitOddId);
+    if (score === null) {
+      if (providerParticipantId) unscoredPlayerIds.add(providerParticipantId);
+      continue;
+    }
     const providerSide = providerParticipantId
       ? null
       : resolveTeamSideEntity(explicitEntityId, explicitOddId);
