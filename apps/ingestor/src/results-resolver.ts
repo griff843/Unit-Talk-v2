@@ -255,6 +255,15 @@ function isHockeyScoreUnproven(
 
 const NBA_STARTERS = 5;
 
+/** Players with any number other than 0 in the box score. */
+function playersWithStats({ playerStats }: Pick<SGOEventResult, 'playerStats'>): ReadonlySet<string> {
+  return new Set(
+    playerStats
+      .filter(({ stats }) => Object.values(stats).some((value) => value !== 0))
+      .map((row) => row.providerParticipantId),
+  );
+}
+
 /**
  * Who the box score shows played, and who it proves sat out (WORK-2026122514).
  *
@@ -275,11 +284,7 @@ export function readPlayerParticipation(
 ): { played: ReadonlySet<string>; appeared: ReadonlySet<string>; satOut: ReadonlySet<string> } {
   const clockKey = sportId === 'NBA' ? 'secondsPlayed' : null;
   // Any number at all beside a player's name is enough to doubt that they sat out.
-  const appeared = new Set(
-    eventResult.playerStats
-      .filter(({ stats }) => Object.values(stats).some((value) => value !== 0))
-      .map((row) => row.providerParticipantId),
-  );
+  const appeared = playersWithStats(eventResult);
   const played = new Set(
     eventResult.playerStats
       .filter(({ providerParticipantId, stats }) =>
@@ -312,6 +317,14 @@ export function readPlayerParticipation(
     }
   }
   return { played, appeared, satOut };
+}
+
+/** Players the finished game shows on the field: a box score number or a graded prop other than 0. */
+function playersSeenPlaying(eventResult: SGOEventResult): ReadonlySet<string> {
+  const scored = eventResult.scoredMarkets.flatMap(({ providerParticipantId, score }) =>
+    providerParticipantId && Number.isFinite(score) && score !== 0 ? [providerParticipantId] : [],
+  );
+  return new Set([...playersWithStats(eventResult), ...scored]);
 }
 
 interface ResultScoreChange {
@@ -575,8 +588,9 @@ export interface ResolveResultsOptions {
   /**
    * Stores the game, its teams and its players. Called only for a game with something
    * left to save. An error here fails the cycle. (WORK-2026121527)
+   * `playedIds` are the feed ids of the players the finished game shows playing.
    */
-  resolveEntities?: (event: SGOResolvedEvent) => Promise<void>;
+  resolveEntities?: (event: SGOResolvedEvent, playedIds: ReadonlySet<string>) => Promise<void>;
 }
 
 /** Whether the two linked teams are the two the feed names. (WORK-2026121511) */
@@ -1304,7 +1318,7 @@ export async function resolveAndInsertResults(
         );
       } else {
         options.signal?.throwIfAborted();
-        await options.resolveEntities(eventResult.resolvedEvent);
+        await options.resolveEntities(eventResult.resolvedEvent, playersSeenPlaying(eventResult));
         // Teams and players may exist now that did not before.
         sideParticipantsByEventId.clear();
         for (const [id, participant] of participantByProviderId) {

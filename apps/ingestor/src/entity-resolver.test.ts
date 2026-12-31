@@ -666,3 +666,149 @@ test('WORK-2026122844: a late live reply never moves the start back, and a newer
   // A backfill asks again now, whatever day it asks about.
   assert.deepEqual(await reply('2026-06-20T00:00:00.000Z', LATE, null, true), [LATE, '2026-06-24', 'completed'], 'a backfill');
 });
+
+// The feed names a team for everyone it lists, and sometimes lists a player with an old team.
+const SAINTS = 'NEW_ORLEANS_SAINTS_NFL';
+const COMMANDERS = 'WASHINGTON_COMMANDERS_NFL';
+const CARDINALS = 'ARIZONA_CARDINALS_NFL';
+const PLAYER = 'CHASE_YOUNG_1_NFL';
+type FeedGame = { on: string; team: string; seen: string; played?: boolean; teams?: [string, string] };
+
+async function playerAfter(stored: Record<string, unknown> | null, games: FeedGame[]) {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  if (stored) {
+    await repositories.participants.upsertByExternalId({ externalId: PLAYER, displayName: 'Chase Young', participantType: 'player', sport: 'NFL', league: 'NFL', metadata: stored });
+  }
+  const teams: unknown[] = [];
+  for (const { on, team, seen, played = false, teams: [home, away] = [team, CARDINALS] } of games) {
+    await resolveSgoEntities(
+      [{
+        ...makeEvent(`${on}-${home}`, []), leagueKey: 'NFL', sportKey: 'FOOTBALL', startsAt: `2027-01-${on}T18:00:00.000Z`,
+        teams: { home: feedSide(home, home), away: feedSide(away, away) },
+        players: [feedFighter(PLAYER, 'Chase Young', team)],
+      }],
+      repositories,
+      { snapshotAt: `2027-01-${seen}T12:00:00.000Z`, logger: { warn() {} }, playedIds: new Set(played ? [PLAYER] : []) },
+    );
+    teams.push(((await repositories.participants.findByExternalId(PLAYER))?.metadata as Record<string, unknown>)['team_external_id']);
+  }
+  const row = await repositories.participants.findByExternalId(PLAYER);
+  return { teams, metadata: row?.metadata as Record<string, unknown> };
+}
+
+test('a game the player played in corrects a wrong team, and later listings of the old team are ignored', async () => {
+  const { teams } = await playerAfter({ team_external_id: COMMANDERS }, [
+    { on: '02', team: COMMANDERS, seen: '01' },
+    { on: '03', team: SAINTS, seen: '04', played: true },
+    { on: '09', team: COMMANDERS, seen: '05' },
+    { on: '10', team: SAINTS, seen: '05' },
+    { on: '09', team: COMMANDERS, seen: '10' },
+  ]);
+  assert.deepEqual(teams, [COMMANDERS, SAINTS, SAINTS, SAINTS, SAINTS]);
+});
+
+test('a first false listing is undone by the next game the player plays, though that game comes first', async () => {
+  const { teams } = await playerAfter({ team_external_id: SAINTS }, [
+    { on: '09', team: COMMANDERS, seen: '02' },
+    { on: '03', team: SAINTS, seen: '04', played: true },
+    { on: '09', team: COMMANDERS, seen: '05' },
+  ]);
+  assert.deepEqual(teams, [COMMANDERS, SAINTS, SAINTS]);
+});
+
+test('a trade is stored from the first listing, even for a player who has not played yet', async () => {
+  const { teams, metadata } = await playerAfter({ team_external_id: SAINTS, jersey_number: '99' }, [
+    { on: '03', team: SAINTS, seen: '04', played: true },
+    { on: '10', team: COMMANDERS, seen: '06' },
+    // A late result of the last game for the old team, and a listing that lags the trade.
+    { on: '03', team: SAINTS, seen: '07', played: true },
+    { on: '10', team: SAINTS, seen: '07' },
+    { on: '10', team: COMMANDERS, seen: '11', played: true },
+  ]);
+  assert.deepEqual(teams, [SAINTS, COMMANDERS, COMMANDERS, COMMANDERS, COMMANDERS]);
+  assert.equal(metadata['jersey_number'], null, 'the old number is dropped as before');
+});
+
+test('a player who really returns to an old team is moved by the first game played there', async () => {
+  const { teams } = await playerAfter({ team_external_id: SAINTS }, [
+    { on: '03', team: COMMANDERS, seen: '04', played: true },
+    { on: '10', team: SAINTS, seen: '08' },
+    { on: '10', team: SAINTS, seen: '11', played: true },
+    { on: '17', team: COMMANDERS, seen: '12' },
+  ]);
+  assert.deepEqual(teams, [COMMANDERS, COMMANDERS, SAINTS, SAINTS]);
+});
+
+test('a team set by the roster import holds against listings of the team it replaced', async () => {
+  const imported = {
+    team_external_id: SAINTS,
+    reference_catalog: { source: 'sgo', observed_at: '2027-01-04T00:00:00.000Z', previous_teams: [{ team_external_id: COMMANDERS, replaced_at: '2027-01-04T00:00:00.000Z' }] },
+  };
+  assert.deepEqual((await playerAfter(imported, [
+    { on: '09', team: COMMANDERS, seen: '05' },
+    { on: '03', team: COMMANDERS, seen: '05', played: true },
+    { on: '09', team: COMMANDERS, seen: '10', played: true },
+  ])).teams, [SAINTS, SAINTS, COMMANDERS]);
+
+  // The feed had already moved this player back, so the note no longer describes the stored team.
+  const overwritten = { ...imported, team_external_id: COMMANDERS };
+  assert.deepEqual((await playerAfter(overwritten, [{ on: '10', team: SAINTS, seen: '05' }])).teams, [SAINTS]);
+
+  // Notes about a team that is no longer the stored one are not used.
+  const stale = { ...imported, game_team: { team: COMMANDERS, since: '2027-01-20T00:00:00.000Z', left: [CARDINALS] } };
+  assert.deepEqual((await playerAfter(stale, [{ on: '10', team: CARDINALS, seen: '05' }])).teams, [CARDINALS]);
+});
+
+test('a new player gets the listed team, and a repeat or an ordinary listing writes no notes', async () => {
+  const listed = await playerAfter(null, [{ on: '02', team: SAINTS, seen: '01' }, { on: '09', team: SAINTS, seen: '03' }]);
+  assert.deepEqual(listed.metadata, { team_external_id: SAINTS });
+  const played = await playerAfter(null, [{ on: '02', team: SAINTS, seen: '03', played: true }]);
+  assert.deepEqual(played.metadata, { team_external_id: SAINTS, game_team: { team: SAINTS, since: '2027-01-02T18:00:00.000Z', left: [] } });
+});
+
+test('a box score proves nothing about a team that is not in the game', async () => {
+  const { teams } = await playerAfter({ team_external_id: SAINTS }, [
+    { on: '03', team: COMMANDERS, seen: '04', played: true },
+    { on: '10', team: SAINTS, seen: '11', played: true, teams: [COMMANDERS, CARDINALS] },
+  ]);
+  assert.deepEqual(teams, [COMMANDERS, COMMANDERS]);
+});
+
+test('a finished game read from the feed moves only the players it shows playing', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const save = (externalId: string, participantType: 'team' | 'player', metadata: Record<string, unknown>) =>
+    repositories.participants.upsertByExternalId({ externalId, displayName: externalId, participantType, sport: 'NFL', league: 'NFL', metadata });
+  await save(SAINTS, 'team', {});
+  await save(CARDINALS, 'team', {});
+  const left = { team_external_id: COMMANDERS, game_team: { team: COMMANDERS, since: '2026-12-20T18:00:00.000Z', left: [SAINTS] } };
+  await save(PLAYER, 'player', left);
+  await save('SAT_OUT_1_NFL', 'player', left);
+  await save('PROP_ONLY_1_NFL', 'player', left);
+  const market = (oddID: string, statEntityID: string, score: number) => ({ oddID, statEntityID, scoringSupported: true, score });
+  const finished = {
+    eventID: 'final', sportID: 'FOOTBALL', leagueID: 'NFL',
+    status: { startsAt: '2026-12-27T21:05:00.000Z', started: true, ended: true, finalized: true },
+    teams: { home: { teamID: SAINTS, names: { long: 'New Orleans Saints' } }, away: { teamID: CARDINALS, names: { long: 'Arizona Cardinals' } } },
+    players: Object.fromEntries([PLAYER, 'SAT_OUT_1_NFL', 'PROP_ONLY_1_NFL'].map((playerID) => [playerID, { playerID, teamID: SAINTS, name: playerID }])),
+    results: { game: { [PLAYER]: { defense_combinedTackles: 1 }, SAT_OUT_1_NFL: { defense_combinedTackles: 0 } } },
+    odds: {
+      'points-home-game-ml-home': market('points-home-game-ml-home', 'home', 24),
+      'points-away-game-ml-away': market('points-away-game-ml-away', 'away', 17),
+      ...Object.fromEntries([['PROP_ONLY_1_NFL', 1], ['SAT_OUT_1_NFL', 0]].map(([id, score]) => {
+        const oddID = `defense_combinedTackles-${id}-game-ou-over`;
+        return [oddID, { ...market(oddID, String(id), Number(score)), playerID: id }];
+      })),
+    },
+  };
+  await ingestLeague('NFL', 'test-key', repositories, {
+    snapshotAt: '2026-12-28T08:00:00.000Z',
+    sleep: async () => undefined,
+    logger: { warn() {}, info() {} },
+    fetchImpl: (async (url: string | URL | Request) =>
+      new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? [finished] : [] }), { status: 200 })) as typeof fetch,
+  });
+  const teamOf = async (id: string) => ((await repositories.participants.findByExternalId(id))?.metadata as Record<string, unknown>)['team_external_id'];
+  assert.equal(await teamOf(PLAYER), SAINTS);
+  assert.equal(await teamOf('PROP_ONLY_1_NFL'), SAINTS, 'a graded prop is enough');
+  assert.equal(await teamOf('SAT_OUT_1_NFL'), COMMANDERS);
+});

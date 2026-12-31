@@ -7,6 +7,7 @@ import type {
   SGOResolvedTeam,
 } from './sgo-fetcher.js';
 import { deriveDisplayNameFromProviderId } from './sgo-fetcher.js';
+import { playerTeamAfter } from './player-team.js';
 import { catalogSportId, hasOnePersonSides } from './sgo-leagues.js';
 
 function toEasternDate(utcIso: string): string {
@@ -81,6 +82,8 @@ export interface ResolveEntityOptions {
   signal?: AbortSignal | undefined;
   /** Share between calls to load each sport's teams once. */
   teamCache?: Map<string, ParticipantRow[]>;
+  /** Feed ids of the players these finished games show playing. Only they prove a team. */
+  playedIds?: ReadonlySet<string>;
   /** Total per-call attempt count for participant/event-participant upserts. Overrides env. 1 = no retry. */
   upsertAttempts?: number;
 }
@@ -241,6 +244,15 @@ export async function resolveSgoEntities(
     // Players are independent within an event, so they are saved in batches with bounded
     // concurrency. Each batch saves its players before it links them to the event.
     const players = [...playerMap.values()];
+    const gameTeamIds = [event.teams.home?.teamId, event.teams.away?.teamId];
+    const seenAt = options.snapshotAt ?? new Date().toISOString();
+    const teamFrom = (teamId: string, playerId: string) => (stored: Record<string, unknown> | null) =>
+      playerTeamAfter(stored, {
+        teamId,
+        gameAt: startsAt,
+        seenAt,
+        played: (options.playedIds?.has(playerId) ?? false) && gameTeamIds.includes(teamId),
+      });
     const batches: SGOResolvedPlayer[][] = [];
     for (let i = 0; i < players.length; i += ENTITY_BATCH_SIZE) {
       batches.push(players.slice(i, i + ENTITY_BATCH_SIZE));
@@ -270,11 +282,12 @@ export async function resolveSgoEntities(
               participantType: 'player' as const,
               sport: sportId,
               league: event.leagueKey ?? null,
-              metadata: {
-                // Send only what the game feed says. A null here would erase a stored value.
-                // A fighter's `teamId` is their own side of the bout, not a team.
-                ...(player.teamId && !onePersonSides ? { team_external_id: player.teamId } : {}),
-              },
+              // Send only what the game feed says. A null here would erase a stored value.
+              metadata: {},
+              // A fighter's `teamId` is their own side of the bout, not a team.
+              ...(player.teamId && !onePersonSides
+                ? { metadataFromStored: teamFrom(player.teamId, player.playerId) }
+                : {}),
             })),
           ),
         retry,

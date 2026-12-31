@@ -940,6 +940,12 @@ export interface ParticipantUpsertInput {
   league?: string | null | undefined;
   metadata: Record<string, unknown>;
   /**
+   * For values that depend on what is stored: called with the stored metadata, or null for a new
+   * participant, each time the row is merged. What it returns is saved on top of `metadata`.
+   * Not for use with `expectedMetadata`.
+   */
+  metadataFromStored?: ((stored: Record<string, unknown> | null) => Record<string, unknown>) | undefined;
+  /**
    * True when the caller made `displayName` up (for example from a provider id) because
    * its source gave no name. A stored name is then kept; a new participant still gets it.
    */
