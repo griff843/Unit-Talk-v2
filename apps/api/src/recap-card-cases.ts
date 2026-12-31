@@ -1011,9 +1011,9 @@ const wonProp = (metadata: Record<string, unknown> = {}): PickInput => ({
   stakeUnits: 5,
   metadata: { thumbnailUrl: PHOTO_URL, thumbnailVerified: true, ...metadata },
 });
-/** Heads are drawn in a circle; the best play's photo is the one image 740 wide. */
+/** Heads are drawn in a circle; the best play's photo is the one at x 88. */
 const heads = (svg: string): number => svg.split('clip-path="url(#head)"').length - 1;
-const playerBehind = (svg: string): boolean => /<image [^>]*width="740"/u.test(svg);
+const playerBehind = (svg: string): boolean => /<image [^>]*x="88" [^>]*width="600"/u.test(svg);
 
 test('recap cards: a prop shows its player, and the best winning play is behind the figures', async () => {
   const out = await withPhotos([...december16(), wonProp(), wonProp()]);
@@ -1037,9 +1037,10 @@ test('recap cards: a summary has the best play of all cappers behind it, and eac
   assert.deepEqual(daily.svgs.map(heads), [0, 0, 0]);
   // Bob's only pick fills Bob's card, with the player large.
   assert.deepEqual(
-    daily.svgs.map((svg) => svg.includes('width="600" height="450"')),
+    daily.svgs.map((svg) => svg.includes('x="600" y="95" width="600" height="450"')),
     [false, true, false],
   );
+  assert.ok(daily.svgs[1]!.includes('x="1096" y="28"'), "with the league's logo");
   const weekly = await withPhotos([...december16(), wonProp()], { period: 'weekly' });
   assert.deepEqual(weekly.svgs.map(playerBehind), [true]);
 });

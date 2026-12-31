@@ -38,8 +38,9 @@ export type HeadshotResolution = { url: string | null; reason: 'confirmed' | 'am
 interface Candidate extends PlayerIdentity { name: string; url: string | null; identities?: PlayerIdentity[] }
 
 /** Punctuation joins initials/apostrophes; suffixes remain part of the identity.
- * Jr/Junior and Sr/Senior are equivalent on BOTH sides. Missing/different
- * suffixes are refused rather than guessing a family member's identity. */
+ * Jr/Junior and Sr/Senior are equivalent on BOTH sides. Different suffixes are
+ * refused rather than guessing a family member's identity; a missing one needs
+ * the same team on both sides (`suffixMatch`). */
 export function normalizePlayerName(name: string): string {
   return name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[‐‑‒–—-]/g, ' ').replace(/[.'’ʼ]/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -137,6 +138,23 @@ function teamAgrees(expected: PlayerIdentity, actual: PlayerIdentity): boolean {
   return false;
 }
 
+const SUFFIX = / (?:jr|sr|ii|iii|iv|v)$/;
+/** One source may say "Darius Acuff" and the other "Darius Acuff Jr.". That is the same player only
+ * when one side has no suffix, both sides name the same team, and that team has no other player of the name. */
+function suffixMatch(expected: string, identity: PlayerIdentity, candidates: Candidate[]): HeadshotResolution {
+  const base = expected.replace(SUFFIX, '');
+  const sameBase = candidates.filter(({ name }) => normalizePlayerName(name).replace(SUFFIX, '') === base && base.includes(' '));
+  const onTeam = sameBase.filter(candidate => [candidate, ...(candidate.identities ?? [])].every(actual =>
+    teamAgrees(identity, actual) && (!identity.league || !actual.league || normalizePlayerName(identity.league) === normalizePlayerName(actual.league)) &&
+    (!identity.teamAbbrev || !actual.teamAbbrev || normalizePlayerName(identity.teamAbbrev) === normalizePlayerName(actual.teamAbbrev))));
+  const only = onTeam.length === 1 ? onTeam[0]! : null;
+  const named = only && [only, ...(only.identities ?? [])].some(actual => actual.teamId || actual.teamName || actual.teamNickname);
+  const oneSided = only && (expected === base) !== (normalizePlayerName(only.name) === base);
+  return identity.teamId && only?.url && named && oneSided
+    ? { url: only.url, reason: 'confirmed' }
+    : { url: null, reason: 'identity-mismatch' };
+}
+
 function uniqueMatch(name: string, identity: PlayerIdentity, candidates: Candidate[]): HeadshotResolution {
   const expected = normalizePlayerName(name);
   const matches = candidates.filter(candidate => expected && normalizePlayerName(candidate.name) === expected &&
@@ -144,7 +162,7 @@ function uniqueMatch(name: string, identity: PlayerIdentity, candidates: Candida
       teamAgrees(identity, actual) && (['teamAbbrev', 'league'] as const).every(key =>
         !identity[key] || !actual[key] || normalizePlayerName(identity[key]) === normalizePlayerName(actual[key]))));
   if (matches.length > 1) return { url: null, reason: 'ambiguous' };
-  if (!matches.length) return { url: null, reason: 'identity-mismatch' };
+  if (!matches.length) return suffixMatch(expected, identity, candidates);
   return matches[0]!.url ? { url: matches[0]!.url, reason: 'confirmed' } : { url: null, reason: 'unresolved' };
 }
 
