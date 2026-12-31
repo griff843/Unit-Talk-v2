@@ -9,6 +9,13 @@ import type { CatalogBaseline, CatalogParticipant } from './types.js';
 export const BATCH_SIZE = 200;
 /** Rosters move daily, so older provider data must be pulled again rather than imported. */
 export const MAX_DATA_AGE_HOURS = 24;
+/**
+ * The live collector adds and moves a few players while a plan waits for its review. Those keep what
+ * is stored now. More than this many means something else changed the catalog, so nothing is written.
+ */
+export const MAX_SKIPPED = 50;
+const CREATED_SINCE = 'it was created by something else';
+const CHANGED_SINCE = 'its team or details changed';
 
 type Participants = Pick<ParticipantRepository, 'listByExternalIds' | 'upsertManyByExternalId'>;
 type Metadata = Record<string, unknown>;
@@ -20,6 +27,8 @@ export interface JournalRow {
   /** The owned keys as they were stored. A key that was absent is absent here. */
   before: Metadata | null;
   after: Metadata;
+  /** Set when the import writes details but no team: the team those details belong to. */
+  detailsOfTeam?: unknown;
 }
 
 export interface Journal {
@@ -32,6 +41,8 @@ export interface ImportResult {
   planId: string;
   written: number;
   alreadyApplied: number;
+  /** Planned players left as stored, because they were added or changed after the plan was made. */
+  skipped: Array<{ externalId: string; reason: string }>;
   journal: string | null;
 }
 
@@ -48,7 +59,9 @@ export interface ImportOptions {
 
 /**
  * Apply one reviewed plan through the existing participant upsert. Every row is checked before
- * the first write and again as it is written, and any failure puts back what was written. Rows already in their planned state are skipped, so a repeat run writes nothing. A
+ * the first write and again as it is written, and any failure puts back what was written. A player
+ * someone else added or changed since the plan is left alone and reported, up to MAX_SKIPPED of them.
+ * Rows already in their planned state are not written again, so a repeat run writes nothing. A
  * resumed import carries the earlier run's undo rows over, so one journal undoes the whole plan.
  */
 export async function importPlan(options: ImportOptions): Promise<ImportResult> {
@@ -67,21 +80,26 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const planned = new Map(options.baseline.participants.map((row) => [row.id, row]));
   const problems = await unknownTeams(participants, inputs);
   const pending: PlannedChange[] = [];
+  const applied: string[] = [];
+  const skipped: ImportResult['skipped'] = [];
   for (const change of plan.changes) {
     const row = stored.get(change.input.externalId) ?? null;
     const reason = stateOf(change, row, change.participantId ? planned.get(change.participantId) : undefined);
     if (reason === 'pending') pending.push(change);
-    else if (reason !== 'applied') problems.push(`${change.input.externalId}: ${reason}`);
+    else if (reason === 'applied') applied.push(change.input.externalId);
+    else if (reason === CREATED_SINCE || reason === CHANGED_SINCE) skipped.push({ externalId: change.input.externalId, reason });
+    else problems.push(`${change.input.externalId}: ${reason}`);
   }
+  if (skipped.length > MAX_SKIPPED) problems.push(...skipped.map((entry) => `${entry.externalId}: ${entry.reason}`));
   if (problems.length > 0) {
     throw new Error(`refused: the catalog changed after the plan was made. Export and plan again\n- ${problems.slice(0, 10).join('\n- ')}${problems.length > 10 ? `\n- ${problems.length - 10} more` : ''}`);
   }
-  const alreadyApplied = plan.changes.length - pending.length;
+  const alreadyApplied = applied.length;
   const waiting = new Set(pending.map((change) => change.input.externalId));
-  const applied = plan.changes.map((change) => change.input.externalId).filter((id) => !waiting.has(id));
+  const left = new Set(skipped.map((entry) => entry.externalId));
   const earlier = earlierJournals(options.journalDir, plan.planId);
   if (pending.length === 0) {
-    return { planId: plan.planId, written: 0, alreadyApplied, journal: earlier[0]?.file ?? null };
+    return { planId: plan.planId, written: 0, alreadyApplied, skipped, journal: earlier[0]?.file ?? null };
   }
   // Every journal covers its whole plan, so only the newest counts. An older one can belong to an
   // import that was rolled back, and the rows may have changed since.
@@ -96,16 +114,11 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const journal: Journal = {
     planId: plan.planId,
     startedAt: now.toISOString(),
-    rows: plan.changes.map((change) => {
+    rows: plan.changes.filter((change) => !left.has(change.input.externalId)).map((change) => {
       const carried = waiting.has(change.input.externalId) ? undefined : recorded.get(change.input.externalId);
       if (carried) return carried;
       const row = stored.get(change.input.externalId);
-      return {
-        externalId: change.input.externalId,
-        id: row?.id ?? null,
-        before: row ? owned(row.metadata as Metadata, change.input) : null,
-        after: change.input.metadata,
-      };
+      return journalRow(change.input, row ? { id: row.id, metadata: row.metadata as Metadata } : null);
     }),
   };
   // On disk before the first write, so a crash can still be undone.
@@ -149,7 +162,7 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
       { cause: error },
     );
   }
-  return { planId: plan.planId, written: pending.length, alreadyApplied, journal: file };
+  return { planId: plan.planId, written: pending.length, alreadyApplied, skipped, journal: file };
 }
 
 export interface RollbackResult {
@@ -242,22 +255,31 @@ async function load(participants: Participants, inputs: ParticipantUpsertInput[]
 function stateOf(change: PlannedChange, row: ParticipantRow | null, planned: CatalogParticipant | undefined): string {
   const { input } = change;
   if (!row) return change.participantId === null ? 'pending' : 'the participant is gone';
-  if (row.participant_type !== input.participantType || row.sport !== input.sport || row.display_name !== input.displayName) {
+  const metadata = (row.metadata ?? {}) as Metadata;
+  if (metadata.proofIssue != null) return 'it is a proof fixture';
+  const renamed = row.display_name !== input.displayName;
+  if (row.participant_type !== input.participantType || row.sport !== input.sport || (renamed && change.participantId !== null)) {
     return 'its name, sport or type changed';
   }
   if (change.participantId !== null && row.id !== change.participantId) return 'its id changed';
-  const metadata = (row.metadata ?? {}) as Metadata;
-  if (metadata.proofIssue != null) return 'it is a proof fixture';
-  if (hashOf(owned(metadata, input)) === hashOf(input.metadata)) return 'applied';
-  if (change.participantId === null) return 'it was created by something else';
+  if (!renamed && hashOf(owned(metadata, input)) === hashOf(input.metadata)) return 'applied';
+  if (change.participantId === null) return CREATED_SINCE;
   return planned && hashOf(reliedOn(metadata, input)) === hashOf(reliedOn(planned.metadata ?? {}, input))
     ? 'pending'
-    : 'its team or details changed';
+    : CHANGED_SINCE;
 }
 
 /** The keys an import writes, as a row stores them now. */
 export const owned = (metadata: Metadata, input: ParticipantUpsertInput): Metadata =>
   Object.fromEntries(Object.keys(input.metadata).flatMap((key) => (key in metadata ? [[key, metadata[key]]] : [])));
+
+export const journalRow = (input: ParticipantUpsertInput, row: { id: string; metadata: Metadata } | null): JournalRow => ({
+  externalId: input.externalId,
+  id: row?.id ?? null,
+  before: row ? owned(row.metadata, input) : null,
+  after: input.metadata,
+  ...(row && !('team_external_id' in input.metadata) ? { detailsOfTeam: row.metadata.team_external_id ?? null } : {}),
+});
 
 /** What must not have changed since the plan. A jersey number is only right on the planned team. */
 const reliedOn = (metadata: Metadata, input: ParticipantUpsertInput): Metadata => ({
