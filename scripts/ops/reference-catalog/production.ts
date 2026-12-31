@@ -65,6 +65,27 @@ export async function exportProductionBaseline(client: UnitTalkSupabaseClient, n
   };
 }
 
+/** Which of these participants the collector has linked to a game on or after `since` (a date). */
+export async function playedSince(client: UnitTalkSupabaseClient, participantIds: string[], since: string): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  // One id at a time: a group of regulars has more games than one page returns.
+  for (let i = 0; i < participantIds.length; i += WRITE_GROUP) {
+    await Promise.all(
+      participantIds.slice(i, i + WRITE_GROUP).map(async (id) => {
+        const { data, error } = await client
+          .from('event_participants')
+          .select('participant_id,events!inner(event_date)')
+          .eq('participant_id', id)
+          .gte('events.event_date', since)
+          .limit(1);
+        if (error) throw new Error(`could not read recent games: ${error.message}`);
+        if ((data ?? []).length > 0) found.add(id);
+      }),
+    );
+  }
+  return found;
+}
+
 function loadOf(leagues: string): { sports: string[]; maxChanges: number } {
   const maxChanges = Object.hasOwn(PRODUCTION_LOADS, leagues) ? PRODUCTION_LOADS[leagues] : undefined;
   if (maxChanges === undefined) throw new Error(`refused for production: ${leagues} is not one of ${Object.keys(PRODUCTION_LOADS).join(' | ')}`);

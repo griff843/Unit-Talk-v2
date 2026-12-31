@@ -135,13 +135,19 @@ read is spent on a plan that is held. Import and undo need the same choice as th
 3. `import` with that run's number and plan id applies exactly that plan, within 24 hours. It refuses
    an incomplete league, a held change or another league. Players the collector added or moved since
    the plan keep what it stored and are listed under `skipped`; the next plan picks them up. Over 50 of
-   them need a new plan. A plan stays valid when this code changes, as long as its id still matches.
+   them need a new plan. A player the collector moves again right after the write is listed under
+   `overwritten` and keeps the collector's team: SGO's game feed can disagree with its rosters.
+   A player whose team would change but who is in a game from 14 days before the read onward keeps the
+   stored team and is listed too: SGO's rosters can lag weeks behind a trade, and its game feed can be
+   wrong as well, so a person settles those.
+   A plan stays valid when this code changes, as long as its id still matches.
 4. `undo` takes the same run number and plan id, and needs nothing from the import run. It restores
    the details that import changed and leaves any row changed since. It never deletes a player the
    import added; that is the owner's decision. Run it only for a plan that was imported.
 
 If an import fails, it undoes itself the same way. If that is cut off too, start `undo`; repeating it
-is safe. Then run `plan` again rather than resuming. The repository is public, so the plan is kept
+is safe. Either way the same plan can be imported again within its 24 hours: the new players it left
+behind are recognized. The repository is public, so the plan is kept
 encrypted with the database key, for 90 days, and account limits are masked in the log. Changing that
 key makes it unreadable. `production.ts` holds the refusals.
 

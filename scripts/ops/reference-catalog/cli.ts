@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { resolveSgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
 import { SgoUsageBudget } from '../../../apps/ingestor/src/sgo-usage-budget.js';
+import { createDatabaseClientFromConnection } from '../../../packages/db/src/client.js';
 import { DatabaseParticipantRepository } from '../../../packages/db/src/runtime-repositories.js';
 import { markDisposableDatabase, openDisposableDatabase } from './disposable-db.js';
 import { estimatePull } from './estimate.js';
@@ -11,7 +12,7 @@ import { createFileBudgetStore } from './file-budget-store.js';
 import { importPlan, rollbackImport, type Journal } from './importer.js';
 import { planReferenceCatalog, projectPlan, type CatalogPlan } from './planner.js';
 import { renderReport } from './report.js';
-import { checkProductionPlan, checkUndoLeagues, exportProductionBaseline, journalFromPlan, productionClient, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
+import { checkProductionPlan, checkUndoLeagues, exportProductionBaseline, journalFromPlan, playedSince, productionClient, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
 import { checkIsolatedEnvironment, loadSnapshot, pullReferenceSnapshot } from './sgo-reference-source.js';
 import { SGO_LEAGUE_BY_SPORT, type CatalogBaseline } from './types.js';
 
@@ -156,6 +157,7 @@ async function main() {
       expectedPlanId: need('expect'),
       participants: new DatabaseParticipantRepository(db.connection),
       rollback: (journal) => rollbackImport(db, journal),
+      playedSince: (ids, since) => playedSince(createDatabaseClientFromConnection(db.connection), ids, since),
       journalDir: need('journal'),
     });
     console.log(JSON.stringify(result, null, 2));
@@ -188,6 +190,7 @@ async function main() {
       expectedPlanId: need('expect'),
       participants: new DatabaseParticipantRepository(connection),
       rollback: (journal) => rollbackProduction(client, journal),
+      playedSince: (ids, since) => playedSince(client, ids, since),
       journalDir: need('journal'),
     });
     console.log(JSON.stringify(result, null, 2));

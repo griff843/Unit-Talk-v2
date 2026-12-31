@@ -16,6 +16,16 @@ export const MAX_DATA_AGE_HOURS = 24;
 export const MAX_SKIPPED = 50;
 const CREATED_SINCE = 'it was created by something else';
 const CHANGED_SINCE = 'its team or details changed';
+/**
+ * SGO's rosters can lag weeks behind a trade: on 2026-12-31 they still named the old team of players
+ * who had moved in December and played for the new one. So a recent game outranks them.
+ */
+const PLAYED_RECENTLY = 'a recent game has this player on the stored team, so a person decides';
+/** How far before the roster read a game counts as recent. Games already scheduled count too. */
+export const RECENT_GAME_DAYS = 14;
+const SINCE: ReadonlySet<string> = new Set([CREATED_SINCE, CHANGED_SINCE]);
+const MAY_DIFFER: ReadonlySet<string> = new Set(['pending', ...SINCE]);
+const WRITE_ATTEMPTS = 3;
 
 type Participants = Pick<ParticipantRepository, 'listByExternalIds' | 'upsertManyByExternalId'>;
 type Metadata = Record<string, unknown>;
@@ -43,6 +53,8 @@ export interface ImportResult {
   alreadyApplied: number;
   /** Planned players left as stored, because they were added or changed after the plan was made. */
   skipped: Array<{ externalId: string; reason: string }>;
+  /** Written, then moved to another team by someone else before the final check. Left that way. */
+  overwritten: string[];
   journal: string | null;
 }
 
@@ -53,6 +65,8 @@ export interface ImportOptions {
   expectedPlanId: string;
   participants: Participants;
   rollback: (journal: Journal) => RollbackResult | Promise<RollbackResult>;
+  /** Which of these participants are in a game on or after `since`. */
+  playedSince: (participantIds: string[], since: string) => Promise<ReadonlySet<string>>;
   journalDir: string;
   now?: Date;
 }
@@ -60,7 +74,8 @@ export interface ImportOptions {
 /**
  * Apply one reviewed plan through the existing participant upsert. Every row is checked before
  * the first write and again as it is written, and any failure puts back what was written. A player
- * someone else added or changed since the plan is left alone and reported, up to MAX_SKIPPED of them.
+ * someone else added or changed since the plan, or moved again right after it was written, is left
+ * alone and reported, up to MAX_SKIPPED of them.
  * Rows already in their planned state are not written again, so a repeat run writes nothing. A
  * resumed import carries the earlier run's undo rows over, so one journal undoes the whole plan.
  */
@@ -79,15 +94,20 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const stored = await load(participants, inputs);
   const planned = new Map(options.baseline.participants.map((row) => [row.id, row]));
   const problems = await unknownTeams(participants, inputs);
+  const moving = plan.changes.filter((change) => change.kind === 'transfer').flatMap((change) => change.participantId ?? []);
+  const since = new Date(Date.parse(plan.observedAt) - RECENT_GAME_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const inGames = await options.playedSince(moving, since);
   const pending: PlannedChange[] = [];
   const applied: string[] = [];
   const skipped: ImportResult['skipped'] = [];
   for (const change of plan.changes) {
     const row = stored.get(change.input.externalId) ?? null;
     const reason = stateOf(change, row, change.participantId ? planned.get(change.participantId) : undefined);
-    if (reason === 'pending') pending.push(change);
+    if (reason === 'pending' && change.kind === 'transfer' && inGames.has(change.participantId ?? '')) {
+      skipped.push({ externalId: change.input.externalId, reason: PLAYED_RECENTLY });
+    } else if (reason === 'pending') pending.push(change);
     else if (reason === 'applied') applied.push(change.input.externalId);
-    else if (reason === CREATED_SINCE || reason === CHANGED_SINCE) skipped.push({ externalId: change.input.externalId, reason });
+    else if (SINCE.has(reason)) skipped.push({ externalId: change.input.externalId, reason });
     else problems.push(`${change.input.externalId}: ${reason}`);
   }
   if (skipped.length > MAX_SKIPPED) problems.push(...skipped.map((entry) => `${entry.externalId}: ${entry.reason}`));
@@ -99,12 +119,14 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const left = new Set(skipped.map((entry) => entry.externalId));
   const earlier = earlierJournals(options.journalDir, plan.planId);
   if (pending.length === 0) {
-    return { planId: plan.planId, written: 0, alreadyApplied, skipped, journal: earlier[0]?.file ?? null };
+    return { planId: plan.planId, written: 0, alreadyApplied, skipped, overwritten: [], journal: earlier[0]?.file ?? null };
   }
   // Every journal covers its whole plan, so only the newest counts. An older one can belong to an
   // import that was rolled back, and the rows may have changed since.
   const recorded = new Map(earlier[0]?.journal.rows.map((row) => [row.externalId, row]));
-  const unrecorded = applied.filter((id) => !recorded.has(id));
+  // A player this plan created needs no record: its undo row is the same without one.
+  const created = new Set(plan.changes.filter((change) => change.participantId === null).map((change) => change.input.externalId));
+  const unrecorded = applied.filter((id) => !recorded.has(id) && !created.has(id));
   if (unrecorded.length > 0) {
     throw new Error(
       `refused: ${unrecorded.length} rows are already in their planned state, but no journal in ${options.journalDir} can undo them. Use the first run's --journal folder, or export and plan again`,
@@ -117,7 +139,7 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
     rows: plan.changes.filter((change) => !left.has(change.input.externalId)).map((change) => {
       const carried = waiting.has(change.input.externalId) ? undefined : recorded.get(change.input.externalId);
       if (carried) return carried;
-      const row = stored.get(change.input.externalId);
+      const row = created.has(change.input.externalId) ? undefined : stored.get(change.input.externalId);
       return journalRow(change.input, row ? { id: row.id, metadata: row.metadata as Metadata } : null);
     }),
   };
@@ -129,25 +151,56 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   fs.fsyncSync(handle);
   fs.closeSync(handle);
 
+  const written: PlannedChange[] = [];
+  const overwritten: string[] = [];
   try {
+    // Thousands of rows take a minute, and the collector keeps writing meanwhile. So each batch is
+    // read again just before its write, and once more if a player still moved in between.
     for (let i = 0; i < pending.length; i += BATCH_SIZE) {
-      await participants.upsertManyByExternalId(
-        pending.slice(i, i + BATCH_SIZE).map(({ input }) => {
-          const row = stored.get(input.externalId);
-          // The collector may move a player between the check above and this write.
-          return { ...input, expectedMetadata: row ? reliedOn(row.metadata as Metadata, input) : null };
-        }),
-      );
+      const batch = pending.slice(i, i + BATCH_SIZE);
+      for (let attempt = 1; ; attempt += 1) {
+        const fresh = await load(participants, batch.map((change) => change.input));
+        const states = batch.map((change) => {
+          const row = fresh.get(change.input.externalId) ?? null;
+          return { change, row, state: stateOf(change, row, change.participantId ? planned.get(change.participantId) : undefined) };
+        });
+        const due = states.filter((entry) => entry.state === 'pending');
+        // Only an earlier attempt of this batch can have applied a row that was pending above.
+        const bad = states.find((entry) => !MAY_DIFFER.has(entry.state) && !(entry.state === 'applied' && attempt > 1));
+        if (bad) throw new Error(`${bad.change.input.externalId}: ${bad.state === 'applied' ? 'something else made the same change' : bad.state}`);
+        for (const { change, row } of due) if (row) stored.set(change.input.externalId, row);
+        try {
+          if (due.length > 0) {
+            await participants.upsertManyByExternalId(
+              due.map(({ change, row }) => ({ ...change.input, expectedMetadata: row ? reliedOn(row.metadata as Metadata, change.input) : null })),
+            );
+          }
+        } catch (error) {
+          if (attempt < WRITE_ATTEMPTS && error instanceof Error && error.message.includes('was not written: it changed')) continue;
+          throw error;
+        }
+        written.push(...states.filter((entry) => !SINCE.has(entry.state)).map((entry) => entry.change));
+        skipped.push(...states.filter((entry) => SINCE.has(entry.state)).map((entry) => ({ externalId: entry.change.input.externalId, reason: entry.state })));
+        break;
+      }
+      if (skipped.length > MAX_SKIPPED) throw new Error(`more than ${MAX_SKIPPED} players changed during the import`);
     }
-    const after = await load(participants, pending.map((change) => change.input));
-    const wrong = pending.flatMap((change) => {
+    const after = await load(participants, written.map((change) => change.input));
+    const wrong = written.flatMap((change) => {
       const row = after.get(change.input.externalId) ?? null;
       const before = stored.get(change.input.externalId);
-      if (stateOf(change, row, undefined) !== 'applied') return [`${change.input.externalId}: not in its planned state`];
+      if (stateOf(change, row, undefined) !== 'applied') {
+        // SGO's game feed can name another team than its roster, and the collector stores that one.
+        const team = ((row?.metadata ?? {}) as Metadata).team_external_id;
+        const wanted = change.input.metadata.team_external_id ?? (before?.metadata as Metadata | undefined)?.team_external_id;
+        if (typeof team !== 'string' || team === wanted) return [`${change.input.externalId}: not in its planned state`];
+        overwritten.push(change.input.externalId);
+      }
       if (before && row?.id !== before.id) return [`${change.input.externalId}: its id changed`];
       const lost = Object.keys((before?.metadata ?? {}) as Metadata).filter((key) => !(key in (row?.metadata as Metadata)));
       return lost.length > 0 ? [`${change.input.externalId}: lost ${lost.join(', ')}`] : [];
     });
+    if (skipped.length + overwritten.length > MAX_SKIPPED) wrong.push(`more than ${MAX_SKIPPED} players changed during the import`);
     if (wrong.length > 0) throw new Error(`the written rows did not check out\n- ${wrong.slice(0, 10).join('\n- ')}`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -162,7 +215,7 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
       { cause: error },
     );
   }
-  return { planId: plan.planId, written: pending.length, alreadyApplied, skipped, journal: file };
+  return { planId: plan.planId, written: written.length, alreadyApplied, skipped, overwritten, journal: file };
 }
 
 export interface RollbackResult {

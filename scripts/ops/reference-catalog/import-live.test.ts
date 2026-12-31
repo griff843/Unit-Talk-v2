@@ -146,6 +146,7 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
         baseline: JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof importPlan>[0]['baseline'],
         plan, expectedPlanId: plan.planId, participants: crashing, journalDir: path.join(dir, 'journal'),
         rollback: () => { throw new Error('process died'); },
+        playedSince: async () => new Set(),
       }),
       /could not be undone/,
     );
@@ -161,6 +162,86 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
     assert.deepEqual(rollbackImport(db, journal), { restored: 0, removed: 0, kept: [] });
     assert.equal(picture(db), settled);
   } finally {
+    await refresh.close();
+  }
+});
+
+test('an import finishes while a collector keeps writing older teams, and finishes again after an undo', { skip }, async () => {
+  const db = await openDisposableDatabase(process.env);
+  const dir = tempDir('import-busy');
+  const refresh = await startRefresh(db, dir);
+  try {
+    assert.equal((await refresh.pull()).code, 0);
+    const plan = await refresh.plan('plan');
+    const { participants } = JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof importPlan>[0]['baseline'];
+    const teamBefore = new Map(participants.map((row) => [row.external_id, row.metadata?.team_external_id]));
+    const transfers = plan.changes.filter((change) => change.kind === 'transfer').map((change) => change.input);
+    const created = plan.changes.filter((change) => change.kind === 'new-player').map((change) => change.input);
+    const moved = plan.changes.find((change) => change.kind === 'detail-fill')?.input as (typeof created)[number];
+    const seen = (input: (typeof created)[number], team: unknown) => ({ externalId: input.externalId, displayName: input.displayName, participantType: 'player' as const, sport: input.sport, league: input.league, metadata: { team_external_id: team as string } });
+    const elsewhere = (input: (typeof created)[number]) => transfers.map((entry) => entry.metadata.team_external_id).find((team) => team !== input.metadata.team_external_id);
+    // What the live collector does: SGO's game feed names the old team, and new players turn up in games.
+    const kept = transfers.slice(0, 2);
+    const arrived = [created[0], created.at(-1)].map((input) => input as (typeof created)[number]);
+    const games = [
+      ...kept.map((input) => seen(input, teamBefore.get(input.externalId))),
+      ...arrived.map((input) => seen(input, elsewhere(input))),
+      seen(moved, elsewhere(moved)),
+    ];
+    let running = true;
+    let rounds = 0;
+    const collector = (async () => {
+      while (running) {
+        await refresh.participants.upsertManyByExternalId(games);
+        rounds += 1;
+      }
+    })();
+    const report = async (name: string) => {
+      const result = await refresh.import(name);
+      assert.equal(result.code, 0, result.output);
+      return JSON.parse(result.output) as { written: number; alreadyApplied: number; skipped: Array<{ externalId: string; reason: string }>; overwritten: string[] };
+    };
+    // Another transfer played for its stored team last week. An older game counts for nothing.
+    const [played, longAgo] = transfers.slice(2, 4) as [(typeof created)[number], (typeof created)[number]];
+    const day = (daysBack: number) => new Date(Date.parse(plan.observedAt) - daysBack * 86_400_000).toISOString().slice(0, 10);
+    for (const [input, date] of [[played, day(7)], [longAgo, day(40)]] as const) {
+      db.psql(`WITH e AS (INSERT INTO public.events (sport_id, event_name, event_date) VALUES ('${input.sport}', 'busy test', '${date}') RETURNING id)
+        INSERT INTO public.event_participants (event_id, participant_id, role) SELECT e.id, p.id, 'competitor' FROM e, public.participants p WHERE p.external_id = '${input.externalId}';`);
+    }
+    games.push(seen(played, teamBefore.get(played.externalId)));
+    const named = new Set(games.map((game) => game.externalId));
+    let first: Awaited<ReturnType<typeof report>>;
+    try {
+      first = await report('plan');
+    } finally {
+      running = false;
+      await collector;
+    }
+    assert.ok(rounds > 5, `the collector wrote ${rounds} times during the import`);
+    const others = [...first.skipped.map((entry) => entry.externalId), ...first.overwritten];
+    assert.match(first.skipped.find((entry) => entry.externalId === played.externalId)?.reason ?? '', /recent game/);
+    assert.ok(others.length > 0 && others.every((id) => named.has(id)), JSON.stringify(others));
+    const check = () => {
+      const now = new Map(db.exportBaseline().participants.map((row) => [row.external_id, row.metadata ?? {}]));
+      for (const game of games) assert.equal(now.get(game.externalId)?.team_external_id, game.metadata.team_external_id, `${game.externalId} keeps the collector's team`);
+      for (const { input } of plan.changes) {
+        if (named.has(input.externalId)) continue;
+        for (const [key, value] of Object.entries(input.metadata)) assert.deepEqual(now.get(input.externalId)?.[key], value, `${input.externalId} ${key}`);
+      }
+    };
+    check();
+
+    // A production undo leaves the new players. The same plan then finishes without the first journal.
+    const client = createDatabaseClientFromConnection(db.connection);
+    const undone = await rollbackProduction(client, journalFromPlan(JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof journalFromPlan>[0], plan, plan.planId));
+    assert.ok(undone.restored > 0 && undone.kept.every((id) => named.has(id)), JSON.stringify(undone.kept));
+    fs.rmSync(path.join(dir, 'journal'), { recursive: true });
+    const second = await report('plan');
+    assert.equal(second.written, undone.restored);
+    assert.ok(second.skipped.every((entry) => named.has(entry.externalId)));
+    check();
+  } finally {
+    db.psql("DELETE FROM public.events WHERE event_name = 'busy test';");
     await refresh.close();
   }
 });
