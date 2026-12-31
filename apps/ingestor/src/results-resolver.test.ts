@@ -443,6 +443,216 @@ test('WORK-2026121512: scores that disagree write no total, moneyline or margin'
   }
 });
 
+test("each team's points are saved with the team, and a team total that disagrees is held", async () => {
+  const teamTotal = (side: 'home' | 'away', score: number): Market => ({
+    ...teamScore('sp', side, score),
+    oddId: `points-${side}-game-ou-over`,
+    baseMarketKey: 'points-all-game-ou',
+  });
+  const right = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamTotal('home', 107), teamTotal('away', 106)])],
+    right.repositories,
+  );
+  assert.equal(await right.value('game_total_ou', 'team-home'), 107);
+  assert.equal(await right.value('game_total_ou', 'team-away'), 106);
+  assert.equal(await right.value('game_total_ou', null), 213);
+
+  const wrong = await storedGame();
+  const summary = await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamTotal('home', 101)])],
+    wrong.repositories,
+  );
+  assert.equal(summary.eventsWithConflictingScores, 1);
+  assert.equal(await wrong.value('game_total_ou', 'team-home'), undefined);
+});
+
+/** One part of a game as SGO sends it: each team's score under both team bets, and their sum. */
+const part = (period: string, home: number, away: number): Market[] =>
+  fullGame(home, away).map((market) => ({
+    ...market,
+    oddId: market.oddId.replace('-game-', `-${period}-`),
+    baseMarketKey: market.baseMarketKey.replace('-game-', `-${period}-`),
+  }));
+
+test('halves and quarters settle on their own scores', async () => {
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([
+      ...fullGame(107, 106),
+      ...part('1h', 50, 55), ...part('2h', 57, 51),
+      ...part('1q', 25, 25), ...part('4q', 30, 20),
+    ])],
+    repositories,
+  );
+  assert.equal(await value('1h_total_points', null), 105);
+  assert.equal(await value('1h_spread_margin', 'team-home'), -5);
+  assert.equal(await value('1h_spread_margin', 'team-away'), 5);
+  assert.equal(await value('1h_moneyline_win', 'team-home'), 0);
+  assert.equal(await value('1h_moneyline_win', 'team-away'), 1);
+  assert.equal(await value('2h_spread_margin', 'team-home'), 6);
+  assert.equal(await value('4q_total_points', null), 50);
+  assert.equal(await value('1q_moneyline_win', 'team-home'), 0.5);
+  assert.ok(Object.is(await value('1q_spread_margin', 'team-away'), 0));
+  assert.equal(await value('2q_total_points', null), undefined, 'a part SGO did not score');
+});
+
+test('after overtime the second half and fourth quarter are left for a person', async () => {
+  // 100-100 after four quarters, 110-104 after overtime.
+  const parts = [...part('1h', 50, 50), ...part('2h', 50, 50), ...part('4q', 25, 25)];
+  for (const regulationScore of [{ home: 100, away: 100 }, null]) {
+    const { repositories, value } = await storedGame();
+    await resolveAndInsertResults(
+      [{ ...finalResult([...fullGame(110, 104), ...parts]), regulationScore }],
+      repositories,
+    );
+    assert.equal(await value('1h_total_points', null), 100);
+    assert.equal(await value('2h_total_points', null), undefined);
+    assert.equal(await value('4q_total_points', null), undefined);
+  }
+  // Nothing shows whether there was overtime.
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(110, 104), ...part('4q', 25, 25)])],
+    repositories,
+  );
+  assert.equal(await value('4q_total_points', null), undefined);
+});
+
+test('a part whose scores are missing or disagree gets no result', async () => {
+  const cases: Record<string, Market[]> = {
+    'one side only': part('1h', 50, 55).filter((market) => market.providerSide !== 'away'),
+    'the total is not the sum': [...part('1h', 50, 55).slice(0, 4), part('1h', 50, 60)[4]!],
+    'more than the whole game': part('1h', 120, 55),
+  };
+  for (const [name, markets] of Object.entries(cases)) {
+    const { repositories, value } = await storedGame();
+    await resolveAndInsertResults([finalResult([...fullGame(107, 106), ...markets])], repositories);
+    assert.equal(await value('game_total_ou', null), 213, name);
+    assert.equal(await value('1h_total_points', null), undefined, name);
+    assert.equal(await value('1h_spread_margin', 'team-home'), undefined, name);
+  }
+  const { repositories, value } = await storedGame();
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(107, 106), teamScore('ml', 'home', 99), ...part('1h', 50, 55)])],
+    repositories,
+  );
+  assert.equal(await value('1h_total_points', null), undefined, 'the whole game is in doubt');
+});
+
+test('a stored result is reported as changed when later scores contradict it but cannot be stored', async () => {
+  const first = [...fullGame(107, 106), ...part('1h', 50, 55), ...part('2h', 57, 51)];
+  const spreadOnly = (period: string, home: number) => ({
+    ...teamScore('sp', 'home', home),
+    oddId: `points-home-${period}-sp-home`,
+    baseMarketKey: `points-all-${period}-sp`,
+  });
+  const cases: Array<[name: string, later: Market[], expected: Array<[string, string | null, number]>]> = [
+    // Only the first half's home spread score moves, from 50 to 56: that would be a win.
+    ['half', [...fullGame(107, 106), ...part('1h', 50, 55).filter((m) => m.oddId !== spreadOnly('1h', 0).oddId), spreadOnly('1h', 56), ...part('2h', 57, 51)],
+      [['1h_spread_margin', 'team-home', 1], ['1h_moneyline_win', 'team-home', 1], ['1h_total_points', null, 111]]],
+    ['whole game', [...fullGame(107, 106), teamScore('ml', 'home', 105), ...part('1h', 50, 55), ...part('2h', 57, 51)],
+      [['game_spread_margin', 'team-home', -1], ['game_moneyline_win', 'team-home', 0]]],
+  ];
+  for (const [name, later, expected] of cases) {
+    const { repositories, value, changeRecords } = await storedGame();
+    await resolveAndInsertResults([finalResult(first)], repositories);
+    assert.equal((await changeRecords()).length, 0);
+    const before = await value('1h_spread_margin', 'team-home');
+    await resolveAndInsertResults([finalResult(later)], repositories);
+    assert.equal(await value('1h_spread_margin', 'team-home'), before, 'the stored result is kept');
+    const [record] = await changeRecords();
+    const details = record?.details as { heldBecause: string; changes: Array<{ marketKey: string; participantId: string | null; reported: number }> };
+    assert.equal(details.heldBecause, 'conflicting_scores', name);
+    for (const [marketKey, participantId, reported] of expected) {
+      assert.ok(
+        details.changes.some((c) => c.marketKey === marketKey && c.participantId === participantId && c.reported === reported),
+        `${name}: ${marketKey} ${JSON.stringify(details.changes)}`,
+      );
+    }
+    await resolveAndInsertResults([finalResult(later)], repositories);
+    assert.equal((await changeRecords()).length, 1, 'recorded once');
+  }
+});
+
+test('overtime found later puts a stored second half and fourth quarter in doubt', async () => {
+  const parts = [...part('1h', 50, 50), ...part('2h', 50, 46), ...part('4q', 25, 21)];
+  const { repositories, value, changeRecords } = await storedGame();
+  await resolveAndInsertResults(
+    [{ ...finalResult([...fullGame(100, 96), ...parts]), regulationScore: { home: 100, away: 96 } }],
+    repositories,
+  );
+  assert.equal(await value('2h_spread_margin', 'team-home'), 4);
+  assert.equal((await changeRecords()).length, 0);
+
+  // The feed corrects the final score, not the parts: overtime went 4-10.
+  await resolveAndInsertResults(
+    [{ ...finalResult([...fullGame(104, 106), ...parts]), regulationScore: { home: 100, away: 96 } }],
+    repositories,
+  );
+  const [record] = await changeRecords();
+  const { changes } = record?.details as { changes: Array<{ marketKey: string; participantId: string | null; reported: number }> };
+  const reported = (key: string, team: string | null) =>
+    changes.filter((c) => c.marketKey === key && c.participantId === team).map((c) => c.reported).sort((a, b) => a - b);
+  assert.deepEqual(reported('2h_spread_margin', 'team-home'), [-2, 4]);
+  assert.deepEqual(reported('2h_moneyline_win', 'team-home'), [0, 1]);
+  assert.deepEqual(reported('4q_total_points', null), [46, 60]);
+  assert.deepEqual(reported('1h_total_points', null), [], 'the first half is not affected');
+});
+
+test('baseball: the first half is the first five innings, whichever name SGO uses', async () => {
+  for (const name of ['1ix5', '1h']) {
+    const { repositories, value } = await storedGame('MLB');
+    await resolveAndInsertResults(
+      [finalResult([...fullGame(6, 4), ...part(name, 3, 1), ...part('1ix3', 0, 1), ...part('1ix7', 4, 4)])],
+      repositories,
+    );
+    assert.equal(await value('f5_total_points', null), 4, name);
+    assert.equal(await value('1h_spread_margin', 'team-home'), 2, name);
+    assert.equal(await value('f3_moneyline_win', 'team-away'), 1, name);
+    assert.equal(await value('f7_moneyline_win', 'team-away'), 0.5, name);
+  }
+  const { repositories, value } = await storedGame('MLB');
+  await resolveAndInsertResults(
+    [finalResult([...fullGame(6, 4), ...part('1ix5', 3, 1), ...part('1h', 3, 2)])],
+    repositories,
+  );
+  assert.equal(await value('f5_total_points', null), undefined, 'the two names disagree');
+});
+
+test('hockey: the first period settles even when the final score is unproven', async () => {
+  const { repositories, value } = await storedGame('NHL');
+  await resolveAndInsertResults([finalResult([...fullGame(4, 3), ...part('1p', 1, 0)])], repositories);
+  assert.equal(await value('game_total_ou', null), undefined);
+  assert.equal(await value('1p_total_points', null), 1);
+  assert.equal(await value('1p_moneyline_win', 'team-home'), 1);
+});
+
+test("a pitcher's outs are also saved as innings", async () => {
+  const { repositories, value } = await storedGame('MLB');
+  const pitcher = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_PITCHER',
+    displayName: 'Invented Pitcher',
+    participantType: 'player',
+    sport: 'MLB',
+    league: 'MLB',
+    metadata: {},
+  });
+  await resolveAndInsertResults(
+    [finalResult([{
+      oddId: 'pitching_outs-INVENTED_PITCHER-game-ou-over',
+      baseMarketKey: 'pitching_outs-all-game-ou',
+      providerParticipantId: 'INVENTED_PITCHER',
+      providerSide: null,
+      score: 17,
+      scoringSupported: true,
+    }])],
+    repositories,
+  );
+  assert.equal(await value('player_pitching_outs_ou', pitcher.id), 17);
+  assert.equal(await value('player_pitching_innings_ou', pitcher.id), 5.67);
+});
+
 test('WORK-2026121512: period scores are never read as full-game scores', () => {
   const period = { ...teamScore('sp', 'home', 67), baseMarketKey: 'points-all-reg-sp' };
   assert.deepEqual(resolveFullGameTeamScores([period, ...fullGame(105, 104)]), {
@@ -650,7 +860,7 @@ test('WORK-2026121512: a change that arrives while results are held is still rec
   const contradictory = [...fullGame(107, 106).slice(0, 2), teamScore('ml', 'home', 107), teamScore('ml', 'away', 109), totalScore(216)];
   const held = await resolveAndInsertResults([finalResult(contradictory)], nba.repositories);
   assert.equal(held.eventsWithConflictingScores, 1);
-  assert.equal(held.changedResults, 3, 'the total and both moneylines');
+  assert.equal(held.changedResults, 5, 'the total, both moneylines and both margins');
   const [nbaRecord, ...others] = await nba.changeRecords();
   assert.equal(others.length, 0);
   assert.equal((nbaRecord!.details as Record<string, unknown>)['heldBecause'], 'conflicting_scores');

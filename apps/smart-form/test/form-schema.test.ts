@@ -706,3 +706,10 @@ describe('next build can bundle what the app imports at runtime', () => {
     assert.deepEqual(offenders, [], `runtime import of the @unit-talk/contracts barrel: ${offenders.join(', ')}`);
   });
 });
+
+test('a double-double is taken only at 0.5, where over is yes and under is no', () => {
+  const at = (line: number) =>
+    betFormSchema.safeParse({ ...validProp(), statType: 'Double-Double', line }).success;
+  assert.equal(at(0.5), true);
+  assert.equal(at(1.5), false);
+});

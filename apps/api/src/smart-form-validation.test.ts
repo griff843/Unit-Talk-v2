@@ -3962,6 +3962,18 @@ test('Codex review r5: the exact reproduction is refused on both paths', async (
   }
 });
 
+test('a total for part of a game is held to the same selection, now that it settles too', async () => {
+  for (const market of ['1h_total_ou', '4q_total_ou', 'f5_total_ou']) {
+    const submission = r5Reproducer('event');
+    submission.market = market;
+    await assert.rejects(
+      () => validateSmartFormRelationships(submission, referenceData()),
+      /a game-total selection must be/,
+      market,
+    );
+  }
+});
+
 test('Codex review r5: end to end, the reproduction writes no pick, no outbox row and no settlement', async () => {
   for (const path of ['event', 'fallback'] as const) {
     const repositories = createInMemoryRepositoryBundle();
@@ -4187,11 +4199,21 @@ test('Codex review F1: end to end, an allow-listed capper submitting the reprodu
   }
   assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'no pick is written');
 
-  // Non-vacuity: the same capper, environment and repositories admit the pick once it names
-  // the event player -- so the refusal above is the player gate, not the setup.
-  const admitted = await withHumanDeliveryEnv(() =>
+  // Non-vacuity: once the pick names the event player it passes the player gate, so the refusal
+  // above is that gate, not the setup. College football is not open for official picks, so the
+  // official request stops at the sport and the same pick is saved as Track Only.
+  const official = await withHumanDeliveryEnv(() =>
     handleSubmitPick(
       { body: eventPlayerProp({ metadata: { distributionMode: 'delivery-eligible' } }), auth },
+      repositories,
+    ),
+  );
+  assert.equal(official.status, 403);
+  if (!official.body.ok) assert.equal(official.body.error.code, 'OFFICIAL_PICK_SPORT_NOT_TESTED');
+  assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'still no pick is written');
+  const admitted = await withHumanDeliveryEnv(() =>
+    handleSubmitPick(
+      { body: eventPlayerProp({ metadata: { distributionMode: 'track-only' } }), auth },
       repositories,
     ),
   );
@@ -4669,8 +4691,8 @@ const isMissingLine = (error: unknown) => {
 for (const path of ['listed game', 'built from teams', 'typed teams'] as const) {
   test(`WORK-2026121511 line check (${path}): spreads and totals need a line`, async () => {
     for (const [market, selection, line] of LINE_MARKETS) {
-      // The full-game totals are already refused by the selection check, with its own message.
-      const refusedEarlier = market === 'game_total' || market === 'team-total';
+      // Totals are already refused by the selection check, with its own message.
+      const refusedEarlier = /total/.test(market);
       await assert.rejects(
         () => validateSmartFormRelationships(linePick(path, market, selection), lineRepository(path)),
         refusedEarlier ? ApiError : isMissingLine,

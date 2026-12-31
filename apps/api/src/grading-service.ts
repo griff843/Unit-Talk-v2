@@ -2,6 +2,8 @@ import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-
 import {
   DISCORD_FAMILIES,
   buildRecapEmbedData,
+  parsePeriodMarket,
+  periodResultKey,
   readSettledPickResult,
   resolveStakeUnits,
   settledProfitLossUnits,
@@ -40,6 +42,9 @@ import {
   readMoneylineOutcome,
   readSpreadOutcome,
   readTotalOutcome,
+  readOutcomeAtValue,
+  readYesNoOutcome,
+  YES_NO_RESULT_MARKET_KEYS,
   SPREAD_RESULT_MARKET_KEY,
   type GradedOutcome,
 } from './graded-outcome.js';
@@ -230,7 +235,11 @@ export type GradeableMarketFamily =
   | 'team_total'
   | 'game_total'
   | 'game_moneyline'
-  | 'game_spread';
+  | 'game_spread'
+  /** Bets on a half, a quarter, a period or the first innings. */
+  | 'period_moneyline'
+  | 'period_spread'
+  | 'period_total';
 
 export interface MarketFamilyRule {
   family: GradeableMarketFamily | 'unsupported';
@@ -516,7 +525,9 @@ async function executeGradingPass(
 
       const normalizedMarketKey = normalizePickMarketKey(pick.market);
       const marketRule = classifyMarketFamilyForGrading(
-        declaresPartialGameMoneyline(pick) ? 'partial_game_moneyline' : normalizedMarketKey,
+        declaresPartialGameMoneyline(pick) || isThreeWayPeriodPick(pick, normalizedMarketKey)
+          ? 'partial_game_moneyline'
+          : normalizedMarketKey,
       );
       if (!marketRule.gradeable) {
         details.push({
@@ -749,7 +760,21 @@ async function executeGradingPass(
       }
 
       let gradedResult;
-      if (marketRule.family === 'game_moneyline') {
+      if (marketRule.family.startsWith('period_')) {
+        gradedResult = readOutcomeAtValue(
+          { selection: pick.selection, line: pick.line ?? null },
+          gameResult.market_key,
+          gameResult.actual_value,
+        );
+        if (!gradedResult) {
+          details.push({
+            pickId: pick.id,
+            outcome: 'skipped',
+            reason: 'selection_side_not_supported',
+          });
+          continue;
+        }
+      } else if (marketRule.family === 'game_moneyline') {
         // A moneyline is not an over/under. `readTotalOutcome` finds no side in
         // 'Dodgers' and needs a line, so both are bypassed and the
         // outcome is read directly off the attested win flag.
@@ -799,6 +824,29 @@ async function executeGradingPass(
 
         // `usesLine: true` already guaranteed a finite line above.
         gradedResult = readSpreadOutcome(gameResult.actual_value, pick.line as number);
+      } else if (YES_NO_PLAYER_MARKETS.has(normalizedMarketKey)) {
+        gradedResult = YES_NO_RESULT_MARKET_KEYS.has(gameResult.market_key)
+          ? readYesNoOutcome(gameResult.actual_value, pick.line ?? null, pick.selection)
+          : null;
+        if (!gradedResult) {
+          details.push({
+            pickId: pick.id,
+            outcome: 'skipped',
+            reason: 'selection_side_not_supported',
+          });
+          continue;
+        }
+      } else if (
+        gameResult.market_key === PITCHING_INNINGS_RESULT_MARKET_KEY &&
+        !Number.isInteger((pick.line as number) * 2)
+      ) {
+        // 5.2 innings means 5 and two thirds in a box score, and 5.2 as a number. Not guessed.
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason: 'innings_line_not_supported',
+        });
+        continue;
       } else {
         gradedResult = readTotalOutcome(
           gameResult.actual_value,
@@ -1197,6 +1245,17 @@ export function declaresPartialGameMoneyline(pick: PickRecord): boolean {
   );
 }
 
+/**
+ * The alias table files SGO's three-way price with the two-way market. A level half loses a
+ * three-way bet and returns a two-way one, so such a pick is left for a person.
+ */
+function isThreeWayPeriodPick(pick: PickRecord, marketKey: string): boolean {
+  return (
+    parsePeriodMarket(marketKey)?.bet === 'moneyline' &&
+    JSON.stringify(pick.metadata ?? {}).includes('-ml3way')
+  );
+}
+
 export function classifyMarketFamilyForGrading(
   marketKey: string,
 ): MarketFamilyRule {
@@ -1239,6 +1298,28 @@ export function classifyMarketFamilyForGrading(
     };
   }
 
+  const periodMarket = parsePeriodMarket(marketKey);
+  if (periodMarket) {
+    const isTotal = periodMarket.bet === 'total';
+    return {
+      family: `period_${periodMarket.bet}`,
+      participantRequirement: isTotal ? 'forbidden' : 'required',
+      participantType: isTotal ? undefined : 'team',
+      gradeable: true,
+      usesLine: periodMarket.bet !== 'moneyline',
+    };
+  }
+
+  if (YES_NO_PLAYER_MARKETS.has(marketKey)) {
+    return {
+      family: 'player_prop',
+      participantRequirement: 'required',
+      participantType: 'player',
+      gradeable: true,
+      usesLine: false,
+    };
+  }
+
   if (isPlayerPropMarket(marketKey)) {
     return {
       family: 'player_prop',
@@ -1265,16 +1346,34 @@ export function classifyMarketFamilyForGrading(
  */
 export function isPlayerPropMarket(marketKey: string): boolean {
   return (
+    YES_NO_PLAYER_MARKETS.has(marketKey) ||
     marketKey.endsWith('-all-game-ou') ||
     /^player_[a-z0-9_]+_ou$/.test(marketKey) ||
     /^(batting|pitching)_[a-z0-9_]+_ou$/.test(marketKey)
   );
 }
 
+/** Double-doubles and triple-doubles: production's market ids, and SGO's names for them. */
+const YES_NO_PLAYER_MARKETS: ReadonlySet<string> = new Set([
+  'player_double_double',
+  'player_triple_double',
+  ...YES_NO_RESULT_MARKET_KEYS,
+]);
+
+/** SGO writes the part of the game into its key: `batting_hits-all-1i-ou` is the first inning. */
+const PART_OF_GAME_SGO_KEY = /-all-(?!game-)[^-]+-[^-]+$/;
+
+/** Innings as a number: 17 outs is 5.67. */
+const PITCHING_INNINGS_RESULT_MARKET_KEY = 'player_pitching_innings_ou';
+
 async function resolveGradingMarketKeyCandidates(
   normalizedMarketKey: string,
   repositories: Pick<RepositoryBundle, 'providerOffers'>,
 ): Promise<string[]> {
+  // One result settles a bet on part of a game. The alias table would only add SGO's raw scores.
+  const periodMarket = parsePeriodMarket(normalizedMarketKey);
+  if (periodMarket) return [periodResultKey(periodMarket.period, periodMarket.bet)];
+
   const candidates = new Set<string>([normalizedMarketKey]);
   const staticAlias = COMMON_GRADING_MARKET_ALIASES[normalizedMarketKey];
   if (staticAlias) {
@@ -1299,7 +1398,8 @@ async function resolveGradingMarketKeyCandidates(
     candidates.add(providerKey);
   }
 
-  return [...candidates];
+  // The alias table files some part-of-game prices with the full game. They settle neither.
+  return [...candidates].filter((key) => !PART_OF_GAME_SGO_KEY.test(key));
 }
 
 async function findFirstGradeResult(
@@ -1353,6 +1453,26 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   'goalie_saves-all-game-ou': 'player_saves_ou',
   'blocks-all-game-ou': 'player_blocks_ou',
   'goals-all-game-ou': 'player_goals_ou',
+  // SGO saves each team's points under the game total's key, with the team as participant.
+  // A team total always names its team, so it can never read the game's own total.
+  team_total_ou: 'game_total_ou',
+  // MLB props as the Smart Form saves them.
+  'batting-hits-all-game-ou': 'player_batting_hits_ou',
+  'batting-home-runs-all-game-ou': 'player_batting_home_runs_ou',
+  'batting-rbi-all-game-ou': 'player_batting_rbi_ou',
+  'batting-walks-all-game-ou': 'player_batting_walks_ou',
+  'batting-total-bases-all-game-ou': 'player_batting_total_bases_ou',
+  'batting-strikeouts-all-game-ou': 'batting_strikeouts-all-game-ou',
+  'batting_singles-all-game-ou': 'player_batting_singles_ou',
+  'batting_doubles-all-game-ou': 'player_batting_doubles_ou',
+  'batting_triples-all-game-ou': 'player_batting_triples_ou',
+  'batting_hits+runs+rbi-all-game-ou': 'player_batting_hrr_ou',
+  'pitching-strikeouts-all-game-ou': 'player_pitching_strikeouts_ou',
+  'pitching-innings-all-game-ou': 'player_pitching_innings_ou',
+  player_pitching_innings_pitched_ou: 'player_pitching_innings_ou',
+  'pitching_earnedRuns-all-game-ou': 'player_pitching_earned_runs_ou',
+  'pitching_hits-all-game-ou': 'player_pitching_hits_allowed_ou',
+  'pitching_outs-all-game-ou': 'player_pitching_outs_ou',
   // SGO batting/pitching underscore keys → player_ prefixed game_results keys
   batting_hits_ou: 'player_batting_hits_ou',
   batting_total_bases_ou: 'player_batting_total_bases_ou',
@@ -1371,6 +1491,8 @@ export const COMMON_GRADING_MARKET_ALIASES: Record<string, string> = {
   player_threes_ou: 'player_3pm_ou',
   player_3pm_ou: 'player_threes_ou',
   ...LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
+  player_double_double: 'doubleDouble-all-game-yn',
+  player_triple_double: 'tripleDouble-all-game-yn',
 };
 
 async function validateEventProvenanceForGrading(

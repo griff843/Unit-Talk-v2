@@ -1,9 +1,11 @@
+import { GAME_PERIODS, periodResultKey, type GamePeriod } from '@unit-talk/domain';
 import type {
   GradeResultInsertInput,
   GradeResultRecord,
   IngestorRepositoryBundle,
 } from '@unit-talk/db';
-import { mapSGOStatus } from './entity-resolver.js';
+import { mapSGOStatus, readOnePersonSideIds } from './entity-resolver.js';
+import { isOnePersonSideSport } from './sgo-leagues.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
 
@@ -82,14 +84,33 @@ export type FullGameTeamScores =
 /**
  * Both teams' full-game scores, from every full-game market that states one.
  *
- * WORK-2026121512: the spread and the moneyline each carry both teams' scores, and the
- * game total carries their sum. If any two disagree, none is trusted. Period scores are
+ * WORK-2026121512: the spread, the moneyline and the team totals each carry both teams' scores,
+ * and the game total carries their sum. If any two disagree, none is trusted. Period scores are
  * never read: a finalized game has been seen with a regulation score that could not be
  * reconciled with its full-game score.
  */
 export function resolveFullGameTeamScores(
   scoredMarkets: SGOEventResult['scoredMarkets'],
 ): FullGameTeamScores {
+  return resolveTeamScores(scoredMarkets, ['game']);
+}
+
+interface ReportedScores {
+  home: ReadonlySet<number>;
+  away: ReadonlySet<number>;
+  /** Both teams together. */
+  totals: ReadonlySet<number>;
+}
+
+/** Every score the feed gives for one part of a game. SGO may name that part more than one way. */
+function readReportedScores(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+  sgoPeriods: readonly string[],
+): ReportedScores {
+  const keysFor = (bet: string) => new Set(sgoPeriods.map((period) => `points-all-${period}-${bet}`));
+  const spreads = keysFor('sp');
+  const moneylines = keysFor('ml');
+  const overUnders = keysFor('ou');
   const scores: Record<'home' | 'away', Set<number>> = {
     home: new Set(),
     away: new Set(),
@@ -103,19 +124,28 @@ export function resolveFullGameTeamScores(
       continue;
     }
     if (
-      (market.baseMarketKey === SGO_SPREAD_BASE_MARKET_KEY ||
-        market.baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY) &&
+      (spreads.has(market.baseMarketKey) ||
+        moneylines.has(market.baseMarketKey) ||
+        // A team total is that team's score, and settles bets too.
+        overUnders.has(market.baseMarketKey)) &&
       (market.providerSide === 'home' || market.providerSide === 'away')
     ) {
       scores[market.providerSide].add(market.score);
     } else if (
-      market.baseMarketKey === 'points-all-game-ou' &&
+      overUnders.has(market.baseMarketKey) &&
       market.providerSide === null
     ) {
       totals.add(market.score);
     }
   }
+  return { ...scores, totals };
+}
 
+function resolveTeamScores(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+  sgoPeriods: readonly string[],
+): FullGameTeamScores {
+  const { totals, ...scores } = readReportedScores(scoredMarkets, sgoPeriods);
   if (scores.home.size > 1 || scores.away.size > 1) {
     return { status: 'conflict' };
   }
@@ -128,6 +158,67 @@ export function resolveFullGameTeamScores(
     return { status: 'conflict' };
   }
   return { status: 'ok', home, away };
+}
+
+/** Each pair of team scores the feed's own numbers allow. More than one when it contradicts itself. */
+function possibleScores({ home, away }: ReportedScores): { home: number; away: number }[] {
+  return [...home].flatMap((ours) => [...away].map((theirs) => ({ home: ours, away: theirs })));
+}
+
+/** SGO's names for each part. In baseball the first half is the first five innings. */
+function sgoPeriodsFor(period: GamePeriod, sportId: string | null): readonly string[] {
+  if (period === 'f5' || (period === '1h' && sportId === 'MLB')) return ['1ix5', '1h'];
+  return [{ f3: '1ix3', f7: '1ix7' }[period as string] ?? period];
+}
+
+/** The score before any overtime, as the feed states it and as its two halves add up. */
+function readRegulationScores(
+  eventResult: Pick<SGOEventResult, 'scoredMarkets' | 'regulationScore'>,
+  sportId: string | null,
+): { home: number; away: number }[] {
+  const [first, second] = (['1h', '2h'] as const).map((half) =>
+    resolveTeamScores(eventResult.scoredMarkets, sgoPeriodsFor(half, sportId)),
+  );
+  return [
+    ...(eventResult.regulationScore ? [eventResult.regulationScore] : []),
+    ...(first?.status === 'ok' && second?.status === 'ok'
+      ? [{ home: first.home + second.home, away: first.away + second.away }]
+      : []),
+  ];
+}
+
+/**
+ * Both teams' scores in each part of the game that can settle a bet.
+ *
+ * SGO's second half and fourth quarter leave overtime out. Sportsbooks differ: Pinnacle counts it,
+ * Caesars does not, DraftKings lists both. So once a game has gone to overtime those two are left
+ * for a person, and they need proof that it did not.
+ *
+ * A baseball game called early is not known to be short here, for these or for full-game bets.
+ */
+export function resolvePeriodTeamScores(
+  eventResult: Pick<SGOEventResult, 'scoredMarkets' | 'regulationScore'>,
+  sportId: string | null,
+  fullGame: FullGameTeamScores,
+): { period: GamePeriod; home: number; away: number }[] {
+  if (fullGame.status === 'conflict') return [];
+  const read = (period: GamePeriod) =>
+    resolveTeamScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
+  const sameAsFullGame = (scores: { home: number; away: number }) =>
+    fullGame.status !== 'ok'
+      ? null
+      : scores.home === fullGame.home && scores.away === fullGame.away;
+  const checks = readRegulationScores(eventResult, sportId).map(sameAsFullGame);
+  const noOvertime = checks.includes(true) && !checks.includes(false);
+
+  return GAME_PERIODS.flatMap((period) => {
+    if ((period === '2h' || period === '4q') && !noOvertime) return [];
+    const scores = read(period);
+    if (scores.status !== 'ok') return [];
+    const fits =
+      fullGame.status !== 'ok' || (scores.home <= fullGame.home && scores.away <= fullGame.away);
+    return fits ? [{ period, home: scores.home, away: scores.away }] : [];
+  });
 }
 
 /** Results that settle full-game team bets: total, moneyline and spread. */
@@ -307,6 +398,29 @@ export function computeMoneylineOutcomeBySide(
     return { home: 0.5, away: 0.5 };
   }
   return home > away ? { home: 1, away: 0 } : { home: 0, away: 1 };
+}
+
+/**
+ * Whether the feed says who won a fight. SGO documents a fight's `points` as 1 for the winner
+ * and 0 for the loser, and nothing about a draw or a no contest. So anything but exactly one
+ * winner and one loser is left for a person, never read as a push. (Checked 2026-12-30)
+ */
+export function hasClearFightWinner(
+  scoredMarkets: SGOEventResult['scoredMarkets'],
+): boolean {
+  const reported = { home: new Set<number>(), away: new Set<number>() };
+  for (const { baseMarketKey, providerSide, providerParticipantId, score } of scoredMarkets) {
+    if (baseMarketKey === SGO_MONEYLINE_BASE_MARKET_KEY && providerSide && providerParticipantId === null) {
+      reported[providerSide].add(score);
+    }
+  }
+  const home = [...reported.home];
+  const away = [...reported.away];
+  return (
+    home.length === 1 &&
+    away.length === 1 &&
+    ((home[0] === 1 && away[0] === 0) || (home[0] === 0 && away[0] === 1))
+  );
 }
 
 /**
@@ -490,7 +604,9 @@ interface GamePlan {
   missing: GradeResultInsertInput[];
   /** What the feed reports for each stored result, also when it is the stored value. */
   changes: ResultScoreChange[];
-  heldBecause: 'conflicting_scores' | 'possible_shootout' | null;
+  /** The changes include one read from team scores that are not good enough to store. */
+  changedInDoubt: boolean;
+  heldBecause: 'conflicting_scores' | 'possible_shootout' | 'no_clear_winner' | null;
   teamCheck: TeamCheck;
   /** A team or player was not found, or a team link is wrong. Storing them again may fix it. */
   unresolved: boolean;
@@ -600,6 +716,18 @@ export async function resolveAndInsertResults(
     eventResult: SGOEventResult,
   ): Promise<TeamCheck> => {
     let outcome: TeamCheck = 'confirmed';
+    if (isOnePersonSideSport(event.sport_id)) {
+      const people = eventResult.resolvedEvent && readOnePersonSideIds(eventResult.resolvedEvent);
+      if (!people) return 'unknown_team';
+      await loadParticipants([people.home, people.away]);
+      for (const side of ['home', 'away'] as const) {
+        const person = participantByProviderId.get(people[side]);
+        if (person?.participant_type !== 'player') return 'unknown_team';
+        // A replaced opponent stays linked beside the new one, so that side has no known fighter.
+        if (person.id !== (await resolveSideParticipantId(event.id, side))) outcome = 'wrong_link';
+      }
+      return outcome;
+    }
     for (const side of ['home', 'away'] as const) {
       const teamId = teamIdOn(event, eventResult, side);
       const team = teamId ? participantByProviderId.get(teamId) : null;
@@ -625,7 +753,7 @@ export async function resolveAndInsertResults(
     event: { id: string; event_name: string },
     providerEventId: string,
     reported: ResultScoreChange[],
-    heldBecause: 'teams_not_confirmed' | 'conflicting_scores' | 'possible_shootout' | null,
+    heldBecause: 'teams_not_confirmed' | NonNullable<GamePlan['heldBecause']> | null,
   ): Promise<boolean> => {
     if (!repositories.runs) {
       if (reported.some(isDifferent)) {
@@ -763,9 +891,13 @@ export async function resolveAndInsertResults(
     const moneylineOutcomeBySide = computeMoneylineOutcomeBySide(
       eventResult.scoredMarkets,
     );
+    const isFight = isOnePersonSideSport(event.sport_id);
     const teamScores = resolveFullGameTeamScores(eventResult.scoredMarkets);
-    const heldBecause =
-      teamScores.status === 'conflict'
+    const heldBecause = isFight
+      ? hasClearFightWinner(eventResult.scoredMarkets)
+        ? null
+        : ('no_clear_winner' as const)
+      : teamScores.status === 'conflict'
         ? ('conflicting_scores' as const)
         : isHockeyScoreUnproven(
               event.sport_id?.toUpperCase() ?? null,
@@ -795,6 +927,7 @@ export async function resolveAndInsertResults(
       results: [],
       missing: [],
       changes: [],
+      changedInDoubt: false,
       heldBecause,
       teamCheck,
       // A held game is never treated as already stored, so its teams are linked again.
@@ -810,6 +943,13 @@ export async function resolveAndInsertResults(
       plan.warnings.push(
         `[results-resolver] full-game scores disagree for event ` +
           `${eventResult.providerEventId}; writing no total, moneyline or spread result`,
+      );
+    }
+    if (heldBecause === 'no_clear_winner') {
+      plan.unresolved = true;
+      plan.warnings.push(
+        `[results-resolver] no clear winner for fight ${eventResult.providerEventId}; ` +
+          'writing no result, settle its picks by hand',
       );
     }
     if (teamCheck !== 'confirmed') {
@@ -859,6 +999,15 @@ export async function resolveAndInsertResults(
         plan.skippedResults += 1;
         continue;
       }
+      // A fight's `points` says who won and nothing else, so it is never a total, a spread or
+      // a fighter's own number.
+      if (
+        isFight &&
+        (scoredMarket.providerParticipantId !== null ||
+          scoredMarket.baseMarketKey !== SGO_MONEYLINE_BASE_MARKET_KEY)
+      ) {
+        continue;
+      }
 
       if (scoredMarket.providerParticipantId === null) {
         const canonicalMarketKey =
@@ -904,6 +1053,13 @@ export async function resolveAndInsertResults(
             plan.skippedMoneylineOutcomeUnresolved += 1;
             continue;
           }
+          if (isFight) {
+            // 1 won and 0 lost. Without a clear winner this is only compared with what is
+            // stored, so a win the feed later takes back is still reported.
+            addResult(participantId, canonicalMarketKey, scoredMarket.score);
+            if (heldBecause) plan.skippedMoneylineOutcomeUnresolved += 1;
+            continue;
+          }
           if (!moneylineOutcomeBySide) {
             plan.warnings.push(
               `[results-resolver] no moneyline outcome derivable for event ` +
@@ -941,6 +1097,16 @@ export async function resolveAndInsertResults(
         true,
         unproven,
       );
+      // SGO counts a pitcher's outs, never innings. Three outs are an inning.
+      if (scoredMarket.baseMarketKey === 'pitching_outs-all-game-ou') {
+        addResult(
+          participant.id,
+          'player_pitching_innings_ou',
+          Math.round((scoredMarket.score / 3) * 100) / 100,
+          true,
+          unproven,
+        );
+      }
     }
 
     // SGO no longer sends a score for someone who did not play, so the box score decides for
@@ -965,7 +1131,7 @@ export async function resolveAndInsertResults(
       }
     }
 
-    if (teamScores.status === 'ok') {
+    if (!isFight && teamScores.status === 'ok') {
       const homeId = await resolveSideParticipantId(event.id, 'home');
       const awayId = await resolveSideParticipantId(event.id, 'away');
       const homeMargin = teamScores.home - teamScores.away;
@@ -980,6 +1146,76 @@ export async function resolveAndInsertResults(
         }
         addResult(participantId, SGO_SPREAD_RESULT_MARKET_KEY, actualValue);
       }
+    }
+
+    const sportId = event.sport_id?.toUpperCase() ?? null;
+    const teamIds = {
+      home: await resolveSideParticipantId(event.id, 'home'),
+      away: await resolveSideParticipantId(event.id, 'away'),
+    };
+    // A fight has a winner and no score, so it has no parts to settle or compare.
+    const periodScores = isFight ? [] : resolvePeriodTeamScores(eventResult, sportId, teamScores);
+    for (const { period, home, away } of periodScores) {
+      addResult(null, periodResultKey(period, 'total'), home + away);
+      for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
+        const participantId = teamIds[side];
+        if (!participantId) {
+          plan.unresolved = true;
+          continue;
+        }
+        addResult(participantId, periodResultKey(period, 'spread'), own - other);
+        addResult(participantId, periodResultKey(period, 'moneyline'), winValue(own, other));
+      }
+    }
+
+    // Scores that can't be stored may still contradict what was stored earlier. The raw rows
+    // carry other keys than the results bets settle on, so those results are compared here.
+    const inDoubt: GradeResultInsertInput[] = [];
+    const doubt = (participantId: string | null, marketKey: string, actualValue: number) =>
+      inDoubt.push({ eventId: event.id, participantId, marketKey, actualValue, source: 'sgo', sourcedAt: now });
+    const doubtTeams = (
+      readings: readonly { home: number; away: number }[],
+      spreadKey: string,
+      moneylineKey: string,
+    ) => {
+      for (const { home, away } of readings) {
+        for (const [side, own, other] of [['home', home, away], ['away', away, home]] as const) {
+          const participantId = teamIds[side];
+          if (!participantId) continue;
+          doubt(participantId, spreadKey, own - other);
+          doubt(participantId, moneylineKey, winValue(own, other));
+        }
+      }
+    };
+    if (!isFight && teamScores.status === 'conflict') {
+      doubtTeams(
+        possibleScores(readReportedScores(eventResult.scoredMarkets, ['game'])),
+        SGO_SPREAD_RESULT_MARKET_KEY,
+        SGO_MONEYLINE_RESULT_MARKET_KEY,
+      );
+    }
+    for (const period of isFight ? [] : GAME_PERIODS) {
+      if (periodScores.some((scores) => scores.period === period)) continue;
+      const reported = readReportedScores(eventResult.scoredMarkets, sgoPeriodsFor(period, sportId));
+      const readings = possibleScores(reported);
+      // A result stored before the feed showed overtime. Some sportsbooks add the overtime
+      // points, so the bet stands only when it ends the same way with them.
+      if ((period === '2h' || period === '4q') && teamScores.status === 'ok') {
+        const [plain, ...others] = readings;
+        for (const regulation of plain && others.length === 0
+          ? readRegulationScores(eventResult, sportId)
+          : []) {
+          readings.push({
+            home: plain!.home + teamScores.home - regulation.home,
+            away: plain!.away + teamScores.away - regulation.away,
+          });
+        }
+      }
+      doubtTeams(readings, periodResultKey(period, 'spread'), periodResultKey(period, 'moneyline'));
+      for (const { home, away } of readings) {
+        doubt(null, periodResultKey(period, 'total'), home + away);
+      }
+      for (const total of reported.totals) doubt(null, periodResultKey(period, 'total'), total);
     }
 
     // Compare the whole game with what is stored. This is how a corrected score is
@@ -1005,6 +1241,13 @@ export async function resolveAndInsertResults(
         latest.set(key, { source: row.source, actual_value: row.actualValue });
       }
       noteChange(plan.changes, row, latest.get(key));
+    }
+    for (const row of inDoubt) {
+      const stored = latest.get(keyOf(row.participantId, row.marketKey));
+      noteChange(plan.changes, row, stored);
+      if (stored?.source === 'sgo' && Number(stored.actual_value) !== row.actualValue) {
+        plan.changedInDoubt = true;
+      }
     }
     // A player marked as sitting out whom the feed now shows playing. The feed may have dropped
     // their props since, so the box score is read against every stored mark. A score that is
@@ -1153,7 +1396,9 @@ export async function resolveAndInsertResults(
           event,
           eventResult.providerEventId,
           plan.changes,
-          plan.teamCheck !== 'confirmed' ? 'teams_not_confirmed' : plan.heldBecause,
+          plan.teamCheck !== 'confirmed'
+            ? 'teams_not_confirmed'
+            : (plan.heldBecause ?? (plan.changedInDoubt ? 'conflicting_scores' : null)),
         ))
       ) {
         summary.scoreChangeRecords += 1;
@@ -1245,6 +1490,11 @@ function readLastReported(
     }
   }
   return last;
+}
+
+/** A win is 1, a loss 0 and a level score 0.5. */
+function winValue(own: number, other: number) {
+  return own === other ? 0.5 : own > other ? 1 : 0;
 }
 
 /** Notes what the feed reports for a stored result. */

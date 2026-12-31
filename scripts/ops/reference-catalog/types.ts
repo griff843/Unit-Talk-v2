@@ -86,14 +86,16 @@ export interface RosterRule {
 }
 
 /**
- * The minimums sit just under each league's smallest normal roster and the maximums well above an
- * offseason one. They are ours, not SGO's: SGO does not say how many players a team should list.
+ * The minimums sit just under each league's smallest normal roster. The maximums sit well above the
+ * largest team SGO listed on 2026-12-30: NBA 29, NFL 118, NHL 36, MLB 85, because SGO also lists
+ * players who are not on the active roster. They are ours, not SGO's: SGO does not say how many
+ * players a team should list.
  */
 export const ROSTER_RULES: Readonly<Record<string, RosterRule>> = {
-  NBA: { teams: 30, minPlayers: 12, maxPlayers: 30 },
-  NFL: { teams: 32, minPlayers: 40, maxPlayers: 120 },
+  NBA: { teams: 30, minPlayers: 12, maxPlayers: 40 },
+  NFL: { teams: 32, minPlayers: 40, maxPlayers: 150 },
   NHL: { teams: 32, minPlayers: 18, maxPlayers: 60 },
-  MLB: { teams: 30, minPlayers: 24, maxPlayers: 80 },
+  MLB: { teams: 30, minPlayers: 24, maxPlayers: 110 },
 };
 
 /** SGO team ids that differ from our id for the same team. Exact ids only, never names. */

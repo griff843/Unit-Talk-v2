@@ -100,7 +100,7 @@ pull records a stop and sends nothing else. Correct the limits, then set
 - A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30) was matched,
   read, and lists a believable number of players (`ROSTER_RULES`). An empty, missing, thin or swollen
   team makes the whole league wait: nothing in it changes and nobody in it is called stale. A finished
-  request proves only that SGO answered. The limits are our estimates; the first plan run shows real counts.
+  request proves only that SGO answered. The limits are ours, set from the counts of the first plan run on 2026-12-30.
 - Data older than a stored link changes nothing.
 - Players count for the team they name. SGO does not say a team's answer holds only current players, so
   rows naming another team are kept and counted in the report. If they are more than half of a team's

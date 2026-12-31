@@ -1,4 +1,5 @@
 import { loadEnvironment } from '@unit-talk/config';
+import { createServiceRoleDatabaseConnectionConfig, DatabaseStoredPriceReader } from '@unit-talk/db';
 import { createApiServer, createApiRuntimeDependencies } from './server.js';
 import { startRecapScheduler } from './recap-scheduler.js';
 import { startTrialExpiryScheduler } from './trial-expiry-service.js';
@@ -6,6 +7,7 @@ import { runPlayerEnrichmentPass } from './player-enrichment-service.js';
 import { runTeamLogoEnrichmentPass } from './team-logo-enrichment-service.js';
 import { runSystemPickScan, loadSystemPickScannerConfig } from './system-pick-scanner.js';
 import { runMarketUniverseMaterializer } from './market-universe-materializer.js';
+import { runPickAvailabilityUpdates } from './pick-availability-updates.js';
 import { runPickLineUpdates } from './pick-line-updates.js';
 import { runLineMovementDetection, DatabaseLineMovementRepository } from './line-movement-detector.js';
 import { runBoardScan } from './board-scan-service.js';
@@ -26,6 +28,7 @@ const CLOSING_LINE_RECOVERY_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — runs b
 const MARKET_UNIVERSE_MATERIALIZER_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const LINE_MOVEMENT_DETECTOR_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const PICK_LINE_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
+const PICK_AVAILABILITY_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
 const BOARD_SCAN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const CANDIDATE_SCORING_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const RANKED_SELECTION_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -46,6 +49,7 @@ let closingLineRecoveryTimer: ReturnType<typeof setInterval> | null = null;
 let marketUniverseMaterializerTimer: ReturnType<typeof setInterval> | null = null;
 let lineMovementDetectorTimer: ReturnType<typeof setInterval> | null = null;
 let pickLineUpdatesTimer: ReturnType<typeof setInterval> | null = null;
+let pickAvailabilityUpdatesTimer: ReturnType<typeof setInterval> | null = null;
 let boardScanTimer: ReturnType<typeof setInterval> | null = null;
 let candidateScoringTimer: ReturnType<typeof setInterval> | null = null;
 let rankedSelectionTimer: ReturnType<typeof setInterval> | null = null;
@@ -177,6 +181,31 @@ server.listen(port, () => {
         })
         .finally(() => { running = false; });
     }, PICK_LINE_UPDATES_INTERVAL_MS);
+    return { started: true };
+  });
+
+  schedulerPolicy.register('pick-availability-updates', () => {
+    // Saves player status updates for published picks. The worker sends them, behind its own switches.
+    if (environment.UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED !== 'true') {
+      return { started: false, reason: 'pick availability updates are off' };
+    }
+    if (!runtime.repositories.pickNotices) {
+      return { started: false, reason: 'pick notice repository unavailable' };
+    }
+    const storedPrices = DatabaseStoredPriceReader.fromConnection(createServiceRoleDatabaseConnectionConfig(environment));
+    let running = false;
+    pickAvailabilityUpdatesTimer = setInterval(() => {
+      if (running) return;
+      running = true;
+      runPickAvailabilityUpdates(runtime.repositories, { storedPrices, logger: console })
+        .catch((error: unknown) => {
+          console.error(JSON.stringify({
+            service: 'pick-availability-updates', event: 'pass.failed',
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        })
+        .finally(() => { running = false; });
+    }, PICK_AVAILABILITY_UPDATES_INTERVAL_MS);
     return { started: true };
   });
 
@@ -404,6 +433,7 @@ function shutdown(signal: 'SIGINT' | 'SIGTERM') {
   if (marketUniverseMaterializerTimer) { clearInterval(marketUniverseMaterializerTimer); marketUniverseMaterializerTimer = null; }
   if (lineMovementDetectorTimer) { clearInterval(lineMovementDetectorTimer); lineMovementDetectorTimer = null; }
   if (pickLineUpdatesTimer) { clearInterval(pickLineUpdatesTimer); pickLineUpdatesTimer = null; }
+  if (pickAvailabilityUpdatesTimer) { clearInterval(pickAvailabilityUpdatesTimer); pickAvailabilityUpdatesTimer = null; }
   if (boardScanTimer) { clearInterval(boardScanTimer); boardScanTimer = null; }
   if (candidateScoringTimer) { clearInterval(candidateScoringTimer); candidateScoringTimer = null; }
   if (rankedSelectionTimer) { clearInterval(rankedSelectionTimer); rankedSelectionTimer = null; }
