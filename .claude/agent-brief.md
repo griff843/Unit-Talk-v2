@@ -1,6 +1,6 @@
 # Unit Talk V2 — Agent Brief
 
-Repo-specific traps that have caused real incidents. `scripts/ops/execution-packet.ts` puts the sections a lane needs into its execution packet, chosen from lane type and file scope; sections 11, 13 and 16 go to every lane. Nobody needs to prepend this whole file to a dispatch.
+Repo-specific traps that have caused real incidents. Read the sections your change touches.
 
 Keep the numbered headings: the packet selects sections by number and falls back to the whole file if a selected heading is missing or duplicated. When a trap is fixed in code or enforced by CI, shorten or remove its section in the same PR as the fix; incident history stays in git.
 
@@ -10,7 +10,7 @@ Keep the numbered headings: the packet selects sections by number and falls back
 
 Unit tests run on InMemory repositories, which do not enforce Postgres CHECK constraints, promotion-pipeline state, audit cascades or atomic-RPC semantics. UTV2-519 and UTV2-521 both passed unit tests and broke in production.
 
-**Rule:** a T1 runtime change to lifecycle, promotion, audit, distribution or review flow lands with a `pnpm test:db` case that goes through the real submission/review pipeline, not hand-built fixtures (`proof-coverage-guard` enforces this). Pattern: `apps/api/src/t1-proof-awaiting-approval.test.ts`.
+**Rule:** a T1 runtime change to lifecycle, promotion, audit, distribution or review flow lands with a `pnpm test:db` case that goes through the real submission/review pipeline, not hand-built fixtures. Pattern: `apps/api/src/t1-proof-awaiting-approval.test.ts`.
 
 ---
 
@@ -126,13 +126,3 @@ Stop and report with evidence, rather than widening the change, when:
 - the task needs a missing contract or file, or a file outside your allowed list;
 - the baseline fails in a new way, or you find a schema gap, runtime bug or unreachable branch;
 - verification fails after your change and the cause is not obvious.
-
----
-
-## 18. Proof files must be `.md`; `lane_type: verification` does not cover `apps/api/src/**`
-
-- `verification.md` needs a `## Verification` heading (the gate looks for it and otherwise reports "No runtime-verification file found") and must mention `pnpm type-check` and `pnpm test`.
-- `lane_type: verification` allows only `apps/api/src/database-smoke.test.ts` under `apps/api/src/`; use `lane_type: runtime` for other API test files.
-- `expected_proof_paths` in the manifest and `proofs:` in `.ops/sync/<ID>.yml` reference `.md`, not `.log`.
-
-Spec: `docs/05_operations/LANE_MANIFEST_SPEC.md` §14.

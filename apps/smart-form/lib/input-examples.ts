@@ -13,6 +13,7 @@ export function lineInputExample(sport: string, marketType: string, statType = '
   }
   const stat = statType.toLowerCase();
   if (!stat) return 'Enter line';
+  if (stat === 'double-double' || stat === 'triple-double') return '0.5 (over = yes)';
   if (sportId === 'NHL') {
     if (stat.includes('save')) return 'e.g. 27.5';
     if (stat.includes('shot')) return 'e.g. 3.5';

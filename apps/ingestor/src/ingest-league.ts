@@ -51,17 +51,19 @@ import type {
   ProviderOfferReplayMarketCoverage,
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
-import { hasOnePersonSides } from './sgo-leagues.js';
+import { withCatalogTeamIds, type SgoTeamIds } from './sgo-team-ids.js';
 import {
   createEmptyLineDrops,
   describeExcessiveLineDrops,
   fetchAndPairSGOProps,
   mergeLineDrops,
   type SGOFetchOptions,
+  type SGOFetchGap,
   type SGOFetchResult,
 } from './sgo-fetcher.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
+import { isGameLinesOnlyLeague, isWithinLiveMarketLimit } from './sgo-request-contract.js';
 import {
   chunkEventIds,
   selectPlayerPropEventIds,
@@ -142,6 +144,8 @@ export interface IngestLeagueOptions {
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
   historySchedule?: OddsHistorySchedule;
+  /** Overrides the reviewed team id list. For tests. */
+  teamIds?: SgoTeamIds;
 }
 
 export interface IngestQuotaSummary {
@@ -209,8 +213,7 @@ export async function ingestLeague(
   }
 
   const snapshotAt = options.snapshotAt ?? new Date().toISOString();
-  // Results are only credited to teams, so a fight's result is settled by hand for now.
-  const skipResults = options.skipResults || hasOnePersonSides(league);
+  const skipResults = options.skipResults;
   const providerDbWritePolicy = options.providerDbWritePolicy ?? {
     statementTimeoutMs: 15_000,
     lockTimeoutMs: 5_000,
@@ -300,6 +303,16 @@ export async function ingestLeague(
     let normalizedCount = 0;
     let pairedCount = 0;
     let skippedCount = 0;
+    // An answer that left something out is used for what it holds, and said so in the log
+    // and the run record. A game that is missing is asked for again on the next poll.
+    const fetchGaps: Array<{ fetch: string } & SGOFetchGap> = [];
+    const noteGap = (fetch: string, gap: SGOFetchGap | null | undefined) => {
+      if (!gap) return;
+      fetchGaps.push({ fetch, ...gap });
+      options.logger?.warn?.(
+        `[ingestor] sgo/${league} ${fetch} answer is not complete: ${JSON.stringify(gap)}`,
+      );
+    };
     let archiveFailure:
       | {
           message: string;
@@ -349,6 +362,7 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       const gameLineResult = await callSgo(oddsCb, gameLineFetchFn);
+      noteGap('odds', gameLineResult.gap);
 
       // Player-prop fetch (UTV2-1275 Wave 1): a SEPARATE request using PLAYER_ID
       // oddID patterns, never Pinnacle-only (Pinnacle carries no player props),
@@ -387,6 +401,7 @@ export async function ingestLeague(
               includeOpenCloseOdds: true,
             });
           const batchResult = await callSgo(oddsCb, propFetchFn);
+          noteGap('player-props', batchResult.gap);
           propResult = propResult
             ? mergeSgoFetchResults(propResult, batchResult)
             : batchResult;
@@ -401,6 +416,12 @@ export async function ingestLeague(
         gameLineResult.pairedProps = [];
         propResult.pairedProps = [];
       }
+      if (!options.historical) {
+        fetched.pairedProps = fetched.pairedProps.filter((prop) =>
+          isWithinLiveMarketLimit(league, prop),
+        );
+      }
+      fetched.events = fetched.events.map((event) => withCatalogTeamIds(event, options.teamIds));
 
       // Checkpoint: if the per-league deadline fired during the fetch phase, stop
       // before the heavier DB write/entity-resolution phase. (UTV2-1280)
@@ -411,6 +432,12 @@ export async function ingestLeague(
       const archiveEventIds = fetched.events
         .map((event) => event.providerEventId)
         .filter((providerEventId) => providerEventId.length > 0);
+
+      // A game-lines-only reply is small enough to be saved whole, twice, on every poll. The
+      // league is limited to save database space, so both tables get the summary that larger
+      // replies already get. The full reply stays in the host's files. (WORK-2026122709)
+      const maxSavedReplyBytes =
+        !options.historical && isGameLinesOnlyLeague(league) ? 0 : resolveMaxArchivePayloadBytes();
 
       try {
         await archiveRawProviderPayload({
@@ -423,6 +450,7 @@ export async function ingestLeague(
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
           eventIds: archiveEventIds,
+          maxPayloadBytes: maxSavedReplyBytes,
           ...(options.logger ? { logger: options.logger } : {}),
         });
       } catch (error) {
@@ -447,7 +475,7 @@ export async function ingestLeague(
       try {
         const collected = oddsPages.finish();
         const snapshotBytes = collected.jsonBytes;
-        const snapshotMaxBytes = resolveMaxArchivePayloadBytes();
+        const snapshotMaxBytes = maxSavedReplyBytes;
         const snapshotPriceBlob = isPayloadOversized(snapshotBytes, snapshotMaxBytes) ||
           collected.pages === null
           ? buildOversizedArchiveMetadata({
@@ -803,6 +831,20 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
+      noteGap('results', fetchedResults.gap);
+      // Neither regular request returns a cancelled game, or a postponed one without odds: prices
+      // ask for open odds and results for final games. Asking by id is how its status gets here.
+      // Voiding needs it, and for a postponed game also needs to know when it was last seen so.
+      if (fetchedResults.calledOffGames?.length) {
+        await resolveSgoEntities(fetchedResults.calledOffGames, repositories, {
+          ...(options.logger ? { logger: options.logger } : {}),
+          providerKey: 'sgo',
+          ingestionCycleRunId: run.id,
+          snapshotAt,
+          historical: options.historical ?? false,
+          signal: options.signal,
+        });
+      }
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',
@@ -813,6 +855,9 @@ export async function ingestLeague(
           collector: resultsPages,
           spoolDir: providerPayloadArchivePolicy.spoolDir,
           rawPayloadsRepository: repositories.rawPayloads,
+          // The same finals are fetched on every poll for 48 hours. A reply under the size limit
+          // was saved whole each time; the full reply stays in the host's files. (WORK-2026122713)
+          ...(options.historical ? {} : { maxPayloadBytes: 0 }),
         });
       } catch (error) {
         const message =
@@ -860,7 +905,11 @@ export async function ingestLeague(
         }
       : await timePhase('resultsResolve', () =>
           resolveAndInsertResults(
-            fetchedResults.results,
+            fetchedResults.results.map((result) => ({
+              ...result,
+              resolvedEvent:
+                result.resolvedEvent && withCatalogTeamIds(result.resolvedEvent, options.teamIds),
+            })),
             repositories,
             options.logger,
             {
@@ -951,6 +1000,7 @@ export async function ingestLeague(
         resultsErrorsCount: resolvedResults.errors,
         resultsGamesAlreadyStored: resolvedResults.gamesAlreadyStored,
         newResultsCount: resolvedResults.newResults,
+        ...(fetchGaps.length > 0 ? { fetchGaps } : {}),
         phaseTimings,
         quota,
       },

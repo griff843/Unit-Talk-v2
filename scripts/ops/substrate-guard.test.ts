@@ -88,6 +88,9 @@ test('orphan worktree missing dir is a warning, not a hard_fail', () => {
   assert.equal(report.ok, true);
   assert.equal(report.summary.warning, 1);
   assert.ok(report.findings.some((f) => f.code === 'orphan_worktree_missing_dir' && f.severity === 'warning'));
+  const orphan = report.findings.find((f) => f.code === 'orphan_worktree_missing_dir');
+  assert.match(orphan?.detail ?? '', /Do not run git worktree prune/);
+  assert.doesNotMatch(orphan?.detail ?? '', /run: git worktree prune/);
 });
 
 test('existing board hard_fail lane (merge-risk) -> hard_fail passthrough', () => {

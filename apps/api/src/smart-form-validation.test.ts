@@ -4724,3 +4724,28 @@ test('WORK-2026121511 line check: a refused pick leaves nothing saved, and other
   );
   assert.equal(other.status, 201, JSON.stringify(other.body));
 });
+
+test('WORK-2026122802: a pick on each college game line is saved with its sport and teams', async () => {
+  for (const sport of ['NCAAF', 'NCAAB']) {
+    const repositories = createInMemoryRepositoryBundle();
+    (repositories as { referenceData: ReferenceDataRepository }).referenceData =
+      referenceData({ ...event, sportId: sport, leagueId: sport.toLowerCase() });
+    for (const [market, selection, line] of [
+      ['moneyline', 'TCU', undefined],
+      ['spread', 'TCU -3.5', -3.5],
+      ['game_total_ou', 'Over 150.5', 150.5],
+    ] as const) {
+      const pick = linePick('listed game', market, selection);
+      const resolution = { ...(pick.metadata?.['participantResolution'] as Record<string, unknown>), sportId: sport };
+      const body = {
+        ...pick,
+        ...(line === undefined ? {} : { line }),
+        metadata: { ...pick.metadata, sport, participantResolution: resolution },
+      };
+      const saved = await handleSubmitPick({ body }, repositories);
+      assert.equal(saved.status, 201, `${sport} ${market}: ${JSON.stringify(saved.body)}`);
+    }
+    const picks = await repositories.picks.listBySource('smart-form');
+    assert.deepEqual(picks.map((pick) => (pick.metadata as Record<string, unknown>)['sport']), [sport, sport, sport]);
+  }
+});

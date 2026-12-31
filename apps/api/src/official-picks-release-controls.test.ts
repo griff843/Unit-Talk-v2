@@ -81,7 +81,7 @@ test('recap gate: no kill-switch repository -> stopped', async () => {
 // (b) the per-pick settlement recap chokepoint
 // ---------------------------------------------------------------------------
 
-async function recapAttempt(releaseRecaps: boolean) {
+async function recapAttempt(releaseRecaps: boolean, pickNotices?: { ownsSettlement(): Promise<boolean> }) {
   const repositories = createInMemoryRepositoryBundle();
   const pickId = randomUUID();
   await repositories.picks.savePick({
@@ -116,7 +116,7 @@ async function recapAttempt(releaseRecaps: boolean) {
     const outcome = await postSettlementRecapIfPossible(
       pick,
       { id: randomUUID(), result: 'win' } as unknown as SettlementRecord,
-      { ...repositories, killSwitch },
+      { ...repositories, killSwitch, ...(pickNotices ? { pickNotices: pickNotices as never } : {}) },
       {},
     );
     return { outcome, fetches };
@@ -126,6 +126,16 @@ async function recapAttempt(releaseRecaps: boolean) {
     else process.env.DISCORD_BOT_TOKEN = previousToken;
   }
 }
+
+test('settlement recap: a result saved as a pick notice is not posted here too', async () => {
+  const owned = await recapAttempt(true, { ownsSettlement: async () => true });
+  assert.deepEqual(owned, { outcome: { posted: false, reason: 'sent_as_pick_notice' }, fetches: 0 });
+  const unreadable = await recapAttempt(true, { ownsSettlement: async () => { throw new Error('down'); } });
+  assert.deepEqual(unreadable, { outcome: { posted: false, reason: 'pick_notice_owner_unreadable' }, fetches: 0 });
+  const notOwned = await recapAttempt(true, { ownsSettlement: async () => false });
+  // Not owned: it goes on to the ordinary checks, and this pick was never delivered.
+  assert.deepEqual(notOwned.outcome, { posted: false, reason: 'no_sent_distribution_outbox' });
+});
 
 test('settlement recap: official-picks released alone does not release the recap', async () => {
   const { outcome, fetches } = await recapAttempt(false);

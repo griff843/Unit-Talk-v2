@@ -59,7 +59,7 @@ test('scheduled alert workflow gives each runtime step its required configuratio
   const requiredBindings = {
     SUPABASE_URL: '${{ secrets.SUPABASE_URL }}',
     SUPABASE_ANON_KEY: '${{ secrets.SUPABASE_ANON_KEY }}',
-    SUPABASE_SERVICE_ROLE_KEY: '${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}',
+    SUPABASE_SERVICE_ROLE_KEY: '${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}',
     UNIT_TALK_OPS_ALERT_WEBHOOK_URL: '${{ secrets.UNIT_TALK_OPS_ALERT_WEBHOOK_URL }}',
   };
 
@@ -103,6 +103,8 @@ test('WORK-2026121520: line-movement posts are live only when the variable is ex
         env: {
           PATH: `${dir}${path.delimiter}${process.env['PATH']}`,
           ...(value === undefined ? {} : { LINE_ALERTS_LIVE: value }),
+          DISCORD_BOT_TOKEN: 'made-up',
+          UNIT_TALK_DISCORD_TARGET_MAP: '{}',
         },
         encoding: 'utf8',
       });
@@ -112,6 +114,12 @@ test('WORK-2026121520: line-movement posts are live only when the variable is ex
         `${JSON.stringify(value)} must give ALERT_DRY_RUN=${dry}: ${result.stdout}`,
       );
     }
+    const missing = spawnSync('bash', ['-e', '-c', run], {
+      env: { PATH: `${dir}${path.delimiter}${process.env['PATH']}`, LINE_ALERTS_LIVE: 'true' },
+      encoding: 'utf8',
+    });
+    assert.strictEqual(missing.status, 1, 'switched on without a token must stop, not post nothing');
+    assert.ok(!missing.stdout.includes('ran '), missing.stdout);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

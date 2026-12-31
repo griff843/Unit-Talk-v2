@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
-import { useForm, useWatch, type UseFormReturn } from 'react-hook-form';
+import { useForm, useWatch, type FieldErrors, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type {
   BrowseSearchResult,
@@ -34,8 +34,12 @@ import {
   buildManualEnteredParticipants,
   buildSubmissionPayload,
   canOfferManualPlayer,
+  describeSearchResultContext,
   describeOffersState,
+  describeUnreadOffers,
+  formatObservedAt,
   easternDateIso,
+  describeInvalidFields,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
   getStatTypesForSport,
@@ -65,6 +69,7 @@ import {
   isMoneylineMarketType,
   isSpreadMarketType,
   isTotalMarketType,
+  getMarketTypeFamily,
 } from '@/lib/market-types';
 import { Button } from '@/components/ui/button';
 import {
@@ -86,6 +91,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
+import { formatTimeInEST } from '@/lib/betting-utils';
 import { lineInputExample, matchupInputExample } from '@/lib/input-examples';
 import { createSessionSubmissionGuard } from '@/lib/submission-guard';
 import { isQaAuthBypassEnabled } from '@/lib/auth-config';
@@ -207,33 +213,7 @@ function formatTimestampLabel(isoString: string) {
   }
   const dateStr = easternDateIso(timestamp);
   const prefix = getRelativeDayPrefix(dateStr);
-  return `${prefix}${timestamp.toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  })}`;
-}
-
-function formatSearchTimestamp(isoString: string) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(isoString)) {
-    const [year, month, day] = isoString.split('-').map((value) => Number.parseInt(value, 10));
-    const dateOnly = new Date(year, (month ?? 1) - 1, day ?? 1);
-    return dateOnly.toLocaleDateString([], {
-      month: 'short',
-      day: 'numeric',
-    });
-  }
-
-  const timestamp = new Date(isoString);
-  if (Number.isNaN(timestamp.getTime())) {
-    return 'Unknown time';
-  }
-
-  return timestamp.toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return `${prefix}${formatTimeInEST(timestamp)} ET`;
 }
 
 function buildSearchResultTone(resultType: BrowseSearchResult['resultType']) {
@@ -289,13 +269,6 @@ function getLatestOfferSnapshotAt(eventBrowse: EventBrowseResult | null) {
     .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null;
 }
 
-function formatOfferSnapshotTime(snapshotAt: string) {
-  return new Date(snapshotAt).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function isOfferSnapshotStale(snapshotAt: string | null) {
   if (!snapshotAt) {
     return false;
@@ -305,10 +278,10 @@ function isOfferSnapshotStale(snapshotAt: string | null) {
   return ageMinutes !== null && ageMinutes > OFFER_STALE_NOTE_MINUTES;
 }
 
-function buildOfferStatus(eventBrowse: EventBrowseResult | null, filteredCount?: number) {
-  if (!eventBrowse || eventBrowse.offers.length === 0) {
+function buildOfferStatus(eventBrowse: EventBrowseResult, filteredCount?: number) {
+  if (eventBrowse.offers.length === 0) {
     // WORK-2026110705: stale (with its last-observed time) is not the same as no offers.
-    const notice = describeOffersState(eventBrowse?.offersState);
+    const notice = describeOffersState(eventBrowse.offersState);
     if (notice) {
       return { tone: notice.tone, label: notice.label };
     }
@@ -985,6 +958,8 @@ export function BetForm({
       capperConviction: undefined,
       units: 1.0,
       odds: undefined,
+      goodDownToLine: undefined,
+      goodDownToOdds: undefined,
       line: undefined,
       gameDate: easternDateIso(new Date()),
       trackOnly: true,
@@ -997,6 +972,17 @@ export function BetForm({
   const selectionRequestRef = useRef(0);
   const selectedMatchupRef = useRef(selectedMatchupId);
   selectedMatchupRef.current = selectedMatchupId;
+
+  // A limit belongs to one pick. It never carries over to another game, market or side.
+  const limitScope = JSON.stringify([
+    watchedValues.sport, watchedValues.gameDate, watchedValues.marketType, watchedValues.eventName,
+    watchedValues.team, watchedValues.playerName, watchedValues.statType, watchedValues.direction,
+  ]);
+  useEffect(() => {
+    form.setValue('goodDownToLine', undefined);
+    form.setValue('goodDownToOdds', undefined);
+    form.clearErrors(['goodDownToLine', 'goodDownToOdds']);
+  }, [limitScope, form]);
 
   const legSummaries = useMemo(() => summarizeSlip(slipLegs), [slipLegs]);
   // Why a multi-leg slip cannot be submitted today, or null when it can. Held
@@ -1230,6 +1216,16 @@ export function BetForm({
     ),
     [selectedMatchup],
   );
+  const matchupAwayTeam = matchupTeams.find((team) => team.role === 'away');
+  const matchupHomeTeam = matchupTeams.find((team) => team.role === 'home');
+  // A player can be chosen before a price is, and only the price sets the team field.
+  const slipPlayer = selectedMarketType === 'player-prop'
+    ? eventBrowse?.participants.find((participant) => participant.participantType === 'player' &&
+      (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId))
+    : undefined;
+  const slipPlayerTeam = slipPlayer?.teamId
+    ? matchupTeams.find((team) => matchupTeamKey(team) === slipPlayer.teamId)
+    : undefined;
   const moneylineOfferMap = useMemo(() => {
     const offers = new Map<string, EventOfferBrowseResult>();
     if (!eventBrowse || !isMoneylineMarketType(selectedMarketType)) {
@@ -1299,7 +1295,16 @@ export function BetForm({
       ...inferredStatTypes.filter((statType) => !availableStatTypes.includes(statType)),
     ];
   }, [availableStatTypes, eventBrowse, selectedMarketType, selectedOfferParticipantId]);
-  const offerStatus = buildOfferStatus(eventBrowse, filteredOffers.length);
+  // Before a market is chosen, no offer matches one, which says nothing about the book.
+  const offerStatus = eventBrowse
+    ? buildOfferStatus(
+      eventBrowse,
+      selectedMarketType || !selectedCatalogSportsbook
+        ? filteredOffers.length
+        : eventBrowse.offers.filter((offer) => offerMatchesSelectedSportsbook(offer, selectedSportsbookValue)).length,
+    )
+    // "No live offers" is a finding about a game's prices, so it waits until they were read.
+    : { tone: 'none' as const, label: describeUnreadOffers(Boolean(selectedMatchup), Boolean(eventBrowseError)) };
   const offersStateNotice = describeOffersState(eventBrowse?.offersState);
   const latestOfferSnapshotAt = getLatestOfferSnapshotAt(eventBrowse);
   const isLatestOfferSnapshotStale = isOfferSnapshotStale(latestOfferSnapshotAt);
@@ -2334,7 +2339,24 @@ export function BetForm({
   function confirmNoneOfManualPlayerCandidates() {
     manualPlayerConfirmationRef.current = manualPlayerCandidates ?? [];
     setManualPlayerCandidates(null);
-    void form.handleSubmit(onSubmit)();
+    void form.handleSubmit(onSubmit, onInvalid)();
+  }
+
+  /** The form stopped the pick, so say so: the message under a field may be off screen. */
+  function onInvalid(errors: FieldErrors<BetFormValues>) {
+    toast({
+      title: 'Pick not submitted',
+      description: describeInvalidFields(errors),
+      variant: 'destructive',
+    });
+    // The messages render after this returns.
+    setTimeout(() => {
+      const message = document.querySelector<HTMLElement>('[data-field-error]');
+      message?.scrollIntoView({ block: 'center' });
+      message?.parentElement
+        ?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])')
+        ?.focus({ preventScroll: true });
+    });
   }
 
   async function onSubmit(values: BetFormValues) {
@@ -2513,6 +2535,8 @@ export function BetForm({
               gameDate: easternDateIso(new Date()),
               units: 1.0,
               odds: undefined,
+              goodDownToLine: undefined,
+              goodDownToOdds: undefined,
               line: undefined,
               direction: undefined,
               capper: effectiveCapper?.capperId,
@@ -2570,6 +2594,7 @@ export function BetForm({
             </p>
           </div>
           <div
+            data-testid="offer-status"
             className={cn(
               'rounded-full px-3 py-1 text-xs font-semibold',
               offerStatus.tone === 'live' && 'bg-emerald-500/15 text-emerald-300',
@@ -2640,6 +2665,7 @@ export function BetForm({
                 {browseSearchResults.map((result) => {
                   const isSelected = result.matchup.eventId === selectedMatchupId;
                   const isLive = isLiveGame(result.matchup);
+                  const searchContext = describeSearchResultContext(result);
 
                   return (
                     <button
@@ -2660,9 +2686,9 @@ export function BetForm({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1">
                           <p className="font-medium text-foreground">{result.displayName}</p>
-                          <p className="text-xs text-muted-foreground">{result.contextLabel}</p>
+                          {searchContext ? <p className="text-xs text-muted-foreground">{searchContext}</p> : null}
                           <p className="text-xs text-muted-foreground">
-                            {formatMatchup(result.matchup)} · {formatSearchTimestamp(result.matchup.eventDate)}
+                            {formatMatchup(result.matchup)} · {formatTimestampLabel(result.matchup.startTime ?? result.matchup.eventDate)}
                             {isLive ? (
                               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
                                 LIVE
@@ -2774,7 +2800,7 @@ export function BetForm({
 
             {isLatestOfferSnapshotStale && latestOfferSnapshotAt ? (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-200">
-                Odds as of {formatOfferSnapshotTime(latestOfferSnapshotAt)}
+                Odds as of {formatObservedAt(latestOfferSnapshotAt)}
               </div>
             ) : null}
 
@@ -4365,7 +4391,7 @@ export function BetForm({
           <Form {...form}>
             <form
               className="space-y-6"
-              onSubmit={form.handleSubmit(onSubmit)}
+              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <div className="section-heading flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -4668,6 +4694,62 @@ export function BetForm({
                       </FormItem>
                     )}
                   />
+
+                  {selectedMarketType ? (
+                    <fieldset className="space-y-3 rounded-xl border border-border bg-background/60 p-4 md:col-span-2">
+                      <legend className="px-1 text-sm font-semibold text-foreground">Good down to (optional)</legend>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {getMarketTypeFamily(selectedMarketType) === 'moneyline'
+                          ? 'The worst odds you would still take.'
+                          : 'The worst number you would still take. If you fill in only one box, the other comes from your pick.'}
+                      </p>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {getMarketTypeFamily(selectedMarketType) !== 'moneyline' ? (
+                          <FormField
+                            control={form.control}
+                            name="goodDownToLine"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Worst number</FormLabel>
+                                <FormControl>
+                                  <SignedNumberInput
+                                    placeholder={lineInputExample(selectedSport, getMarketTypeFamily(selectedMarketType), watchedValues.statType)}
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ''}
+                                    onValueChange={field.onChange}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        ) : null}
+                        <FormField
+                          control={form.control}
+                          name="goodDownToOdds"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Worst price</FormLabel>
+                              <FormControl>
+                                <SignedNumberInput
+                                  integerOnly
+                                  placeholder="e.g. -120"
+                                  name={field.name}
+                                  ref={field.ref}
+                                  onBlur={field.onBlur}
+                                  value={typeof field.value === 'number' && field.value > 0 ? `+${field.value}` : (field.value ?? '')}
+                                  onValueChange={field.onChange}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    </fieldset>
+                  ) : null}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-3">
@@ -4851,24 +4933,27 @@ export function BetForm({
             artwork={identityMode === 'manual' ? undefined : {
               sport: selectedSport,
               playerParticipantId: selectedMarketType === 'player-prop'
-                ? eventBrowse?.participants.find(participant => participant.participantType === 'player' &&
-                  (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId))?.participantId ?? selectedPlayerId
+                ? slipPlayer?.participantId ?? selectedPlayerId
                 : null,
               teamParticipantId: selectedTeamId
                 ? mediaTeamParticipantId(selectedTeamId, matchupTeams)
-                : selectedMarketType !== 'player-prop' ? matchupTeams[0]?.participantId ?? awayParticipantId : null,
+                : selectedMarketType === 'player-prop'
+                  ? slipPlayerTeam?.participantId ?? null
+                  : matchupAwayTeam?.participantId ?? awayParticipantId,
               secondaryTeamParticipantId: !selectedTeamId && selectedMarketType !== 'player-prop'
-                ? matchupTeams[1]?.participantId ?? homeParticipantId : null,
+                ? matchupHomeTeam?.participantId ?? homeParticipantId : null,
               playerName: watchedValues.playerName,
               teamName: selectedTeamId
                 ? matchupTeams.find(team => team.participantId === selectedTeamId || team.teamId === selectedTeamId)?.displayName ?? watchedValues.team
-                : matchupTeams[0]?.displayName ?? watchedValues.awayParticipantName,
-              secondaryTeamName: matchupTeams[1]?.displayName ?? watchedValues.homeParticipantName,
+                : selectedMarketType === 'player-prop'
+                  ? slipPlayerTeam?.displayName ?? slipPlayer?.teamName ?? watchedValues.team
+                  : matchupAwayTeam?.displayName ?? watchedValues.awayParticipantName,
+              secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
             submissionBlocked={missingQaIdentity}
             values={watchedValues}
             isSubmitting={isSubmitting}
-            onSubmit={() => void form.handleSubmit(onSubmit)()}
+            onSubmit={() => void form.handleSubmit(onSubmit, onInvalid)()}
             legs={legSummaries}
             onRemoveLeg={handleRemoveLeg}
             onMoveLeg={handleMoveLeg}

@@ -23,7 +23,7 @@ const LIVE = (() => {
 
 // ── 1. Real, current instruction files pass ─────────────────────────────
 
-test('real current-instruction files (AGENTS.md, .claude/commands/*.md, lane-governor.md) contain no stale concurrency claims', () => {
+test('real current-instruction files (AGENTS.md, .claude/commands/*.md) contain no stale concurrency claims', () => {
   const report = buildDriftReport();
   assert.equal(
     report.verdict,
@@ -31,8 +31,7 @@ test('real current-instruction files (AGENTS.md, .claude/commands/*.md, lane-gov
     `expected PASS, got findings: ${JSON.stringify(report.findings, null, 2)}`,
   );
   assert.ok(report.files_checked.includes('AGENTS.md'));
-  assert.ok(report.files_checked.includes('.claude/agents/lane-governor.md'));
-  assert.ok(report.files_checked.includes('.claude/commands/dispatch.md'));
+  assert.ok(report.files_checked.includes('.claude/commands/verification.md'));
   assert.ok(report.files_checked.length > 5, 'expected multiple command docs to be checked');
 });
 
@@ -239,9 +238,8 @@ test("the guard's live base config matches loadConcurrencyConfig() and execution
 test('resolveCommandDocs enumerates .claude/commands/*.md deterministically', () => {
   const docs = resolveCommandDocs();
   assert.ok(docs.length > 5);
-  assert.ok(docs.includes('.claude/commands/dispatch.md'));
-  assert.ok(docs.includes('.claude/commands/lane-management.md'));
-  assert.ok(docs.includes('.claude/commands/loop-dispatch.md'));
+  assert.ok(docs.includes('.claude/commands/verification.md'));
+  assert.ok(docs.includes('.claude/commands/pr-unblock.md'));
   const sorted = [...docs].sort();
   assert.deepEqual(docs, sorted, 'resolveCommandDocs must return a deterministically sorted list');
 });
@@ -249,6 +247,5 @@ test('resolveCommandDocs enumerates .claude/commands/*.md deterministically', ()
 test('resolveAllowlist includes the static files plus every command doc', () => {
   const allowlist = resolveAllowlist();
   assert.ok(allowlist.includes('AGENTS.md'));
-  assert.ok(allowlist.includes('.claude/agents/lane-governor.md'));
-  assert.ok(allowlist.includes('.claude/commands/dispatch.md'));
+  assert.ok(allowlist.includes('.claude/commands/verification.md'));
 });

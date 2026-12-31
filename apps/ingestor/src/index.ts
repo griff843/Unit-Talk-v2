@@ -21,7 +21,10 @@ import {
   createLokiLogWriter,
   type RuntimeTruthReport,
 } from '@unit-talk/observability';
-import { parseConfiguredLeagues, runIngestorCycles } from './ingestor-runner.js';
+import {
+  parseConfiguredLeagues,
+  runIngestorCycles,
+} from './ingestor-runner.js';
 import { LineDropAlerter } from './line-drop-alerter.js';
 import {
   resolveHeartbeatFile,

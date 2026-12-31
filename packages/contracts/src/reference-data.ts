@@ -80,6 +80,8 @@ export const V1_REFERENCE_DATA: ReferenceDataCatalog = {
         'Points + Rebounds',
         'Points + Assists',
         'Rebounds + Assists',
+        'Double-Double',
+        'Triple-Double',
       ],
       teams: [
         'Hawks', 'Celtics', 'Nets', 'Hornets', 'Bulls', 'Cavaliers',
@@ -105,6 +107,8 @@ export const V1_REFERENCE_DATA: ReferenceDataCatalog = {
         'Points + Rebounds',
         'Points + Assists',
         'Rebounds + Assists',
+        'Double-Double',
+        'Triple-Double',
       ],
       teams: [],
     },
@@ -123,7 +127,9 @@ export const V1_REFERENCE_DATA: ReferenceDataCatalog = {
         'Receiving Yards',
         'Receptions',
         'Touchdowns',
-        'Tackles',
+        'Tackles + Assists',
+        'Solo Tackles',
+        'Assisted Tackles',
       ],
       teams: [
         'Cardinals', 'Falcons', 'Ravens', 'Bills', 'Panthers', 'Bears',

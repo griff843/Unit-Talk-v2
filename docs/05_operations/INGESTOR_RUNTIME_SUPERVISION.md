@@ -194,5 +194,6 @@ still posts the moves it finds at that moment, as any live pass does. The workfl
 the variable takes effect on the next scheduled pass, without a deploy.
 
 **Don't switch it on yet.** The pass reads only the newest 10,000 saved prices, and one full NBA round
-saves more than that, so it can miss a move or show it too small. Fix that first. Switching it on is its
+saves more than that, so it can miss a move or show it too small. Fix that first. The job also needs the Discord
+bot token and channel list again, and stops with an error if the switch is on without them. Switching it on is its
 own decision for Griff. The freshness alarms are a separate job and are always live.

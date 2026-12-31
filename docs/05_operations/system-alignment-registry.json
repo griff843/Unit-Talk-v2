@@ -12,10 +12,8 @@
   ],
   "active_authority_files": [
     "docs/05_operations/AGENT_OPERATING_MODEL.md",
-    "docs/05_operations/AGENT_TOOLING_CLASSIFICATION.md",
     "docs/05_operations/SPRINT_MODEL_v2.md",
-    "docs/05_operations/docs_authority_map.md",
-    "docs/05_operations/agent-role-contracts.md"
+    "docs/05_operations/docs_authority_map.md"
   ],
   "historical_files": [
     "docs/06_status/ISSUE_QUEUE.md",
@@ -49,63 +47,6 @@
   ],
   "tool_surfaces": [
     {
-      "name": "runtime-verifier",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation during lane review; partial workflow trigger on proof-path PRs",
-      "automation": ".github/workflows/runtime-verifier-gate.yml",
-      "equivalent_gate": ".github/workflows/runtime-verifier-gate.yml",
-      "required_check_status": "limited-required",
-      "artifact": "runtime verifier workflow/check output",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1045"
-    },
-    {
-      "name": "proof-auditor",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation during proof review",
-      "required_check_status": "not-required",
-      "artifact": "operator transcript or proof-auditor-gate output",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1046"
-    },
-    {
-      "name": "lane-reconciler",
-      "kind": "prompt-agent",
-      "category": "scheduled-monitor",
-      "owner": "claude-governance",
-      "trigger": ".github/workflows/ops-reconcile.yml schedule and workflow_dispatch",
-      "automation": ".github/workflows/ops-reconcile.yml"
-      ,
-      "required_check_status": "not-required",
-      "artifact": "ops reconcile workflow output"
-    },
-    {
-      "name": "codex-return-reviewer",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation during PR review",
-      "required_check_status": "not-required",
-      "artifact": "operator transcript or PR review packet",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1047"
-    },
-    {
-      "name": "pr-risk-reviewer",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation during PR risk review",
-      "required_check_status": "not-required",
-      "artifact": "operator transcript or PR risk packet",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1047"
-    },
-    {
       "name": "ci-triage",
       "kind": "prompt-agent",
       "category": "manual-diagnostic",
@@ -115,28 +56,6 @@
       "artifact": "operator transcript",
       "manual_allowance": "diagnostic",
       "target_issue": "UTV2-1050"
-    },
-    {
-      "name": "lane-governor",
-      "kind": "prompt-agent",
-      "category": "manual-transitional",
-      "owner": "claude-governance",
-      "trigger": "manual invocation before dispatch",
-      "required_check_status": "not-required",
-      "artifact": "operator transcript or dispatch packet",
-      "manual_allowance": "transitional wiring gap",
-      "target_issue": "UTV2-1048"
-    },
-    {
-      "name": "db-proof-reviewer",
-      "kind": "prompt-agent",
-      "category": "archive-delete-candidate",
-      "owner": "claude-governance",
-      "trigger": "manual legacy invocation only",
-      "required_check_status": "not-required",
-      "artifact": "none; candidate for retirement",
-      "manual_allowance": "archive/delete candidate",
-      "target_issue": "UTV2-1049"
     },
     {
       "name": "scripts/ops/runtime-verifier-gate.ts",

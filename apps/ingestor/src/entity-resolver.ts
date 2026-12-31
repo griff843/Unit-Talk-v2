@@ -220,28 +220,7 @@ export async function resolveSgoEntities(
     }
     t.teamLinkMs += performance.now() - teamLinkStart;
 
-    const playerMap = new Map<string, SGOResolvedPlayer>();
-    // Players known only from odds get a name made from their provider id.
-    const placeholderNames = new Set<SGOResolvedPlayer>();
-    for (const player of event.players) {
-      playerMap.set(player.playerId, player);
-    }
-    for (const providerParticipantId of event.providerParticipantIds) {
-      if (isReservedSideParticipantId(providerParticipantId)) {
-        continue;
-      }
-      if (!playerMap.has(providerParticipantId)) {
-        const oddsOnlyPlayer: SGOResolvedPlayer = {
-          playerId: providerParticipantId,
-          teamId: null,
-          displayName: deriveDisplayNameFromProviderId(providerParticipantId),
-          firstName: null,
-          lastName: null,
-        };
-        placeholderNames.add(oddsOnlyPlayer);
-        playerMap.set(providerParticipantId, oddsOnlyPlayer);
-      }
-    }
+    const { playerMap, placeholderNames } = readListedPeople(event);
 
     const sideRoles = new Map<string, SideRole>();
     if (onePersonSides) {
@@ -412,6 +391,51 @@ async function getTeamsForSport(
 }
 
 type SideRole = Extract<EventParticipantRole, 'home' | 'away'>;
+
+/** Everyone the feed names in an event, by feed id. */
+function readListedPeople(event: SGOResolvedEvent): {
+  playerMap: Map<string, SGOResolvedPlayer>;
+  placeholderNames: Set<SGOResolvedPlayer>;
+} {
+  const playerMap = new Map<string, SGOResolvedPlayer>();
+  // Players known only from odds get a name made from their provider id.
+  const placeholderNames = new Set<SGOResolvedPlayer>();
+  for (const player of event.players) {
+    playerMap.set(player.playerId, player);
+  }
+  for (const providerParticipantId of event.providerParticipantIds) {
+    if (isReservedSideParticipantId(providerParticipantId)) {
+      continue;
+    }
+    if (!playerMap.has(providerParticipantId)) {
+      const oddsOnlyPlayer: SGOResolvedPlayer = {
+        playerId: providerParticipantId,
+        teamId: null,
+        displayName: deriveDisplayNameFromProviderId(providerParticipantId),
+        firstName: null,
+        lastName: null,
+      };
+      placeholderNames.add(oddsOnlyPlayer);
+      playerMap.set(providerParticipantId, oddsOnlyPlayer);
+    }
+  }
+  return { playerMap, placeholderNames };
+}
+
+/**
+ * The feed id of the one person on each side of a fight, by the rule that linked them when the
+ * fight was stored. Null when the feed no longer shows who both of them are.
+ */
+export function readOnePersonSideIds(
+  event: SGOResolvedEvent,
+): { home: string; away: string } | null {
+  const { playerMap, placeholderNames } = readListedPeople(event);
+  const { roles } = resolveOnePersonSides(event.teams, playerMap, placeholderNames);
+  const idOn = (side: SideRole) => [...roles].find(([, role]) => role === side)?.[0];
+  const home = idOn('home');
+  const away = idOn('away');
+  return home && away ? { home, away } : null;
+}
 
 /**
  * Finds the person on each side of a one-person event and adds them to `playerMap` if the

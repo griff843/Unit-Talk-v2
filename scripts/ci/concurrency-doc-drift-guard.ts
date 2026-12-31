@@ -54,9 +54,9 @@ const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 // (see docs/06_status/proof/**, docs/06_status/lanes/**, and other dated
 // records that correctly cite a past ceiling and must never be flagged).
 
-const STATIC_ALLOWLIST: string[] = ['AGENTS.md', '.claude/agents/lane-governor.md'];
+const STATIC_ALLOWLIST: string[] = ['AGENTS.md'];
 
-/** `.claude/commands/*.md` — every dispatch/lane-management skill doc. */
+/** `.claude/commands/*.md` — every command doc. */
 export function resolveCommandDocs(root = SCRIPT_ROOT): string[] {
   const dir = path.join(root, '.claude', 'commands');
   if (!existsSync(dir)) return [];

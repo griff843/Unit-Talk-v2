@@ -10,6 +10,7 @@ import {
   recapDeliveryStops,
   type RecapLeftOutReason,
 } from './human-capper-recap-gate.js';
+import { openScoreReview, type DisputeReader } from './score-dispute.js';
 import { readReplacedResult } from './settlement-correction.js';
 
 export type RecapPeriod = 'daily' | 'weekly' | 'monthly';
@@ -73,6 +74,7 @@ export interface RecapSummary {
   totalPicks: number;
   windowDescription: string;
   sampleContext: string;
+  /** The best result, which can be a loss: the recap is filed under this pick. Shown only when it won. */
   topPlay: RecapTopPlay;
   picks: RecapPickLine[];
 }
@@ -92,12 +94,19 @@ export interface PostRecapOptions {
 
 type RecapDeliveryRepositories = Pick<
   RepositoryBundle,
-  'settlements' | 'picks' | 'outbox' | 'receipts' | 'audit' | 'killSwitch'
+  | 'settlements'
+  | 'picks'
+  | 'outbox'
+  | 'receipts'
+  | 'audit'
+  | 'killSwitch'
+  | 'runs'
+  | 'gradeResults'
 >;
 
 type RecapComputeRepositories = Pick<
   RepositoryBundle,
-  'settlements' | 'picks' | 'killSwitch' | 'outbox'
+  'settlements' | 'picks' | 'killSwitch' | 'outbox' | 'runs' | 'gradeResults'
 >;
 
 /** How many settled picks a recap left out, by reason. */
@@ -135,7 +144,9 @@ export type PostRecapResult =
         | 'no settled picks in window'
         | 'DISCORD_BOT_TOKEN not configured'
         | 'channel target could not be resolved'
-        | 'discord post failed';
+        | 'discord post failed'
+        | 'recap send claim unavailable'
+        | 'recap send in doubt';
     };
 
 const UTC_DAY_MS = 24 * 60 * 60 * 1000;
@@ -356,13 +367,25 @@ function hasRecapResult(row: SettlementRecord): boolean {
 }
 
 /**
+ * How long after its window closes a recap of this period posts: 11:00, 18:00 and 20:00 ET
+ * (`recap-scheduler.ts`). A score change in between holds a pick out of that recap.
+ */
+const POST_DELAY_MS: Record<RecapPeriod, number> = {
+  daily: 0,
+  weekly: 7 * 60 * 60 * 1000,
+  monthly: 9 * 60 * 60 * 1000,
+};
+
+/**
  * Whether a recap of this period that ended before this window covered the pick: at that
- * recap's cutoff, its newest settled row was a result. A void is a result too.
+ * recap's cutoff, its newest settled row was a result. A void is a result too. A pick whose
+ * score was in dispute when that recap posted was left out of it (WORK-2026122611).
  */
 function shownInEarlierRecap(
   period: RecapPeriod,
   window: RecapWindow,
   history: readonly SettlementRecord[],
+  disputeAt: DisputeReader,
 ): boolean {
   const settled = history
     .filter((row) => row.status === 'settled')
@@ -375,7 +398,13 @@ function shownInEarlierRecap(
     cutoff = Date.parse(getRecapWindow(period, new Date(cutoff - 1)).endsAt)
   ) {
     const newest = settled.find((entry) => entry.at < cutoff);
-    if (newest && hasRecapResult(newest.row)) return true;
+    if (
+      newest &&
+      hasRecapResult(newest.row) &&
+      !disputeAt(cutoff + POST_DELAY_MS[period])
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -435,6 +464,7 @@ export async function computeRecapDetail(
   }
   const relevantSettlements: SettlementRecord[] = [];
   const corrections = new Map<string, RecapCorrection>();
+  const scoreReview = openScoreReview(repositories);
   for (const [pickId, rows] of rowsByPick) {
     if (!rows.some((row) => row.created_at < window.endsAt)) continue;
     const settled = rows.filter((row) => row.status === 'settled');
@@ -452,14 +482,21 @@ export async function computeRecapDetail(
     if (settled.at(-1)?.corrects_id) {
       try {
         history = await repositories.settlements.listByPick(pickId);
-        if (shownInEarlierRecap(period, window, history)) {
-          leftOut.set(pickId, 'earlier-recap');
-          continue;
-        }
       } catch {
         leftOut.set(pickId, 'settlement-history-unreadable');
         continue;
       }
+    }
+    // A failed read of the score changes fails the recap, and the scheduler tries again.
+    const disputeAt = await scoreReview.forPick(pickId, history);
+    if (history !== rows && shownInEarlierRecap(period, window, history, disputeAt)) {
+      leftOut.set(pickId, 'earlier-recap');
+      continue;
+    }
+    const dispute = disputeAt();
+    if (dispute) {
+      leftOut.set(pickId, dispute.reason);
+      continue;
     }
     const replaced = readReplacedResult(latest, history);
     if (replaced.corrected) {
@@ -836,10 +873,26 @@ async function postRecapPage(
     };
   }
 
-  const outbox =
-    existingOutbox &&
-    (existingOutbox.status === 'pending' ||
-      existingOutbox.status === 'processing')
+  // RECAP_SEND_ONCE_GUARD_START
+  // A processing row means a send for this window is under way or stopped
+  // after Discord may have accepted it. It is never sent again from here.
+  if (existingOutbox?.status === 'processing') {
+    return resolveRecapSendInDoubt(repositories, existingOutbox.id, channel, summary);
+  }
+
+  // A pending row that has been tried before is sent again only when this
+  // service recorded that Discord refused it. Anything else put it back
+  // (a stale-claim sweep, a manual reset), and the earlier post may have landed.
+  if (
+    existingOutbox?.status === 'pending' &&
+    existingOutbox.attempt_count > 0 &&
+    !existingOutbox.last_error?.startsWith(RECAP_REJECTED_PREFIX)
+  ) {
+    return resolveRecapSendInDoubt(repositories, existingOutbox.id, channel, summary);
+  }
+
+  const pendingOutbox =
+    existingOutbox?.status === 'pending'
       ? existingOutbox
       : await repositories.outbox.enqueue({
           pickId: summary.topPlay.pickId,
@@ -847,6 +900,21 @@ async function postRecapPage(
           idempotencyKey,
           payload: buildRecapOutboxPayload(summary, channel, channelId, embed),
         });
+
+  // Take the row before the send, in one conditional write, so that two
+  // senders cannot both post it and a stop after the post leaves a mark.
+  if (!repositories.outbox.claimForSend) {
+    return { ok: false, reason: 'recap send claim unavailable' };
+  }
+  const outbox = await repositories.outbox.claimForSend(
+    pendingOutbox.id,
+    RECAP_SENDER_ID,
+    pendingOutbox.attempt_count,
+  );
+  if (!outbox) {
+    return resolveRecapSendInDoubt(repositories, pendingOutbox.id, channel, summary);
+  }
+  // RECAP_SEND_ONCE_GUARD_END
 
   let response: Response;
   try {
@@ -865,6 +933,11 @@ async function postRecapPage(
     );
 
     if (!response.ok) {
+      // A gateway can fail after Discord accepted the post. Reuse the
+      // lost-response path, preserving the claim and the HTTP cause.
+      if (response.status >= 500 || response.status === 408 || response.status < 400) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       const terminalFailure =
         response.status >= 400 &&
         response.status < 500 &&
@@ -882,6 +955,32 @@ async function postRecapPage(
     }
   } catch (error) {
     const errorMessage = describeDeliveryError(error, botToken);
+    // RECAP_TRANSPORT_DOUBT_GUARD_START
+    // No response is not a refusal. Unless the connection was never made,
+    // Discord may have taken the post, so the row keeps its claim.
+    if (!neverReachedDiscord(error)) {
+      await repositories.audit.record({
+        entityType: 'distribution_outbox',
+        entityId: outbox.id,
+        entityRef: summary.topPlay.pickId,
+        action: 'distribution.send_in_doubt',
+        actor: 'recap-service',
+        payload: {
+          outboxId: outbox.id,
+          target: channel,
+          channelId,
+          recapPeriod: summary.period,
+          windowEndsAt: summary.window.endsAt,
+          error: errorMessage,
+        },
+      });
+      return {
+        ok: false,
+        reason: RECAP_SEND_IN_DOUBT_REASON,
+        cause: errorMessage,
+      };
+    }
+    // RECAP_TRANSPORT_DOUBT_GUARD_END
     await recordRecapDeliveryFailure({
       repositories,
       outbox,
@@ -936,6 +1035,57 @@ async function postRecapPage(
     channel,
     summary,
     dryRun: false,
+  };
+}
+
+/** Starts `last_error` on a recap row that Discord refused, which makes it safe to send again. */
+export const RECAP_REJECTED_PREFIX = 'recap post rejected: ';
+
+/** Connect-phase faults: the request never left, so nothing can have been posted. */
+const NEVER_CONNECTED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function neverReachedDiscord(error: unknown): boolean {
+  const codeOf = (value: unknown) =>
+    typeof value === 'object' && value !== null && 'code' in value
+      ? String((value as { code: unknown }).code)
+      : '';
+  const cause = error instanceof Error ? error.cause : undefined;
+  return NEVER_CONNECTED_CODES.has(codeOf(error)) || NEVER_CONNECTED_CODES.has(codeOf(cause));
+}
+
+/** The claimed_by value on a recap row this service is sending. */
+export const RECAP_SENDER_ID = 'recap-service';
+export const RECAP_SEND_IN_DOUBT_REASON = 'recap send in doubt' as const;
+
+/**
+ * Another sender holds this window's row, or an earlier send stopped after the
+ * post. With a recorded Discord receipt the post is known to have landed, so
+ * the row is finished. Without one nothing is posted: a second post cannot be
+ * taken back, and an operator can reset the row once Discord has been checked.
+ */
+async function resolveRecapSendInDoubt(
+  repositories: RecapDeliveryRepositories,
+  outboxId: string,
+  channel: string,
+  summary: RecapSummary,
+): Promise<PostRecapResult> {
+  const receipt = await repositories.receipts.findLatestByOutboxId(
+    outboxId,
+    'discord.message',
+  );
+  if (receipt) {
+    await repositories.outbox.markSent(outboxId);
+    return { ok: true, postsCount: 0, channel, summary, dryRun: false };
+  }
+  return {
+    ok: false,
+    reason: RECAP_SEND_IN_DOUBT_REASON,
+    cause: `outbox row ${outboxId} is already claimed for this window; it may have reached Discord, so it was not posted again`,
   };
 }
 
@@ -1007,9 +1157,10 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
             : undefined,
       },
       {
+        // Only a win is a top play. On a day without one, the results below say it all.
         name: 'Top Play',
         value:
-          summary.topPlay.result === 'void'
+          summary.topPlay.result !== 'win'
             ? undefined
             : [
                 `**${summary.topPlay.selection}** (${summary.topPlay.market})`,
@@ -1273,7 +1424,7 @@ async function recordRecapDeliveryFailure(input: {
 
   await input.repositories.outbox.markFailed(
     input.outbox.id,
-    input.errorMessage,
+    `${RECAP_REJECTED_PREFIX}${input.errorMessage}`,
     nextAttemptAt,
   );
   await input.repositories.audit.record({

@@ -8,7 +8,7 @@ name: Model Performance Monitor
 # cache (ephemeral) and as a workflow artifact for cross-run diffing.
 #
 # Secret required: UNIT_TALK_OPS_ALERT_WEBHOOK_URL (Discord webhook)
-# Secret required: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+# Secrets required: SUPABASE_URL, MONITORING_SUPABASE_SECRET_KEY
 
 on:
   schedule:
@@ -21,14 +21,35 @@ on:
         required: false
         default: '2026-05-10'
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   monitor:
     name: Model Performance Monitor
+    # Production keys live in this environment. GitHub gives them to jobs on main only.
+    environment: production-monitoring
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      # Runs the deployed version, not the newest main: .github/actions/deployed-version.
+      - name: Fetch the version lookup
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/deployed-version
+          path: .deployed-version
+          persist-credentials: false
+
+      - name: Find the deployed version
+        id: deployed
+        uses: ./.deployed-version/.github/actions/deployed-version
+
+      - name: Check out the deployed version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.deployed.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -70,7 +91,7 @@ jobs:
           cat .out/ops/monitor-result.json
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MONITORING_SUPABASE_SECRET_KEY }}
 
       - name: Save snapshot
         uses: actions/cache/save@v4

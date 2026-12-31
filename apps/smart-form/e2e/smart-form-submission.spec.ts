@@ -554,7 +554,7 @@ test('live-offer search flow supports canonical entity selection and successful 
 
   await page.getByPlaceholder('Type a player, team, or matchup').fill('Jam');
   await expect(page.getByRole('button', { name: /Jamal Murray/i })).toBeVisible();
-  await expect(page.getByText('Nuggets · Jazz @ Nuggets · Apr 2, 11:00 PM')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Jamal Murray/i })).toContainText('Jazz @ Nuggets');
   await page.getByRole('button', { name: /Jamal Murray/i }).click();
 
   await expect(page.getByRole('button', { name: /PROP Player Prop/i }).first()).toBeVisible();
@@ -565,12 +565,22 @@ test('live-offer search flow supports canonical entity selection and successful 
   await expect(page.getByRole('button', { name: /William Hill/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /SGO/i })).toHaveCount(0);
 
+  // Without a conviction nothing is sent, and the form says so instead of looking submitted.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await expect(page.getByText('Pick not submitted', { exact: true })).toBeVisible();
+  await expect(page.getByText('Missing or not valid: Conviction.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Choose a conviction from 1 to 10')).toBeInViewport();
+  await expect(page.getByRole('button', { name: '6', exact: true })).toBeFocused();
+  expect(submittedPayload).toBeNull();
+
   await page.getByRole('button', { name: '8', exact: true }).click();
   await page.getByRole('button', { name: '1u', exact: true }).click();
 
   await page.getByRole('button', { name: 'Submit Pick' }).first().click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
+  await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
   await expect(page.getByText('pick_test_123')).toBeVisible();
   await expect(page.getByText('Conviction')).toBeVisible();
   await expect(page.getByText('8/10')).toBeVisible();
@@ -911,6 +921,109 @@ test('player-prop fallback keeps the selected matchup compact when live offers a
   await expect(page.locator('input[name="line"]')).toBeVisible();
 });
 
+test.describe('search results in Eastern time', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('show the start time once and never the date read as midnight', async ({ page }) => {
+    const matchup = {
+      ...nbaLookupMatchupsResponse.data[0]!,
+      eventDate: '2026-04-02',
+      startTime: '2026-04-02T23:30:00.000Z',
+    };
+    const label = 'Apr 2, 12:00 AM';
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: { data: [matchup] } }));
+    await page.route('**/api/reference-data/search?**', (route) => route.fulfill({ json: { data: [
+      { resultType: 'matchup', participantId: null, displayName: 'Knicks @ Celtics', contextLabel: label, teamId: null, teamName: null, matchup },
+      { resultType: 'team', participantId: 'team-celtics', displayName: 'Celtics', contextLabel: `vs Knicks · ${label}`, teamId: 'team-celtics', teamName: 'Celtics', matchup },
+      { resultType: 'player', participantId: 'player-tatum', displayName: 'Jayson Tatum', contextLabel: `Celtics · Knicks @ Celtics · ${label}`, teamId: 'team-celtics', teamName: 'Celtics', matchup },
+    ] } }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: 'Search' }).click();
+    await page.getByPlaceholder('Type a player, team, or matchup').fill('Celtics');
+
+    await expect(page.getByText(/^Knicks @ Celtics · 7:30\sPM/)).toHaveCount(3);
+    await expect(page.getByText('vs Knicks', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Jayson Tatum/ }).getByText('Celtics', { exact: true })).toBeVisible();
+    await expect(page.getByText(/12:00\sAM/)).toHaveCount(0);
+  });
+});
+
+test.describe('live prices outside Eastern time', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+
+  test('the price status waits for a game, game times are Eastern and labeled, and the slip names the player\'s own team', async ({ page }) => {
+    const snapshotAt = new Date(Date.now() - 60_000).toISOString();
+    let releasePrices = () => {};
+    const pricesHeld = new Promise<void>((resolve) => { releasePrices = resolve; });
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: { data: [
+      { ...matchupResponse.data[0]!, eventDate: '2026-04-02', startTime: '2026-04-03T01:00:00.000Z' },
+    ] } }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', async (route) => {
+      await pricesHeld;
+      await route.fulfill({ json: { data: {
+        ...eventBrowseResponse.data,
+        offers: eventBrowseResponse.data.offers.map((offer) => ({ ...offer, snapshotAt })),
+      } } });
+    });
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+
+    const game = page.getByRole('button', { name: /Jazz @ Nuggets/ });
+    const status = page.getByTestId('offer-status');
+    await expect(game).toContainText(/9:00\sPM ET/);
+    await expect(status).toHaveText('Choose a game for live offers');
+
+    await game.click();
+    await expect(status).toHaveText('Loading offers');
+    releasePrices();
+    await expect(status).toHaveText('Live offers available');
+
+    await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+    await page.getByRole('button', { name: 'Jamal Murray', exact: true }).click();
+    const artwork = page.getByTestId('participant-artwork');
+    await expect(artwork).toContainText('Jamal Murray');
+    await expect(artwork).toContainText('Nuggets · NBA');
+    await expect(artwork).not.toContainText('Jazz');
+  });
+
+  test('prices that fail to load are not reported as no live offers', async ({ page }) => {
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: matchupResponse }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', (route) => route.fulfill({
+      status: 500, json: { error: { code: 'INTERNAL', message: 'Unable to load offers' } },
+    }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Jazz @ Nuggets/ }).click();
+    await expect(page.getByTestId('offer-status')).toHaveText('Offers didn’t load');
+  });
+
+  test('old prices show the Eastern time they were seen', async ({ page }) => {
+    await page.route('**/api/reference-data/catalog', (route) => route.fulfill({ json: catalogResponse }));
+    await page.route('**/api/reference-data/matchups?**', (route) => route.fulfill({ json: matchupResponse }));
+    await page.route('**/api/reference-data/events/evt-1/browse*', (route) => route.fulfill({ json: eventBrowseResponse }));
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Jazz @ Nuggets/ }).click();
+    await expect(page.getByText(/^Odds as of Apr 2, 6:55\sPM ET$/)).toBeVisible();
+  });
+});
+
 test('units and conviction expose operator-safe bounded controls', async ({ page }) => {
   await page.route('**/api/reference-data/catalog', async (route) => {
     await route.fulfill({
@@ -1164,6 +1277,7 @@ test('total fallback keeps the selected matchup compact when live offers are mis
   await expect(page.locator('form').getByText('Market Family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Over.*Enter total/i })).toBeVisible();
+  await expect(page.getByTestId('participant-artwork').getByRole('heading')).toHaveText('Knicks @ Celtics');
   await expect(page.getByRole('button', { name: /Under.*Enter total/i })).toBeVisible();
   await expect(page.getByLabel('Matchup')).toHaveCount(0);
   await expect(page.getByLabel('Over / Under')).toHaveCount(0);
@@ -1507,3 +1621,75 @@ test('a structured-fallback player prop with no scheduled event submits', async 
   expect(resolution?.player?.teamId).toBe('team-celtics');
   expect(payload.metadata?.eventId ?? null).toBeNull();
 });
+
+for (const { screen, viewport, submitLabel } of [
+  { screen: 'phone', viewport: { width: 390, height: 844 }, submitLabel: 'Submit' },
+  { screen: 'desktop', viewport: { width: 1280, height: 720 }, submitLabel: 'Submit Pick ↗' },
+]) {
+  test(`${screen}: a pick missing odds and conviction says so, keeps what was entered, and sends once when corrected`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const sent: Array<Record<string, unknown>> = [];
+    for (const [url, body] of [
+      ['**/api/reference-data/catalog', catalogResponse],
+      ['**/api/reference-data/matchups?**', nbaLookupMatchupsResponse],
+      ['**/api/reference-data/events/evt-celtics/browse*', nbaLookupEventBrowseResponse],
+    ] as const) {
+      await page.route(url, (route) => route.fulfill({ json: body }));
+    }
+    await page.route('**/api/submissions', async (route) => {
+      sent.push(route.request().postDataJSON() as Record<string, unknown>);
+      // Slow enough for a second tap to land while the first is still saving.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({
+        json: { data: { submissionId: 'sub_once', pickId: 'pick_once', lifecycleState: 'validated' } },
+      });
+    });
+    const submit = page.getByTestId('smart-form-submit-button').filter({ visible: true });
+    const odds = page.locator('input[name="odds"]');
+    const requestDelivery = page.getByRole('radio', { name: /Request Official Pick Delivery/ });
+    const chosenUnits = page.getByRole('button', { name: 'Decrease units' }).locator('xpath=following-sibling::span');
+
+    await page.goto('/submit');
+    await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
+    await page.getByRole('button', { name: 'NBA' }).click();
+    await page.getByLabel('Date').fill('2026-04-02');
+    await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
+    await page.getByRole('button', { name: /SPR\s*Spread/i }).first().click();
+    await page.getByRole('button', { name: /Celtics.*-4.5.*-110/i }).click();
+    await page.getByRole('button', { name: '2u', exact: true }).click();
+    await requestDelivery.check();
+    await odds.fill('');
+
+    await expect(submit).toHaveText(submitLabel);
+    await submit.click();
+
+    await expect(page.getByText('Pick not submitted', { exact: true })).toBeInViewport();
+    await expect(page.getByText('Missing or not valid: Odds, Conviction.', { exact: true })).toBeInViewport();
+    await expect(odds).toBeInViewport();
+    await expect(odds).toBeFocused();
+    // The phone's button sits in the bar fixed to the bottom of the screen.
+    if (screen === 'phone') await expect(submit).toBeInViewport();
+    await expect(submit).toBeEnabled();
+    expect(sent).toHaveLength(0);
+
+    await expect(page.getByLabel('Date')).toHaveValue('2026-04-02');
+    await expect(chosenUnits).toHaveText('2');
+    await expect(requestDelivery).toBeChecked();
+
+    // Only the two missing answers are given. Everything else is sent as first entered.
+    await odds.fill('-115');
+    await page.getByRole('button', { name: '8', exact: true }).click();
+    await submit.dblclick();
+
+    await expect(page.getByText('Pick Saved')).toBeVisible();
+    await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      selection: expect.stringContaining('Celtics -4.5'),
+      line: -4.5,
+      odds: -115,
+      stakeUnits: 2,
+      metadata: { eventId: 'evt-celtics', capperConviction: 8, sportsbook: 'fanatics', distributionMode: 'delivery-eligible' },
+    });
+  });
+}

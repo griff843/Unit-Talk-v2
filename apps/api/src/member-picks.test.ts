@@ -321,6 +321,84 @@ test('the Discord bot service key and an operator key read exactly the member-vi
   });
 });
 
+for (const route of ['/api/picks?status=validated,posted,settled', '/api/settlements/recent']) {
+  test(`WORK-2026122715: GET ${route} follows the member pick policy, and gives the bot official picks only`, async () => {
+    await withAuthKeys(async () => {
+      const repositories = createInMemoryRepositoryBundle();
+      const ids = await seed(repositories);
+      for (const id of ids.values()) {
+        await repositories.settlements.record({
+          pickId: id, status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+          evidenceRef: 'test://reader', settledBy: 'operator:test', settledAt: '2026-10-30T12:00:00.000Z', payload: {},
+        });
+      }
+      const read = (base: string, token?: string) =>
+        fetch(base + route, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+      await withServer(repositories, async (base) => {
+        for (const [token, expected] of [
+          [undefined, 401],
+          ['not-a-configured-key', 401],
+          [AUTH_KEYS.UNIT_TALK_API_KEY_SUBMITTER, 403],
+          [AUTH_KEYS.UNIT_TALK_API_KEY_WORKER, 403],
+        ] as const) {
+          const response = await read(base, token);
+          const raw = await response.text();
+          assert.equal(response.status, expected, token ?? 'no key');
+          for (const id of ids.values()) assert.ok(!raw.includes(id), 'a refused response must not contain any pick id');
+        }
+        const shown = async (token: string) => {
+          const response = await read(base, token);
+          assert.equal(response.status, 200, token);
+          const body = (await response.json()) as { picks?: Array<{ id: string }>; settlements?: Array<{ pick_id: string }> };
+          return new Set(body.picks?.map((pick) => pick.id) ?? body.settlements?.map((row) => row.pick_id));
+        };
+        assert.deepEqual(
+          await shown(AUTH_KEYS.UNIT_TALK_BOT_API_KEY),
+          new Set(cases.filter((c) => c.visible).map((c) => ids.get(c.label)!)),
+        );
+        assert.ok((await shown(AUTH_KEYS.UNIT_TALK_API_KEY_OPERATOR)).size > 2, 'an operator still sees the rest');
+      });
+    });
+  });
+}
+
+test('WORK-2026122715: 210 newer Track Only results do not push an official result out of /results', async () => {
+  await withAuthKeys(async () => {
+    const repositories = createInMemoryRepositoryBundle();
+    const trackOnly = { ...official, distributionMode: 'track-only', deliveryAuthorization: authorization('refused') };
+    const add = async (metadata: Record<string, unknown>, createdAt: string) => {
+      const id = randomUUID();
+      await repositories.picks.savePick({
+        id, submissionId: randomUUID(), market: 'Moneyline', selection: 'Pick', odds: -110, stakeUnits: 1,
+        source: 'smart-form', approvalStatus: 'approved', promotionStatus: 'not_eligible',
+        lifecycleState: 'settled', metadata, createdAt,
+      });
+      await repositories.settlements.record({
+        pickId: id, status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+        evidenceRef: 'test://crowded', settledBy: 'operator:test', settledAt: createdAt, payload: {},
+      });
+      return id;
+    };
+    // Oldest first in the pick list, newest first in the results: Track Only on both sides.
+    for (let i = 0; i < 205; i++) await add(trackOnly, new Date(Date.UTC(2026, 8, 1, 0, i)).toISOString());
+    const id = await add(official, '2026-10-01T00:00:00.000Z');
+    for (let i = 0; i < 210; i++) await add(trackOnly, new Date(Date.UTC(2026, 9, 2, 0, i)).toISOString());
+    await withServer(repositories, async (base) => {
+      const headers = { authorization: `Bearer ${AUTH_KEYS.UNIT_TALK_BOT_API_KEY}` };
+      const results = (await (await fetch(`${base}/api/settlements/recent?limit=50`, { headers })).json()) as { settlements: Array<{ pick_id: string }> };
+      assert.deepEqual(results.settlements.map((row) => row.pick_id), [id]);
+      const list = (await (await fetch(`${base}/api/picks?status=settled&limit=200`, { headers })).json()) as Body;
+      assert.deepEqual(list.picks?.map((pick) => pick.id), [id]);
+
+      const picks = repositories.picks as { listMemberVisibleOfficialPicks?: unknown };
+      picks.listMemberVisibleOfficialPicks = undefined;
+      for (const route of ['/api/settlements/recent', '/api/picks?status=settled']) {
+        assert.equal((await fetch(base + route, { headers })).status, 503, `${route} must refuse, never widen`);
+      }
+    });
+  });
+});
+
 test('canReadMemberPicks admits only an operator or the Discord bot service identity', () => {
   assert.equal(canReadMemberPicks({ role: 'operator', identity: 'operator:abcd1234' }), true);
   assert.equal(canReadMemberPicks({ role: 'submitter', identity: 'submitter:discord-bot:abcd1234' }), true);

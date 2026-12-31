@@ -1,7 +1,8 @@
 ---
 name: ci-triage
-description: Diagnoses failing GitHub Actions workflow runs. Reads workflow logs, identifies the failing step and root cause, pattern-matches against known failure types (TypeScript errors, test failures, lint, build, env/secret, R-level, merge conflicts), and returns a specific remediation. Use when a CI run is red and the cause is not immediately obvious from the PR checks list.
-model: claude-sonnet-5
+description: Diagnoses failing GitHub Actions workflow runs. Reads workflow logs, identifies the failing step and root cause, pattern-matches against known failure types (TypeScript errors, test failures, lint, build, env/secret, merge conflicts), and returns a specific remediation. Use when a CI run is red and the cause is not immediately obvious from the PR checks list.
+model: sonnet
+effort: medium
 tools:
   - Bash
   - Read
@@ -90,20 +91,13 @@ Signals: `is not defined`, `env var`, `process.env.X`, `undefined`, `ECONNREFUSE
 Root cause: required environment variable or secret absent in CI environment.
 Remediation: add the missing secret to GitHub Actions secrets (Settings → Secrets). Check `apps/*/local.env.example` for the canonical list. Do not commit secrets.
 
-### R-level check failure
-Signals: `r-level-check`, `FAIL`, `missing required artifact`, `r1`, `r2`, `r3`, `r4`, `r5`
-Root cause: an R-level rule was triggered by the changed files but the required verification artifact is absent.
-Remediation: consult `docs/05_operations/r1-r5-rules.json` to find the triggered rule group. Produce the missing artifact (diff-summary, shadow-report, fault-report, or strategy-proof as required).
-
 ### Merge conflict marker
 Signals: `<<<<<<< HEAD`, `=======`, `>>>>>>> `, conflict markers in source files
 Root cause: unresolved merge conflict committed to the branch.
 Remediation:
 ```bash
-git fetch origin main && git rebase origin/main
-# resolve conflicts, then:
-git add . && git rebase --continue
-git push --force-with-lease
+git fetch origin main && git merge origin/main
+# resolve conflicts, then commit the named files and push normally
 ```
 
 ### pnpm lockfile / install failure
@@ -140,7 +134,7 @@ Branch: {branch} | Commit: {sha}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Status: DIAGNOSED | UNKNOWN
 
-Failure type: {TypeScript type error | Test failure | Lint | Build | Env/Secret | R-level | Merge conflict | pnpm install | Supabase/DB}
+Failure type: {TypeScript type error | Test failure | Lint | Build | Env/Secret | Merge conflict | pnpm install | Supabase/DB}
 
 Root cause:
   Step:    {step name}

@@ -1853,6 +1853,110 @@ export type Database = {
           },
         ]
       }
+      pick_notice_facts: {
+        Row: {
+          body: Json
+          expires_at: string | null
+          fact_key: string
+          id: number
+          kind: string
+          pick_id: string
+          recorded_at: string
+        }
+        Insert: {
+          body: Json
+          expires_at?: string | null
+          fact_key: string
+          id?: never
+          kind: string
+          pick_id: string
+          recorded_at?: string
+        }
+        Update: {
+          body?: Json
+          expires_at?: string | null
+          fact_key?: string
+          id?: never
+          kind?: string
+          pick_id?: string
+          recorded_at?: string
+        }
+        Relationships: []
+      }
+      pick_notice_settings: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: boolean
+          owns_results: boolean
+        }
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: boolean
+          owns_results?: boolean
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: boolean
+          owns_results?: boolean
+        }
+        Relationships: []
+      }
+      pick_notices: {
+        Row: {
+          attempts: number
+          changed_at: string
+          channel_id: string
+          controls: string[]
+          error: string | null
+          fact_id: number
+          id: number
+          lease_until: string | null
+          message_id: string | null
+          next_attempt_at: string | null
+          status: string
+          worker: string | null
+        }
+        Insert: {
+          attempts?: number
+          changed_at?: string
+          channel_id: string
+          controls: string[]
+          error?: string | null
+          fact_id: number
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          status?: string
+          worker?: string | null
+        }
+        Update: {
+          attempts?: number
+          changed_at?: string
+          channel_id?: string
+          controls?: string[]
+          error?: string | null
+          fact_id?: number
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          status?: string
+          worker?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pick_notices_fact_id_fkey"
+            columns: ["fact_id"]
+            isOneToOne: false
+            referencedRelation: "pick_notice_facts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pick_offer_snapshots: {
         Row: {
           bookmaker_key: string | null
@@ -3959,6 +4063,19 @@ export type Database = {
         Args: { p_target: string; p_worker_id: string }
         Returns: Json
       }
+      claim_pick_notice: {
+        Args: {
+          p_lease_seconds: number
+          p_worker: string
+        }
+        Returns: {
+          attempt: number
+          body: Json
+          channel_id: string
+          id: number
+          kind: string
+        }[]
+      }
       confirm_delivery_atomic: {
         Args: {
           p_audit_action: string
@@ -4017,6 +4134,18 @@ export type Database = {
           partition_name: string
         }[]
       }
+      finish_pick_notice: {
+        Args: {
+          p_attempt: number
+          p_error: string
+          p_id: number
+          p_message_id: string
+          p_outcome: string
+          p_retry_seconds: number
+          p_worker: string
+        }
+        Returns: string
+      }
       ingest_database_bytes: { Args: never; Returns: number }
       list_provider_offer_current_opening: {
         Args: { p_limit: number; p_provider_key: string; p_since: string }
@@ -4062,6 +4191,32 @@ export type Database = {
           processed_count: number
         }[]
       }
+      pick_notice_owns_settlement: {
+        Args: {
+          p_settlement_id: string
+        }
+        Returns: boolean
+      }
+      pick_notice_route: {
+        Args: {
+          p_is_result: boolean
+          p_pick_id: string
+        }
+        Returns: {
+          channel_id: string
+          controls: string[]
+        }[]
+      }
+      pick_notice_save: {
+        Args: {
+          p_body: Json
+          p_expires_at: string
+          p_key: string
+          p_kind: string
+          p_pick_id: string
+        }
+        Returns: boolean
+      }
       process_submission_atomic: {
         Args: {
           p_event: Json
@@ -4091,6 +4246,17 @@ export type Database = {
           deleted_rows: number
           remaining_rows: number
         }[]
+      }
+      record_pick_notice: {
+        Args: {
+          p_expires_at: string
+          p_key: string
+          p_kind: string
+          p_pick_id: string
+          p_text: string
+          p_title: string
+        }
+        Returns: boolean
       }
       run_awaiting_approval_drift_monitor: {
         Args: { stale_threshold?: string }

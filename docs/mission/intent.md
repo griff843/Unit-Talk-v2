@@ -15,7 +15,33 @@ governed exclusively by `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md`
 
 ---
 
+## Founder direction — 2026-12-30
+
+Griff's own words. This is the newest direction and sets the current goal. **Where it differs from the 2026-12-16
+direction or anything older below, this governs.** Everything it doesn't touch stays in force, including the
+reserved decisions, the standing holds and the readiness contract. It authorizes no deployment, member delivery
+or spending: a launch still needs the "applicable production authorization" it names.
+
+> Unit Talk's primary objective is to launch and grow a commercially successful sports intelligence platform, beginning with a human-led picks service enhanced by automated intelligence.
+>
+> The platform must continue monitoring published picks throughout their lifecycle, including live odds, line movement, injuries, availability, results, automated grading, corrections and closing-line value.
+>
+> Deliver reliable member experiences through transparent performance records, professional graphics, recaps, personalized tracking, premium alerts, membership management, onboarding and essential customer support.
+>
+> Continue developing advanced research, predictive models, analytics and sports intelligence concurrently. The initial human-led commercial offering is a launch strategy, not a limitation on the long-term product vision.
+>
+> Track Only remains a validation capability. Evaluate real picks through sufficient representative volume, accurate settlement and truthful reconciliation, rather than arbitrary calendar requirements.
+>
+> Follow the approved target architecture and native engineering direction in griff843/engineering-foundation. Prioritize commercial delivery, reliability, engineering autonomy and resource efficiency.
+>
+> Launch readiness is determined by demonstrated customer-facing functionality, operational reliability and applicable production authorization, not a fixed calendar date.
+>
+> Routine engineering decisions remain autonomous within established authority. Preserve legitimate security, financial and production boundaries.
+
 ## Founder direction — 2026-12-16
+
+> **Since 2026-12-30** the direction above sets the current goal. This section still binds where the two agree or
+> the newer one is silent.
 
 Griff's decisions, recorded in GitHub issue #1747 (comments 7778656018, 7778728486, 7778790021, 7778848931
 and 7778896269), and in the PM session the same day. They take effect here when Griff approves this merge. **Where this section is more
@@ -122,8 +148,8 @@ Ratified by Griff on 2026-10-13 (bounded correction; recorded here at his direct
 The September 2026 ratifications above and below are preserved as historical decisions; where this
 section is more specific about the *current* goal, it governs.
 
-> **Since 2026-12-16** the founder direction above sets the current goal. The items below still bind where that
-> section says so.
+> **Since 2026-12-16** the founder directions above set the current goal. The items below still bind where those
+> sections say so.
 
 1. **Milestone 1 is historically complete** (2026-09-09; repeated 2026-09-28). It proved the path
    works for a single pick. It is evidence, not the remaining finish line.
@@ -238,6 +264,9 @@ governance system currently on `main` — lanes, lane manifests, `ops:lane-start
 `ops:truth-check`, tiers, proof bundles, `/dispatch`, and Linear as workflow intent — remains
 controlling until PM ratifies a replacement. An agent may propose a change to it and must not
 adopt one unilaterally. See "Changes to the operating model" below.
+
+> **Replaced 2026-12-30.** Griff ratified and switched on GitHub's own merge rules. Lanes, tiers, verdict comments
+> and proof bundles are retired, and `CLAUDE.md` section "Merging" is the rule. Reserved decisions are unchanged.
 
 ## Reserved decisions and actions (require Griff)
 
