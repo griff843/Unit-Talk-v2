@@ -400,6 +400,66 @@ test('a corrected score on one leg holds the parlay for a person', async (t) => 
   assert.equal(judge()?.reason, 'score-disputed');
 });
 
+test('a score that changes back after a person corrected the parlay holds it again', async (t) => {
+  const w = await world(t);
+  const { a, b } = w.games;
+  const report = async (when: string, reported: number) => {
+    clock(when);
+    const details = {
+      eventId: b.id, providerEventId: 'B', eventName: b.eventName, heldBecause: null, action: 'kept',
+      changeKeys: [`${b.id}|game_total_ou||${reported}`],
+      changes: [{ marketKey: 'game_total_ou', participantId: null, stored: 212, reported }],
+    };
+    await w.repos.runs.startRun({ runType: SCORE_CHANGED_RUN_TYPE, actor: 'results-resolver', details });
+  };
+  const verdict = async (pickId: string) =>
+    (await openScoreReview(w.repos).forPick(pickId, await w.repos.settlements.listByPick(pickId)))()?.reason;
+
+  const legs = [w.moneyline(a, 150), w.over(b, 210)];
+  const { pickId } = await w.submit(legs);
+  const { pickId: repriced } = await w.submit(legs, { stakeUnits: 1 });
+  await w.post(pickId);
+  await w.post(repriced);
+  await w.winner(a, true);
+  await w.total(b, 212);
+  assert.equal((await w.grade()).graded, 2);
+  await report('2026-12-21T04:00:00.000Z', 213);
+  assert.equal(await verdict(pickId), undefined);
+
+  await report('2026-12-21T04:10:00.000Z', 208);
+  assert.equal(await verdict(pickId), 'score-disputed');
+  clock('2026-12-21T04:20:00.000Z');
+  await recordPickSettlement(pickId, byHand('loss'), w.repos);
+  // This one stays a win, but at the price without the second leg.
+  await recordPickSettlement(repriced, { ...byHand('win'), settledOdds: 150 }, w.repos);
+  assert.equal(await verdict(pickId), undefined);
+  assert.equal(await verdict(repriced), undefined);
+
+  await report('2026-12-21T04:30:00.000Z', 214);
+  assert.equal(await verdict(pickId), 'score-disputed');
+  assert.equal(await verdict(repriced), 'score-disputed');
+  clock('2026-12-21T04:40:00.000Z');
+  await recordPickSettlement(pickId, byHand('win'), w.repos);
+  assert.equal(await verdict(pickId), undefined);
+});
+
+test('a leg that changes does not hold a parlay another leg lost', async (t) => {
+  const w = await world(t);
+  const { a, b } = w.games;
+  const { pickId } = await w.submit([w.moneyline(a, 150), w.over(b, 210.5)]);
+  await w.post(pickId);
+  await w.winner(a, false);
+  await w.total(b, 212);
+  await w.grade();
+  clock('2026-12-21T04:10:00.000Z');
+  await w.repos.runs.startRun({
+    runType: SCORE_CHANGED_RUN_TYPE, actor: 'results-resolver',
+    details: { eventId: b.id, changes: [{ marketKey: 'game_total_ou', participantId: null, stored: 212, reported: 208 }] },
+  });
+  const judge = await openScoreReview(w.repos).forPick(pickId, await w.repos.settlements.listByPick(pickId));
+  assert.equal(judge(), null);
+});
+
 function byHand(result: 'win' | 'loss') {
   return {
     status: 'settled' as const, result, source: 'operator' as const, confidence: 'confirmed' as const,

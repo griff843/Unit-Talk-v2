@@ -6,6 +6,7 @@
  * which picks they put in doubt. A pick in doubt is left out of every record and recap until
  * a person settles it again by hand, with the same result or another one. Nothing here writes.
  */
+import { readSettledOdds } from '@unit-talk/contracts';
 import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
 import { readOutcomeAtValue, type GradedOutcome } from './graded-outcome.js';
 
@@ -38,6 +39,8 @@ export interface ScoreChange {
 export interface DisputingChange extends ScoreChange {
   /** The pick's result at the reported value. Null when it cannot be worked out. */
   outcome: GradedOutcome | null;
+  /** On a parlay: the ticket ends as it was graded, at the price it was graded at. */
+  asGraded?: boolean;
 }
 
 export interface ScoreDispute {
@@ -105,7 +108,7 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
       const parlay = findParlayRow(history);
       if (parlay) {
         const { byEvent, readBackTo } = await readLog();
-        const changes = await readParlayChanges(parlay.legs, byEvent, readResults);
+        const changes = await readParlayChanges(parlay, byEvent, readResults);
         return (asOf = Infinity) => judge(history, parlay.row, changes, readBackTo, asOf);
       }
       const graded = findGradedRow(history);
@@ -168,6 +171,12 @@ function judge(
   readBackTo: number,
   asOf: number,
 ): ScoreDispute | null {
+  // A change that agrees with the grading contradicts a person who has since settled the
+  // pick another way, or at another price.
+  const contradicts = (change: DisputingChange, current: SettlementRecord) =>
+    change.outcome !== current.result ||
+    (change.asGraded === true &&
+      readSettledOdds(current.payload, null) !== readSettledOdds(gradedRow.payload, null));
   const settled = history
     .filter((row) => row.status === 'settled' && Date.parse(row.created_at) < asOf)
     .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
@@ -189,7 +198,7 @@ function judge(
   const open = changes.filter((change) => {
     const recordedAt = Date.parse(change.recordedAt);
     return (
-      recordedAt >= reviewedAt && recordedAt < asOf && change.outcome !== current.result
+      recordedAt >= reviewedAt && recordedAt < asOf && contradicts(change, current)
     );
   });
   if (open.length > 0) {
@@ -273,11 +282,12 @@ function findParlayRow(
 /**
  * The changes that touch a leg, each with the ticket's result if it is right. A leg that
  * turns out lost loses the ticket. Another change to a leg can move the price as well as the
- * result, so it is left unknown and a person decides. A ticket that another leg lost anyway,
- * on a result nobody disputes, stays lost.
+ * result, so it is left unknown and a person decides. A change that leaves the leg as it was
+ * graded, or that touches a ticket another leg lost anyway, stands for the graded result. It is
+ * kept because a person may have corrected the ticket since.
  */
 async function readParlayChanges(
-  legs: readonly GradedLeg[],
+  { row, legs }: { row: SettlementRecord; legs: readonly GradedLeg[] },
   byEvent: ReadonlyMap<string, ScoreChange[]>,
   readResults: ResultReader,
 ): Promise<DisputingChange[]> {
@@ -298,14 +308,19 @@ async function readParlayChanges(
               ? null
               : readOutcomeAtValue(leg.bet, change.marketKey, change.reported),
         }))
-        .filter(({ outcome }) => outcome !== leg.outcome);
+        .map((entry) => ({ ...entry, asGraded: entry.outcome === leg.outcome }));
     }),
   );
-  const lostAnyway = legs.some((leg, index) => leg.outcome === 'loss' && changed[index]?.length === 0);
-  if (lostAnyway) return [];
+  const lostAnyway = legs.some(
+    (leg, index) => leg.outcome === 'loss' && changed[index]!.every(({ asGraded }) => asGraded),
+  );
   return changed
     .flat()
-    .map(({ change, outcome }) => ({ ...change, outcome: outcome === 'loss' ? 'loss' : null }));
+    .map(({ change, outcome, asGraded }) =>
+      asGraded || lostAnyway
+        ? { ...change, outcome: row.result as GradedOutcome, asGraded: true }
+        : { ...change, outcome: outcome === 'loss' ? 'loss' : null },
+    );
 }
 
 type ResultReader = (
