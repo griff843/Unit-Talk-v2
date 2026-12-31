@@ -122,10 +122,16 @@ export const CATALOG_TEAM_BY_SGO_ID: Readonly<Record<string, string>> = {
 
 /**
  * Our id for an SGO team whose id differs from ours, or undefined. WNBA and college teams use the
- * collector's own reviewed list, so a roster and a game always link a player to the same team.
+ * collector's own reviewed list and nothing else, so a roster and a game always link a player to the
+ * same team. `teamMap` is the operator's file for leagues without such a list.
  */
-export function catalogTeamFor(providerLeague: string, sgoTeamId: string): string | undefined {
-  return CATALOG_TEAM_BY_SGO_ID[sgoTeamId] ?? SGO_TEAM_IDS[providerLeague]?.[sgoTeamId];
+export function catalogTeamFor(
+  providerLeague: string,
+  sgoTeamId: string,
+  teamMap?: Readonly<Record<string, string>>,
+): string | undefined {
+  const reviewed = SGO_TEAM_IDS[providerLeague];
+  return reviewed ? reviewed[sgoTeamId] : (teamMap?.[sgoTeamId] ?? CATALOG_TEAM_BY_SGO_ID[sgoTeamId]);
 }
 
 /**

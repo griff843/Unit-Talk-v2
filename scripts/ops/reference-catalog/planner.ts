@@ -488,7 +488,7 @@ function matchTeams(
   const claimedBy = new Map<string, string>();
   for (const team of [...providerTeams].sort((a, b) => a.teamID.localeCompare(b.teamID))) {
     const name = team.names.long ?? team.names.medium ?? team.teamID;
-    const approved = options.approvedTeamMap?.[team.teamID] ?? catalogTeamFor(team.leagueID, team.teamID);
+    const approved = catalogTeamFor(team.leagueID, team.teamID, options.approvedTeamMap);
     const target = catalog.has(team.teamID)
       ? [team.teamID]
       : approved && catalog.has(approved)

@@ -349,6 +349,9 @@ test('college players link to our schools through the reviewed SGO ids, never th
     }
     assert.deepEqual(plan.findings.providerTeamsNotInCatalog.map((entry) => entry.key), [`LEFT_OUT_${sport}`]);
     assert.equal(planCatalog(projectPlan(baseline, plan), snapshot).changes.length, 0);
+    const [one, two] = ids as [[string, string], [string, string]];
+    const swapped = planCatalog(baseline, snapshot, { approvedTeamMap: { [one[0]]: two[1], [two[0]]: one[1] } });
+    assert.equal(swapped.planId, plan.planId, 'an operator map cannot override the reviewed list');
     assert.throws(() => checkProductionPlan(plan), new RegExp(`${sport} is not approved for production`));
   }
 });
