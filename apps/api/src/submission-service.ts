@@ -1214,7 +1214,8 @@ async function resolveProviderParticipantId(
   // depends on it; reuse it so the two cannot drift.
   const marketRule = classifyMarketFamilyForGrading(normalizedMarketKey);
 
-  if (marketRule.family === 'unsupported') {
+  // Part-of-game markets settle, but no edge is worked out for them yet.
+  if (marketRule.family === 'unsupported' || marketRule.family.startsWith('period_')) {
     // An unrecognised market key is not evidence that the market is game-level.
     // Refusing costs an edge; guessing game-level fabricates one.
     return undefined;

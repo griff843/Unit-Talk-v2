@@ -5549,9 +5549,9 @@ test('WORK-2026111102 31b. fixture results require positively identified non-pro
   }
 });
 
-test('WORK-2026111102 33. NHL period and regulation markets remain unsupported', async () => {
+test('WORK-2026111102 33. The Odds API settles no NHL period or regulation market', async () => {
+  assert.equal(classifyMarketFamilyForGrading('regulation_moneyline').family, 'unsupported');
   for (const market of ['1p_total_ou', '1p_moneyline', 'regulation_moneyline']) {
-    assert.equal(classifyMarketFamilyForGrading(market).family, 'unsupported');
     const { repositories } = await createOddsApiGradingFixture({ market });
     const result = await runGradingPass(repositories);
     assert.equal(result.graded, 0);
@@ -6238,7 +6238,7 @@ test('a submitted first-half moneyline never settles on the full-game result', a
     restrictToPickIds: new Set([created.pick.id]),
   });
   assert.equal(result.graded, 0);
-  assert.equal(result.details[0]?.reason, 'unsupported_market_family');
+  assert.equal(result.details[0]?.reason, 'game_result_not_found');
 });
 
 test('a first-half moneyline already saved as `moneyline` is held if it says so', async () => {
@@ -6473,6 +6473,94 @@ test('props whose SGO stat may mean something else stay open', async () => {
     await gradeFormProp({ sport: 'NFL', market: 'player.interceptions', selection: 'Over 5', resultKey: 'defense_interceptions-all-game-ou', actualValue: 6 }),
     'game_result_not_found',
   );
+});
+
+/** A Track Only bet on part of a game, graded against the results given. */
+async function gradePeriodPick(input: {
+  market: string;
+  selection: string;
+  line?: number | null;
+  results: ReadonlyArray<readonly [owner: 'team' | 'game', key: string, value: number]>;
+  metadata?: Record<string, unknown>;
+}) {
+  const repositories = createInMemoryRepositoryBundle();
+  const eventName = 'Visitors vs. Hosts';
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'INVENTED_GAME', sportId: 'NBA', eventName, eventDate: '2026-12-20', status: 'completed',
+    metadata: { providerKey: 'sgo', ingestionCycleRunId: 'run-1', ingestionSource: 'ingestor.cycle', starts_at: '2026-12-20T18:00:00.000Z' },
+  });
+  const team = await repositories.participants.upsertByExternalId({
+    externalId: 'INVENTED_TEAM', displayName: 'Hosts', participantType: 'team', sport: 'NBA', league: 'NBA', metadata: {},
+  });
+  await repositories.eventParticipants.upsert({ eventId: event.id, participantId: team.id, role: 'home' });
+  for (const [owner, marketKey, actualValue] of input.results) {
+    await repositories.gradeResults.insert({
+      eventId: event.id, participantId: owner === 'team' ? team.id : null, marketKey, actualValue,
+      source: 'sgo', sourcedAt: '2026-12-20T23:00:00.000Z',
+    });
+  }
+  const { pick } = await processSubmission(
+    {
+      source: 'api', market: input.market, selection: input.selection, odds: -110, stakeUnits: 1, eventName,
+      ...(input.line == null ? {} : { line: input.line }),
+      metadata: {
+        distributionMode: 'track-only', sport: 'NBA', date: '2026-12-20', eventName,
+        ...(/total/.test(input.market) ? {} : { teamId: team.id, team: 'Hosts' }),
+        ...input.metadata,
+      },
+    },
+    repositories,
+  );
+  assert.equal(pick.market, input.market, 'the pick keeps the part of the game in its name');
+  const graded = await runGradingPass(repositories, { restrictToPickIds: new Set([pick.id]) });
+  return graded.details[0]?.result ?? graded.details[0]?.reason;
+}
+
+for (const period of ['1h', '2h', '1q', '2q', '3q', '4q', '1p', 'f3', 'f5', 'f7']) {
+  test(`${period} bets settle on that part of the game alone`, async () => {
+    // SGO's raw rows and the full game are always there too, and would settle these differently.
+    const other = [
+      ['team', `points-all-${period}-sp`, 1], ['team', `points-all-${period}-ml`, 0],
+      ['game', `points-all-${period}-ou`, 1], ['game', 'game_total_ou', 1],
+      ['team', 'game_spread_margin', -30], ['team', 'game_moneyline_win', 0],
+    ] as const;
+    const spread = (margin: number) =>
+      gradePeriodPick({ market: `${period}_spread`, selection: 'Hosts -3', line: -3, results: [...other, ['team', `${period}_spread_margin`, margin]] });
+    assert.deepEqual([await spread(4), await spread(3), await spread(2)], ['win', 'push', 'loss']);
+
+    const total = (points: number, selection = 'O 50.5') =>
+      gradePeriodPick({ market: `${period}_total_ou`, selection, line: 50.5, results: [...other, ['game', `${period}_total_points`, points]] });
+    assert.deepEqual([await total(51), await total(50), await total(50, 'U 50.5')], ['win', 'loss', 'win']);
+    assert.equal(await total(51, 'Hosts'), 'selection_side_not_supported');
+
+    const moneyline = (won: number) =>
+      gradePeriodPick({ market: `${period}_moneyline`, selection: 'Hosts', results: [...other, ['team', `${period}_moneyline_win`, won]] });
+    assert.deepEqual([await moneyline(1), await moneyline(0.5), await moneyline(0)], ['win', 'push', 'loss']);
+
+    for (const [bet, line] of [['spread', -3], ['total_ou', 50.5], ['moneyline', null]] as const) {
+      assert.equal(
+        await gradePeriodPick({ market: `${period}_${bet}`, selection: bet === 'total_ou' ? 'O 50.5' : 'Hosts', line, results: other }),
+        'game_result_not_found',
+        bet,
+      );
+    }
+  });
+}
+
+test('a three-way price on part of a game is left for a person', async () => {
+  assert.equal(
+    await gradePeriodPick({
+      market: '1h_moneyline', selection: 'Hosts', results: [['team', '1h_moneyline_win', 0.5]],
+      metadata: { selectedOffer: { providerMarketKey: 'points-all-1h-ml3way' } },
+    }),
+    'unsupported_market_family',
+  );
+});
+
+test('a corrected score for part of a game is read as the bet it settled', () => {
+  assert.equal(readOutcomeAtValue({ selection: 'Hosts', line: null }, '1h_moneyline_win', 0.5), 'push');
+  assert.equal(readOutcomeAtValue({ selection: 'Hosts -3', line: -3 }, '4q_spread_margin', 4), 'win');
+  assert.equal(readOutcomeAtValue({ selection: 'U 50.5', line: 50.5 }, 'f5_total_points', 50), 'win');
 });
 
 for (const [market, resultKey] of [

@@ -2,6 +2,8 @@ import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-
 import {
   DISCORD_FAMILIES,
   buildRecapEmbedData,
+  parsePeriodMarket,
+  periodResultKey,
   readSettledPickResult,
   resolveStakeUnits,
   settledProfitLossUnits,
@@ -40,6 +42,7 @@ import {
   readMoneylineOutcome,
   readSpreadOutcome,
   readTotalOutcome,
+  readOutcomeAtValue,
   readYesNoOutcome,
   YES_NO_RESULT_MARKET_KEYS,
   SPREAD_RESULT_MARKET_KEY,
@@ -232,7 +235,11 @@ export type GradeableMarketFamily =
   | 'team_total'
   | 'game_total'
   | 'game_moneyline'
-  | 'game_spread';
+  | 'game_spread'
+  /** Bets on a half, a quarter, a period or the first innings. */
+  | 'period_moneyline'
+  | 'period_spread'
+  | 'period_total';
 
 export interface MarketFamilyRule {
   family: GradeableMarketFamily | 'unsupported';
@@ -518,7 +525,9 @@ async function executeGradingPass(
 
       const normalizedMarketKey = normalizePickMarketKey(pick.market);
       const marketRule = classifyMarketFamilyForGrading(
-        declaresPartialGameMoneyline(pick) ? 'partial_game_moneyline' : normalizedMarketKey,
+        declaresPartialGameMoneyline(pick) || isThreeWayPeriodPick(pick, normalizedMarketKey)
+          ? 'partial_game_moneyline'
+          : normalizedMarketKey,
       );
       if (!marketRule.gradeable) {
         details.push({
@@ -751,7 +760,21 @@ async function executeGradingPass(
       }
 
       let gradedResult;
-      if (marketRule.family === 'game_moneyline') {
+      if (marketRule.family.startsWith('period_')) {
+        gradedResult = readOutcomeAtValue(
+          { selection: pick.selection, line: pick.line ?? null },
+          gameResult.market_key,
+          gameResult.actual_value,
+        );
+        if (!gradedResult) {
+          details.push({
+            pickId: pick.id,
+            outcome: 'skipped',
+            reason: 'selection_side_not_supported',
+          });
+          continue;
+        }
+      } else if (marketRule.family === 'game_moneyline') {
         // A moneyline is not an over/under. `readTotalOutcome` finds no side in
         // 'Dodgers' and needs a line, so both are bypassed and the
         // outcome is read directly off the attested win flag.
@@ -1222,6 +1245,17 @@ export function declaresPartialGameMoneyline(pick: PickRecord): boolean {
   );
 }
 
+/**
+ * The alias table files SGO's three-way price with the two-way market. A level half loses a
+ * three-way bet and returns a two-way one, so such a pick is left for a person.
+ */
+function isThreeWayPeriodPick(pick: PickRecord, marketKey: string): boolean {
+  return (
+    parsePeriodMarket(marketKey)?.bet === 'moneyline' &&
+    JSON.stringify(pick.metadata ?? {}).includes('-ml3way')
+  );
+}
+
 export function classifyMarketFamilyForGrading(
   marketKey: string,
 ): MarketFamilyRule {
@@ -1261,6 +1295,18 @@ export function classifyMarketFamilyForGrading(
       participantType: 'team',
       gradeable: true,
       usesLine: true,
+    };
+  }
+
+  const periodMarket = parsePeriodMarket(marketKey);
+  if (periodMarket) {
+    const isTotal = periodMarket.bet === 'total';
+    return {
+      family: `period_${periodMarket.bet}`,
+      participantRequirement: isTotal ? 'forbidden' : 'required',
+      participantType: isTotal ? undefined : 'team',
+      gradeable: true,
+      usesLine: periodMarket.bet !== 'moneyline',
     };
   }
 
@@ -1324,6 +1370,10 @@ async function resolveGradingMarketKeyCandidates(
   normalizedMarketKey: string,
   repositories: Pick<RepositoryBundle, 'providerOffers'>,
 ): Promise<string[]> {
+  // One result settles a bet on part of a game. The alias table would only add SGO's raw scores.
+  const periodMarket = parsePeriodMarket(normalizedMarketKey);
+  if (periodMarket) return [periodResultKey(periodMarket.period, periodMarket.bet)];
+
   const candidates = new Set<string>([normalizedMarketKey]);
   const staticAlias = COMMON_GRADING_MARKET_ALIASES[normalizedMarketKey];
   if (staticAlias) {
