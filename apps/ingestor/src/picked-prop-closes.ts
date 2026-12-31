@@ -1,4 +1,5 @@
 import { createDatabaseClientFromConnection, type DatabaseConnectionConfig } from '@unit-talk/db';
+import { closingPriceMarketNames } from '@unit-talk/domain';
 
 /**
  * Prices for the player props cappers have picked, just before their games start.
@@ -90,11 +91,10 @@ export async function toPickedProps(
     const providerParticipantId = scope?.['providerParticipantId'];
     if (typeof providerEventId !== 'string' || !providerEventIds.includes(providerEventId)) continue;
     if (typeof providerParticipantId !== 'string' || providerParticipantId === '') continue;
-    const canonical = row.market_type_id ?? row.market;
-    const marketKey =
-      (await resolveMarketKey(canonical, 'sgo')) ??
-      (canonical === row.market ? null : await resolveMarketKey(row.market, 'sgo')) ??
-      row.market;
+    const names = closingPriceMarketNames(row.market, row.market_type_id);
+    let marketKey = names.live;
+    for (const alias of names.aliases) marketKey ??= await resolveMarketKey(alias, 'sgo');
+    marketKey ??= row.market;
     const prop = { providerEventId, marketKey, providerParticipantId };
     if (pickedPropOddIds(prop).length > 0) props.set(pickedPropKey(prop), prop);
   }

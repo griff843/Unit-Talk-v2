@@ -163,6 +163,27 @@ test('picks become the ids SGO uses, and anything that is not one player over/un
   ]);
 });
 
+test('a stat whose alias is an old SGO name is asked for by the name SGO sends now', async () => {
+  const aliases: Record<string, string> = {
+    player_goals_against_ou: 'goalie_goals_against-all-game-ou',
+    player_goals_ou: 'points-all-game-ou',
+  };
+  const keyFor = async (market: string, marketTypeId: string) => {
+    const metadata = { edgeScope: { providerEventId: EVENT, providerParticipantId: GIBBS } };
+    const [prop] = await toPickedProps(
+      [{ market, market_type_id: marketTypeId, metadata }],
+      [EVENT],
+      async (key) => aliases[key] ?? null,
+    );
+    return prop?.marketKey;
+  };
+  const live = 'goalie_goalsAgainst-all-game-ou';
+  assert.equal(await keyFor('player_goals_against_ou', 'player_goals_against_ou'), live);
+  assert.equal(await keyFor('Goals Against', 'player_goals_against_ou'), live);
+  // Closing-line value reads this name as hockey goals, whatever type the pick carries.
+  assert.equal(await keyFor('goals-all-game-ou', 'another_type'), 'points-all-game-ou');
+});
+
 test('a prop the league already collects is not asked for twice', () => {
   const nba = (marketKey: string) =>
     isAlreadyCollected({ ...PICKED, marketKey }, SGO_PLAYER_PROP_ODD_ID_PATTERNS.NBA);
