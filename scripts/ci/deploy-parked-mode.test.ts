@@ -5,6 +5,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
+import { isReadableSgoLeague } from '../../apps/ingestor/src/sgo-leagues.js';
 
 const DEPLOY_WORKFLOW_PATH = resolve(process.cwd(), '.github/workflows/deploy.yml');
 // A core.autocrlf=true checkout (Git for Windows default) stores the workflow as
@@ -1273,7 +1274,7 @@ test('WORK-2026121520: every missing or invalid setting refuses the deploy', () 
     assertRefused({ [name]: '' }, new RegExp(name, 'u'));
     assertRefused({ [name]: 'junk' }, new RegExp(name, 'u'));
   }
-  for (const leagues of ['nba', 'NBA,WNBA', 'NBA,', 'NBA,NBA']) {
+  for (const leagues of ['nba', 'NBA,WNBA', 'NBA,', 'NBA,NBA', 'ncaaf', 'NCAAB,NCAAB', 'NBA,NCAA', 'ufc', 'MMA']) {
     assertRefused({ UNIT_TALK_INGESTOR_LEAGUES: leagues }, /UNIT_TALK_INGESTOR_LEAGUES/u);
   }
   const cases: Array<[Record<string, string>, RegExp]> = [
@@ -1314,6 +1315,22 @@ test('WORK-2026121520: unlimited windows, set shares and a clear id are passed t
     'UNIT_TALK_SGO_STOP_FRACTION=0.6',
     'UNIT_TALK_SGO_STOP_CLEAR_ID=11111111-2222-3333-4444-555555555555',
   ]) assert.ok(result.output.split('\n').includes(line), line);
+});
+
+test('WORK-2026122861: college leagues and UFC pass the deploy check only when named', () => {
+  for (const leagues of ['NCAAF', 'NCAAB', 'UFC', 'NBA,NFL,MLB,NHL,NCAAF,NCAAB,UFC']) {
+    const result = validateDataMode({ UNIT_TALK_INGESTOR_LEAGUES: leagues });
+    assert.equal(result.status, 0, result.log);
+    assert.ok(result.output.split('\n').includes(`UNIT_TALK_INGESTOR_LEAGUES=${leagues}`), leagues);
+  }
+  assertRefused({ UNIT_TALK_INGESTOR_LEAGUES: '' }, /UNIT_TALK_INGESTOR_LEAGUES/u);
+});
+
+test('WORK-2026122861: every league the deploy check accepts is one the collector can start with', () => {
+  const list = readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8').match(/!(\[[^\]]*\])\.includes\(league\)/u);
+  const accepted = JSON.parse(list![1]!) as string[];
+  assert.ok(accepted.includes('UFC'));
+  assert.deepEqual(accepted.filter((league) => !isReadableSgoLeague(league)), []);
 });
 
 test('WORK-2026121520: each storage limit is optional, passed through when valid, and refuses the deploy when not', () => {
