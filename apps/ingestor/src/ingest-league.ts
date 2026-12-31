@@ -1,4 +1,5 @@
 import { HISTORY_STATE_KEY, type OddsHistorySchedule } from './odds-history-schedule.js';
+import type { BookTimeMemory } from './book-time-memory.js';
 import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
@@ -144,6 +145,8 @@ export interface IngestLeagueOptions {
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
   historySchedule?: OddsHistorySchedule;
+  /** Keeps a book's older price from replacing a newer one. Shared across polls by the runner. */
+  bookTimes?: BookTimeMemory;
   /** Overrides the reviewed team id list. For tests. */
   teamIds?: SgoTeamIds;
 }
@@ -344,6 +347,7 @@ export async function ingestLeague(
           ? { requestObserver: (capture) => options.replayCaptureSession?.recordRequest(capture) }
           : {}),
         ...(options.historical ? { historical: true } : {}),
+        ...(options.bookTimes ? { bookTimes: options.bookTimes } : {}),
         onRawPage: (payload, rawBody) => oddsPages.add(payload, rawBody),
       };
 

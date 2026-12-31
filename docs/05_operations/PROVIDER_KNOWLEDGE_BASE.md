@@ -254,6 +254,8 @@ This works for ALL market types: moneylines, spreads, totals, player props.
 
 SGO keeps sending a book's last price after the book withdraws it, marked `available: false`. On each side, `bookOddsAvailable: false` means no book offers it. A live collection saves neither as a current price (WORK-2026122712); opening and closing prices, and finished games, are read as before.
 
+SGO now and then answers with a book's older price inside a newer reply: the book's own `lastUpdatedAt` goes back. Seen in 22 of 547,960 NBA comparisons and 9 of 77,921 MLB ones in June 2026 replies. A live collection remembers the newest time per book, market and side, and skips that book's whole price when either side goes back. It does so for one poll: if the next poll still has no newer time, the price is saved, because the book's main line may have moved to one it priced earlier. SGO gives each alternate line its own `lastUpdatedAt`; whether the main one behaves that way has not been measured. The run's `lineDrops.olderByBook` counts the skipped prices and `olderSamples` shows up to three. Not covered: the first poll after a restart, prices without a readable book time, and the consensus price, which has no time of its own.
+
 **Bookmaker ID slugs:** `pinnacle`, `draftkings`, `fanduel`, `betmgm`, `caesars`, `bet365`, `betparx`, and 75+ more on Pro plan.
 
 Note: `deeplink` field provides direct bet link to each book — useful for Discord embeds.
