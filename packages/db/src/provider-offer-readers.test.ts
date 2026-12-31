@@ -336,6 +336,12 @@ test('a price that later collections no longer carry is not current', async () =
     (await names([price('pinnacle', 90, null), price('fanduel', 50, null), price('betmgm', 45, null), price('withdrawn', 20, null)])).shown,
     ['betmgm', 'fanduel', 'pinnacle'],
   );
+  // Those replies carry a consensus price without a book as well.
+  const consensus = { ...price('consensus', 90, null), bookmaker_key: null };
+  assert.deepEqual(
+    (await names([price('pinnacle', 90, null), consensus, price('fanduel', 50, null), price('withdrawn', 20, null)])).shown,
+    ['fanduel', null, 'pinnacle'],
+  );
   // The other way round, Pinnacle was asked too, so its older price was withdrawn.
   assert.deepEqual((await names([price('fanduel', 60, null), price('pinnacle', 30, null)])).shown, ['fanduel']);
   // Player prices and game lines are judged apart, so one kind never hides the other.

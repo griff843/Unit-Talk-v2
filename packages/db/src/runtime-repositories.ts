@@ -9617,21 +9617,23 @@ const LEFT_BEHIND_MS = 25 * 60 * 1000;
 
 /**
  * If collection stops, every price ages together and none is dropped here. At peak hours the
- * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), so a
- * newer Pinnacle price says nothing about the other books: they are judged without it.
+ * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), and
+ * a consensus price (no book) comes with every reply. A newer one of either says nothing about
+ * the other books, so those are judged only against each other.
  */
 function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
-  const isPinnacle = (row: CurrentOfferRow) => row.bookmaker_key === 'pinnacle';
+  const isInEveryPoll = (row: CurrentOfferRow) =>
+    row.bookmaker_key === 'pinnacle' || row.bookmaker_key === null;
   let newest = Number.NEGATIVE_INFINITY;
   let newestOfOthers = Number.NEGATIVE_INFINITY;
   for (const row of rows) {
     const at = Date.parse(row.snapshot_at);
     if (at > newest) newest = at;
-    if (!isPinnacle(row) && at > newestOfOthers) newestOfOthers = at;
+    if (!isInEveryPoll(row) && at > newestOfOthers) newestOfOthers = at;
   }
   return rows.filter(
     (row) =>
-      (isPinnacle(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
+      (isInEveryPoll(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
   );
 }
 
