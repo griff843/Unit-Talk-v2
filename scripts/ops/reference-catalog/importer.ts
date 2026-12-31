@@ -27,6 +27,8 @@ export interface JournalRow {
   /** The owned keys as they were stored. A key that was absent is absent here. */
   before: Metadata | null;
   after: Metadata;
+  /** Set when the import writes details but no team: the team those details belong to. */
+  detailsOfTeam?: unknown;
 }
 
 export interface Journal {
@@ -116,12 +118,7 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
       const carried = waiting.has(change.input.externalId) ? undefined : recorded.get(change.input.externalId);
       if (carried) return carried;
       const row = stored.get(change.input.externalId);
-      return {
-        externalId: change.input.externalId,
-        id: row?.id ?? null,
-        before: row ? owned(row.metadata as Metadata, change.input) : null,
-        after: change.input.metadata,
-      };
+      return journalRow(change.input, row ? { id: row.id, metadata: row.metadata as Metadata } : null);
     }),
   };
   // On disk before the first write, so a crash can still be undone.
@@ -275,6 +272,14 @@ function stateOf(change: PlannedChange, row: ParticipantRow | null, planned: Cat
 /** The keys an import writes, as a row stores them now. */
 export const owned = (metadata: Metadata, input: ParticipantUpsertInput): Metadata =>
   Object.fromEntries(Object.keys(input.metadata).flatMap((key) => (key in metadata ? [[key, metadata[key]]] : [])));
+
+export const journalRow = (input: ParticipantUpsertInput, row: { id: string; metadata: Metadata } | null): JournalRow => ({
+  externalId: input.externalId,
+  id: row?.id ?? null,
+  before: row ? owned(row.metadata, input) : null,
+  after: input.metadata,
+  ...(row && !('team_external_id' in input.metadata) ? { detailsOfTeam: row.metadata.team_external_id ?? null } : {}),
+});
 
 /** What must not have changed since the plan. A jersey number is only right on the planned team. */
 const reliedOn = (metadata: Metadata, input: ParticipantUpsertInput): Metadata => ({

@@ -1,5 +1,5 @@
 import { createDatabaseClientFromConnection, type DatabaseConnectionConfig, type UnitTalkSupabaseClient } from '../../../packages/db/src/client.js';
-import { owned, type Journal, type JournalRow, type RollbackResult } from './importer.js';
+import { journalRow, type Journal, type JournalRow, type RollbackResult } from './importer.js';
 import { hashOf, rosterProblems, type CatalogPlan } from './planner.js';
 import { ROSTER_RULES, type CatalogBaseline } from './types.js';
 
@@ -108,7 +108,8 @@ export function checkUndoLeagues(plan: CatalogPlan, leagues: string): void {
 /**
  * What an import of this plan may have changed, rebuilt from the plan run's own files, so the undo
  * does not depend on a runner that may have died. It also names the players the import skipped. The
- * undo leaves those alone, because they do not hold what the import would have written.
+ * undo leaves those alone: a new team carries the import's own stamp, and details without a team are
+ * undone only while the player is still on the team they were planned for.
  */
 export function journalFromPlan(baseline: CatalogBaseline, plan: CatalogPlan, expectedPlanId: string): Journal {
   if (plan.planId !== hashOf(plan.changes) || plan.planId !== expectedPlanId) {
@@ -121,12 +122,7 @@ export function journalFromPlan(baseline: CatalogBaseline, plan: CatalogPlan, ex
     rows: plan.changes.map((change) => {
       const row = change.participantId === null ? null : stored.get(change.participantId);
       if (row === undefined) throw new Error(`refused: ${change.input.externalId} is not in the baseline`);
-      return {
-        externalId: change.input.externalId,
-        id: row?.id ?? null,
-        before: row ? owned(row.metadata ?? {}, change.input) : null,
-        after: change.input.metadata,
-      };
+      return journalRow(change.input, row ? { id: row.id, metadata: row.metadata ?? {} } : null);
     }),
   };
 }
@@ -173,6 +169,7 @@ async function restore(client: UnitTalkSupabaseClient, entry: JournalRow, row: S
   if (!row || row.id !== entry.id) return 'kept';
   if (same(entry.before ?? {})) return 'unreached';
   if (!same(entry.after)) return 'kept';
+  if ('detailsOfTeam' in entry && (metadata.team_external_id ?? null) !== entry.detailsOfTeam) return 'kept';
   const restored = { ...Object.fromEntries(Object.entries(metadata).filter(([key]) => !keys.includes(key))), ...entry.before };
   const { data: saved, error } = await client
     .from('participants')
