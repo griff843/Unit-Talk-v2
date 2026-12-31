@@ -7,7 +7,7 @@ import type {
   SGOResolvedTeam,
 } from './sgo-fetcher.js';
 import { deriveDisplayNameFromProviderId } from './sgo-fetcher.js';
-import { playerTeamAfter } from './player-team.js';
+import { playerTeamAfter, type PlayerTeamSighting } from './player-team.js';
 import { catalogSportId, hasOnePersonSides } from './sgo-leagues.js';
 
 function toEasternDate(utcIso: string): string {
@@ -244,15 +244,7 @@ export async function resolveSgoEntities(
     // Players are independent within an event, so they are saved in batches with bounded
     // concurrency. Each batch saves its players before it links them to the event.
     const players = [...playerMap.values()];
-    const gameTeamIds = [event.teams.home?.teamId, event.teams.away?.teamId];
     const seenAt = options.snapshotAt ?? new Date().toISOString();
-    const teamFrom = (teamId: string, playerId: string) => (stored: Record<string, unknown> | null) =>
-      playerTeamAfter(stored, {
-        teamId,
-        gameAt: startsAt,
-        seenAt,
-        played: (options.playedIds?.has(playerId) ?? false) && gameTeamIds.includes(teamId),
-      });
     const batches: SGOResolvedPlayer[][] = [];
     for (let i = 0; i < players.length; i += ENTITY_BATCH_SIZE) {
       batches.push(players.slice(i, i + ENTITY_BATCH_SIZE));
@@ -270,25 +262,27 @@ export async function resolveSgoEntities(
       const participants = await withRetry(
         () =>
           repositories.participants.upsertManyByExternalId(
-            batch.map((player) => ({
-              externalId: player.playerId,
-              displayName:
-                player.displayName.length > 0
-                  ? player.displayName
-                  : deriveDisplayNameFromProviderId(player.playerId),
-              // A name made from the provider id must not replace a stored real name.
-              displayNameIsPlaceholder:
-                player.displayName.length === 0 || placeholderNames.has(player),
-              participantType: 'player' as const,
-              sport: sportId,
-              league: event.leagueKey ?? null,
-              // Send only what the game feed says. A null here would erase a stored value.
-              metadata: {},
-              // A fighter's `teamId` is their own side of the bout, not a team.
-              ...(player.teamId && !onePersonSides
-                ? { metadataFromStored: teamFrom(player.teamId, player.playerId) }
-                : {}),
-            })),
+            batch.map((player) => {
+              const sighting = teamSighting(event, player, options.playedIds, seenAt);
+              return {
+                externalId: player.playerId,
+                displayName:
+                  player.displayName.length > 0
+                    ? player.displayName
+                    : deriveDisplayNameFromProviderId(player.playerId),
+                // A name made from the provider id must not replace a stored real name.
+                displayNameIsPlaceholder:
+                  player.displayName.length === 0 || placeholderNames.has(player),
+                participantType: 'player' as const,
+                sport: sportId,
+                league: event.leagueKey ?? null,
+                // Send only what the game feed says. A null here would erase a stored value.
+                metadata: {},
+                ...(sighting
+                  ? { metadataFromStored: (stored: Record<string, unknown> | null) => playerTeamAfter(stored, sighting) }
+                  : {}),
+              };
+            }),
           ),
         retry,
       );
@@ -336,6 +330,35 @@ export async function resolveSgoEntities(
       transientRetryCount: t.transientRetryCount,
     },
   };
+}
+
+/** What a game says about one player's team. Null when it names none. */
+function teamSighting(
+  event: SGOResolvedEvent,
+  { playerId, teamId }: SGOResolvedPlayer,
+  playedIds: ReadonlySet<string> | undefined,
+  seenAt: string,
+): PlayerTeamSighting | null {
+  // A fighter's `teamId` is their own side of the bout, not a team.
+  if (!teamId || !event.startsAt || hasOnePersonSides(event.leagueKey)) return null;
+  const inThisGame = teamId === event.teams.home?.teamId || teamId === event.teams.away?.teamId;
+  return { teamId, gameAt: event.startsAt, seenAt, played: inThisGame && (playedIds?.has(playerId) ?? false) };
+}
+
+/**
+ * True when a finished game proves another team for someone than the stored one. Its stats can
+ * arrive after its results were saved.
+ */
+export function provesAnotherTeam(
+  event: SGOResolvedEvent,
+  playedIds: ReadonlySet<string>,
+  storedMetadata: (playerId: string) => Record<string, unknown> | null,
+): boolean {
+  return event.players.some((player) => {
+    const stored = playedIds.has(player.playerId) ? storedMetadata(player.playerId) : null;
+    const sighting = stored && teamSighting(event, player, playedIds, event.startsAt ?? '');
+    return Boolean(sighting?.played && 'team_external_id' in playerTeamAfter(stored, sighting));
+  });
 }
 
 function isTransientParticipantUpsertTimeout(error: unknown): boolean {

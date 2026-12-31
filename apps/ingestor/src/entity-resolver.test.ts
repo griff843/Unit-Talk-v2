@@ -800,15 +800,28 @@ test('a finished game read from the feed moves only the players it shows playing
       })),
     },
   };
-  await ingestLeague('NFL', 'test-key', repositories, {
+  let upserts = 0;
+  const upsertMany = repositories.participants.upsertManyByExternalId.bind(repositories.participants);
+  repositories.participants.upsertManyByExternalId = async (inputs) => { upserts += 1; return upsertMany(inputs); };
+  const poll = (reply: object) => ingestLeague('NFL', 'test-key', repositories, {
     snapshotAt: '2026-12-28T08:00:00.000Z',
     sleep: async () => undefined,
     logger: { warn() {}, info() {} },
     fetchImpl: (async (url: string | URL | Request) =>
-      new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? [finished] : [] }), { status: 200 })) as typeof fetch,
+      new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? [reply] : [] }), { status: 200 })) as typeof fetch,
   });
+  await poll(finished);
   const teamOf = async (id: string) => ((await repositories.participants.findByExternalId(id))?.metadata as Record<string, unknown>)['team_external_id'];
   assert.equal(await teamOf(PLAYER), SAINTS);
   assert.equal(await teamOf('PROP_ONLY_1_NFL'), SAINTS, 'a graded prop is enough');
   assert.equal(await teamOf('SAT_OUT_1_NFL'), COMMANDERS);
+
+  // The game is stored in full now, so it is not saved again, until a late stat proves a team.
+  await poll(finished);
+  assert.equal(upserts, 1);
+  const lateStat = { ...finished, results: { game: { ...finished.results.game, SAT_OUT_1_NFL: { defense_sacks: 1 } } } };
+  await poll(lateStat);
+  assert.equal(await teamOf('SAT_OUT_1_NFL'), SAINTS);
+  await poll(lateStat);
+  assert.equal(upserts, 2, 'and only once');
 });

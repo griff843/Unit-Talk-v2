@@ -4,7 +4,7 @@ import type {
   GradeResultRecord,
   IngestorRepositoryBundle,
 } from '@unit-talk/db';
-import { mapSGOStatus, readOnePersonSideIds } from './entity-resolver.js';
+import { mapSGOStatus, provesAnotherTeam, readOnePersonSideIds } from './entity-resolver.js';
 import { isOnePersonSideSport } from './sgo-leagues.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
@@ -677,7 +677,7 @@ export async function resolveAndInsertResults(
 
   const participantByProviderId = new Map<
     string,
-    { id: string; participant_type: string } | null
+    { id: string; participant_type: string; metadata: Record<string, unknown> } | null
   >();
 
   // UTV2-1868: per-event home/away participant ids, resolved lazily from
@@ -883,6 +883,7 @@ export async function resolveAndInsertResults(
         participantByProviderId.set(row.external_id, {
           id: row.id,
           participant_type: row.participant_type,
+          metadata: (row.metadata as Record<string, unknown> | null) ?? {},
         });
       }
     }
@@ -1297,12 +1298,19 @@ export async function resolveAndInsertResults(
 
     let ready: { event: PlannableEvent; plan: GamePlan } | null = null;
     if (eventResult.resolvedEvent && options.resolveEntities) {
+      const playedIds = playersSeenPlaying(eventResult);
       if (mapSGOStatus(eventResult.status) === 'completed') {
         try {
           const event = await findEvent(eventResult.providerEventId);
           if (event?.status === 'completed') {
             const plan = await planGame(eventResult, event);
-            if (!plan.unresolved && plan.missing.length === 0) {
+            await loadParticipants(playedIds);
+            const teamIsOutdated = provesAnotherTeam(
+              eventResult.resolvedEvent,
+              playedIds,
+              (playerId) => participantByProviderId.get(playerId)?.metadata ?? null,
+            );
+            if (!plan.unresolved && plan.missing.length === 0 && !teamIsOutdated) {
               ready = { event, plan };
             }
           }
@@ -1318,7 +1326,7 @@ export async function resolveAndInsertResults(
         );
       } else {
         options.signal?.throwIfAborted();
-        await options.resolveEntities(eventResult.resolvedEvent, playersSeenPlaying(eventResult));
+        await options.resolveEntities(eventResult.resolvedEvent, playedIds);
         // Teams and players may exist now that did not before.
         sideParticipantsByEventId.clear();
         for (const [id, participant] of participantByProviderId) {
