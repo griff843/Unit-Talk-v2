@@ -16,6 +16,7 @@ import {
   releaseHumanCapperDeliveryWithRunTracking,
 } from '../run-audit-service.js';
 import { isGovernanceBrakeSource } from '../distribution-service.js';
+import { findUntestedOfficialSport } from '../official-pick-sports.js';
 import {
   type Logger,
 } from '@unit-talk/observability';
@@ -74,6 +75,17 @@ export async function submitPickController(
   // UTV2-1672 SMART_FORM_RELATIONSHIP_GUARD_START
   smartForm.outcome = await validateSmartFormRelationships(payload, repositories.referenceData);
   // UTV2-1672 SMART_FORM_RELATIONSHIP_GUARD_END
+  // Asked here, after the check above has tied the sport to the event, so nothing is saved.
+  if (isHumanCapperDeliveryAuthorized(payload.metadata)) {
+    const untestedSport = findUntestedOfficialSport(payload.metadata);
+    if (untestedSport !== null) {
+      throw new ApiError(
+        403,
+        'OFFICIAL_PICK_SPORT_NOT_TESTED',
+        `Official picks are not open for this sport yet (${untestedSport}). Choose Track Only and submit again.`,
+      );
+    }
+  }
   const routingShadowEnabled = isModelDrivenRoutingShadowEnabled(payload);
   const result = routingShadowEnabled
     ? await processShadowSubmission(payload, repositories)

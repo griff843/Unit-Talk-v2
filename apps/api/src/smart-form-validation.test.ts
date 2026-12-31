@@ -4187,11 +4187,21 @@ test('Codex review F1: end to end, an allow-listed capper submitting the reprodu
   }
   assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'no pick is written');
 
-  // Non-vacuity: the same capper, environment and repositories admit the pick once it names
-  // the event player -- so the refusal above is the player gate, not the setup.
-  const admitted = await withHumanDeliveryEnv(() =>
+  // Non-vacuity: once the pick names the event player it passes the player gate, so the refusal
+  // above is that gate, not the setup. College football is not open for official picks, so the
+  // official request stops at the sport and the same pick is saved as Track Only.
+  const official = await withHumanDeliveryEnv(() =>
     handleSubmitPick(
       { body: eventPlayerProp({ metadata: { distributionMode: 'delivery-eligible' } }), auth },
+      repositories,
+    ),
+  );
+  assert.equal(official.status, 403);
+  if (!official.body.ok) assert.equal(official.body.error.code, 'OFFICIAL_PICK_SPORT_NOT_TESTED');
+  assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], 'still no pick is written');
+  const admitted = await withHumanDeliveryEnv(() =>
+    handleSubmitPick(
+      { body: eventPlayerProp({ metadata: { distributionMode: 'track-only' } }), auth },
       repositories,
     ),
   );
