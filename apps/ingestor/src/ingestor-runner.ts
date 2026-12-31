@@ -7,6 +7,7 @@ import {
   type IngestLeagueSummary,
 } from './ingest-league.js';
 import { SGO_PLAYER_PROP_ODD_ID_PATTERNS } from './sgo-request-contract.js';
+import type { PickedPropReader } from './picked-prop-closes.js';
 import { DEFAULT_SGO_LEAGUES, catalogSportId, isReadableSgoLeague } from './sgo-leagues.js';
 import { ingestOddsApiLeague, type OddsApiIngestSummary } from './ingest-odds-api.js';
 import { ProviderQuarantineRegistry } from './provider-quarantine.js';
@@ -43,6 +44,8 @@ export interface IngestorRunnerOptions {
   apiUrl?: string;
   /** Bearer token for API service-to-service auth (UNIT_TALK_INGESTOR_API_KEY, role: settler). */
   ingestorApiKey?: string;
+  /** Finds picked player props near their start. Unset, only collected markets get a close. */
+  readPickedProps?: PickedPropReader;
   /** undefined = run indefinitely */
   maxCycles?: number;
   /**
@@ -411,6 +414,7 @@ export async function runIngestorCycles(
             ...(playerPropPatterns
               ? { playerPropOddIdPatterns: playerPropPatterns }
               : {}),
+            ...(options.readPickedProps ? { readPickedProps: options.readPickedProps } : {}),
             circuitBreaker: {
               ...options.circuitBreaker,
               failClosed: true,
