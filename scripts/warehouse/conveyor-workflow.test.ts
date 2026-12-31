@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { BACKFILL_SOURCES } from './backfill.js';
 import { DEFAULT_RETENTION_POLICY, planConveyorRun } from './conveyor.js';
+import { DAYS_PER_SCHEDULED_RUN } from './retention.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/warehouse-archive-conveyor.yml');
@@ -124,6 +125,13 @@ test('price removal is off until switched on, proves before it removes, and sepa
   const last = steps[order[2]!]!;
   assert.ok(last.includes("if: ${{ github.event_name == 'schedule' || inputs.action == 'remove' }}"));
   assert.equal(/always\(\)|continue-on-error/.test(removal), false, 'a failed proof must stop the run');
+  // The scheduled run names itself, with the same key it planned under. A run by hand doesn't.
+  assert.ok(steps[order[0]!]!.includes('RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}'));
+  assert.ok(
+    last.includes("SCHEDULED_RUN_KEY: ${{ github.event_name == 'schedule' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}"),
+  );
+  assert.ok(last.includes('${SCHEDULED_RUN_KEY:+--scheduled-run-key "$SCHEDULED_RUN_KEY"}'));
+  assert.equal(DAYS_PER_SCHEDULED_RUN, 1, 'one day a run: more keeps the production disk busy');
 
   // Each login reaches one step, and none of the broad credentials reaches any.
   for (const [i, phase] of (['PLAN', 'RECOVERY', 'EXECUTE'] as const).entries()) {

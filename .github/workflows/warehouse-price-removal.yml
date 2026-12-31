@@ -6,8 +6,10 @@ name: Warehouse Price Removal
 # column of every row, and only then removes the day. The three steps use three database logins,
 # and the database itself refuses a removal without the proof.
 #
-#   schedule   removes the oldest days past the hot window, and only while the repository variable
+#   schedule   removes the oldest day past the hot window, and only while the repository variable
 #              UNIT_TALK_PRICE_REMOVAL is exactly `daily`. It never picks a day before 2026-08-01.
+#              Nobody approves each run, so the database limits its login: only this run's own plan,
+#              at most two days in one UTC day.
 #   dispatch   handles one named range, for the one-time clearing of April to June 2026.
 #              `check` stops after the comparison and removes nothing. `remove` goes on.
 #
@@ -16,8 +18,9 @@ name: Warehouse Price Removal
 
 on:
   schedule:
-    # The archive run is set for 04:17 UTC but GitHub has started it near 11:40. NBA games start
-    # from about 17:00 at the earliest on most days.
+    # One day each time, so the disk gets a long rest in between. The archive run is set for 04:17 UTC but
+    # GitHub has started it near 11:40. NBA games start from about 17:00 at the earliest on most days.
+    - cron: '23 8 * * *'
     - cron: '23 14 * * *'
   workflow_dispatch:
     inputs:
@@ -61,7 +64,8 @@ jobs:
     # The environment decides who has to approve. The check has no removal login at all.
     #   warehouse-retention-check   planner and recovery logins
     #   warehouse-retention-remove  all three; the owner is a required reviewer
-    #   warehouse-retention-daily   all three; used only by the schedule
+    #   warehouse-retention-daily   all three, its removal login only in warehouse_retention_scheduled_executor;
+    #                               used only by the schedule
     # Each one allows only the main branch. That setting is the control: a branch could change this file.
     environment: ${{ github.event_name == 'schedule' && 'warehouse-retention-daily' || inputs.action == 'remove' && 'warehouse-retention-remove' || 'warehouse-retention-check' }}
     timeout-minutes: 120
@@ -122,4 +126,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' || inputs.action == 'remove' }}
         env:
           UNIT_TALK_WAREHOUSE_RETENTION_EXECUTE_DSN: ${{ secrets.UNIT_TALK_WAREHOUSE_RETENTION_EXECUTE_DSN }}
-        run: pnpm -s warehouse:retention execute-days --plans-file "$RUNNER_TEMP/plans.json"
+          SCHEDULED_RUN_KEY: ${{ github.event_name == 'schedule' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
+        run: >-
+          pnpm -s warehouse:retention execute-days --plans-file "$RUNNER_TEMP/plans.json"
+          ${SCHEDULED_RUN_KEY:+--scheduled-run-key "$SCHEDULED_RUN_KEY"}
