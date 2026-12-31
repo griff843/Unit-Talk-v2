@@ -128,6 +128,7 @@ export type SubmissionEventRecord = SubmissionEventRow;
 
 /** @see {@link PickRow} */
 export type PickRecord = PickRow;
+export type PickLegRecord = Tables<'pick_legs'>;
 
 /** @see {@link PickLifecycleRow} */
 export type PickLifecycleRecord = PickLifecycleRow;

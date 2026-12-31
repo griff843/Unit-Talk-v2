@@ -105,6 +105,8 @@ export interface SubmitPickPayload {
   confidence?: number;
   eventName?: string;
   metadata?: Record<string, unknown>;
+  /** A parlay's legs, each what it would be as a single pick. */
+  legs?: SubmitPickPayload[];
 }
 
 /**

@@ -102,6 +102,12 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
 
   return {
     async forPick(pickOrId, history) {
+      const parlay = findParlayRow(history);
+      if (parlay) {
+        const { byEvent, readBackTo } = await readLog();
+        const changes = await readParlayChanges(parlay.legs, byEvent, readResults);
+        return (asOf = Infinity) => judge(history, parlay.row, changes, readBackTo, asOf);
+      }
       const graded = findGradedRow(history);
       if (!graded) return () => null;
       const { byEvent, readBackTo } = await readLog();
@@ -223,6 +229,83 @@ function findGradedRow(
     };
   }
   return null;
+}
+
+interface GradedLeg {
+  outcome: string;
+  bet: { selection: string; line: number | null };
+  /** Absent for a leg that was still open when another leg lost the ticket. */
+  graded: GradedRow | null;
+}
+
+/** The automatic settlement of a parlay and what each leg was graded on. */
+function findParlayRow(
+  history: readonly SettlementRecord[],
+): { row: SettlementRecord; legs: GradedLeg[] } | null {
+  for (const row of history) {
+    if (row.source !== 'grading' || row.status !== 'settled') continue;
+    const context = asRecord(asRecord(row.payload)['gradingContext']);
+    if (context['ticketType'] !== 'parlay' || !Array.isArray(context['legs'])) continue;
+    return {
+      row,
+      legs: (context['legs'] as unknown[]).map((value) => {
+        const leg = asRecord(value);
+        const { eventId, gameResultId, outcome, selection, line } = leg;
+        const marketKey = leg['marketKey'] ?? leg['voidReason'];
+        return {
+          outcome: String(outcome),
+          bet: { selection: String(selection), line: typeof line === 'number' ? line : null },
+          graded:
+            typeof eventId === 'string' && typeof marketKey === 'string'
+              ? {
+                  eventId,
+                  marketKey,
+                  gameResultId: typeof gameResultId === 'string' ? gameResultId : null,
+                }
+              : null,
+        };
+      }),
+    };
+  }
+  return null;
+}
+
+/**
+ * The changes that touch a leg, each with the ticket's result if it is right. A leg that
+ * turns out lost loses the ticket. Another change to a leg can move the price as well as the
+ * result, so it is left unknown and a person decides. A ticket that another leg lost anyway,
+ * on a result nobody disputes, stays lost.
+ */
+async function readParlayChanges(
+  legs: readonly GradedLeg[],
+  byEvent: ReadonlyMap<string, ScoreChange[]>,
+  readResults: ResultReader,
+): Promise<DisputingChange[]> {
+  const changed = await Promise.all(
+    legs.map(async (leg) => {
+      const { graded } = leg;
+      const sameMarket = graded
+        ? (byEvent.get(graded.eventId) ?? []).filter((change) => change.marketKey === graded.marketKey)
+        : [];
+      if (!graded || sameMarket.length === 0) return [];
+      const participant = await readGradedParticipant(graded, readResults);
+      return sameMarket
+        .filter((change) => participant === undefined || change.participantId === participant)
+        .map((change) => ({
+          change,
+          outcome:
+            leg.outcome === 'void'
+              ? null
+              : readOutcomeAtValue(leg.bet, change.marketKey, change.reported),
+        }))
+        .filter(({ outcome }) => outcome !== leg.outcome);
+    }),
+  );
+  const lostAnyway = legs.some((leg, index) => leg.outcome === 'loss' && changed[index]?.length === 0);
+  if (lostAnyway) return [];
+  return changed
+    .flat()
+    .map(({ change, outcome }) => ({ ...change, outcome: outcome === 'loss' ? 'loss' : null }));
 }
 
 type ResultReader = (

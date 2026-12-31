@@ -28,6 +28,16 @@ export function parsePeriodMarket(market: string): { period: GamePeriod; bet: Pe
   return period && bet ? { period, bet } : null;
 }
 
+/** The part of the game a market covers, as members read it. Null for the whole game. */
+export function periodLabel(market: string): string | null {
+  const period = parsePeriodMarket(market)?.period;
+  if (!period) return null;
+  if (period.startsWith('f')) return `First ${period.slice(1)} innings`;
+  const part = { h: 'half', q: 'quarter', p: 'period' }[period.slice(1)];
+  const nth = { '1': '1st', '2': '2nd', '3': '3rd', '4': '4th' }[period.slice(0, 1)];
+  return part && nth ? `${nth} ${part}` : period.toUpperCase();
+}
+
 export function periodResultKey(period: GamePeriod, bet: PeriodBet): string {
   return `${period}_${RESULT_SUFFIX[bet]}`;
 }

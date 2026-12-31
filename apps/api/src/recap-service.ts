@@ -3,7 +3,7 @@ import {
   type PresentationEmbed,
 } from '@unit-talk/domain';
 import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
-import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
+import { isTrackOnlyPickMetadata, readSettledOdds } from '@unit-talk/contracts';
 import { recordDistributionReceipt } from './distribution-receipt-service.js';
 import {
   readRecapHolds,
@@ -559,12 +559,14 @@ export async function computeRecapDetail(
       const result = toRecapResult(settlement.result);
       if (result === null) return null;
       const stakeUnits = readStakeUnits(pick);
+      // A parlay with a dropped leg was paid at a smaller price than it was posted at.
+      const odds = readSettledOdds(settlement.payload, pick.odds);
       return {
-        pick,
+        pick: odds === pick.odds ? pick : { ...pick, odds },
         result,
         correction: corrections.get(pick.id) ?? {},
         stakeUnits,
-        profitLossUnits: computeProfitLossUnits(result, stakeUnits, pick.odds),
+        profitLossUnits: computeProfitLossUnits(result, stakeUnits, odds),
       };
     })
     .filter(

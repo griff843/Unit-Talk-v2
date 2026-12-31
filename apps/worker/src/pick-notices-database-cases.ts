@@ -134,6 +134,14 @@ test('a result waits for every switch, then posts once in the pick\'s own channe
   assert.deepEqual(posts, [{ channel: CHANNEL, title: 'Win · Over 220.5' }]);
 });
 
+test('a parlay with a dropped leg announces the price it was paid at', { skip }, async () => {
+  const id = await pick();
+  await sql(`insert into settlement_records(pick_id,result,source,payload) values('${id}','win','grading','{"settledOdds":120}')`);
+  const single = await pick();
+  await settle(single, 'win');
+  assert.equal(await sql(`select string_agg(body->>'odds', ',' order by id) from pick_notice_facts`), '120,150');
+});
+
 test('a correction is compared with what members saw last, even if the module was off then', { skip }, async () => {
   const saved = await pick();
   await settle(saved, 'win');

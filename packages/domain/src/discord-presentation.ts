@@ -186,6 +186,43 @@ export function buildPresentationEmbed(
     throw new RangeError('Use buildPresentationPages for long content');
   return embed;
 }
+/** One leg of a parlay. `outcome` is set once the ticket has a result. */
+export interface PresentationLeg {
+  selection: string;
+  eventName?: string | null | undefined;
+  odds?: number | null | undefined;
+  outcome?: string | null | undefined;
+}
+const LEG_OUTCOMES: Readonly<Record<string, string>> = {
+  win: 'Won',
+  loss: 'Lost',
+  push: 'Push, dropped out',
+  void: 'Void, dropped out',
+  pending: 'Not needed',
+};
+/** Every leg on its own line. The games are left out when all of it would not fit one field. */
+function legList(legs: readonly PresentationLeg[]): string | undefined {
+  const write = (withGame: boolean) =>
+    legs
+      .map((leg, index) => {
+        const odds = oddsLabel(leg.odds);
+        const outcome = leg.outcome ? LEG_OUTCOMES[leg.outcome] : undefined;
+        return [
+          `${index + 1}. ${leg.selection}${odds ? ` (${odds})` : ''}`,
+          withGame ? knownText(leg.eventName) : undefined,
+          outcome,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      })
+      .join('\n');
+  if (legs.length === 0) return undefined;
+  const full = write(true);
+  return full.length <= 1024 ? full : write(false);
+}
+function oddsLabel(odds: unknown): string | undefined {
+  return finiteMetric(odds) && odds !== 0 ? `${odds > 0 ? '+' : ''}${odds}` : undefined;
+}
 export interface PickPresentationInput {
   selection?: string | null | undefined;
   market?: string | null | undefined;
@@ -199,6 +236,8 @@ export interface PickPresentationInput {
   notes?: string | null | undefined;
   timestamp?: string | null | undefined;
   thumbnailUrl?: string | null | undefined;
+  /** The legs of a parlay. Empty or absent for a single pick. */
+  legs?: readonly PresentationLeg[] | undefined;
 }
 /**
  * The line belongs in the title only when the selection does not already state
@@ -223,7 +262,9 @@ export function buildPickPresentation(
   family: 'official-pick' | 'pick-posted',
   input: PickPresentationInput,
 ): PresentationEmbed {
-  const selection = knownText(input.selection);
+  const legs = input.legs ?? [];
+  // The legs are listed in full below, so the title only says what kind of ticket it is.
+  const selection = legs.length > 0 ? `${legs.length}-leg parlay` : knownText(input.selection);
   const line = pickTitleLine(selection, input.market, input.line);
   const eventTime = sourceTimestamp(input.eventTime);
   return buildPresentationEmbed(family, {
@@ -234,13 +275,15 @@ export function buildPickPresentation(
       .filter(Boolean)
       .join(' | '),
     fields: [
-      { name: 'Market', value: knownText(input.market), inline: true },
+      { name: 'Legs', value: legList(legs), inline: false },
+      {
+        name: 'Market',
+        value: legs.length > 0 ? undefined : knownText(input.market),
+        inline: true,
+      },
       {
         name: 'Odds',
-        value:
-          finiteMetric(input.odds) && input.odds !== 0
-            ? `${input.odds > 0 ? '+' : ''}${input.odds}`
-            : undefined,
+        value: oddsLabel(input.odds),
         inline: true,
       },
       {
@@ -252,7 +295,7 @@ export function buildPickPresentation(
       },
       { name: 'Capper', value: knownText(input.capper), inline: true },
       {
-        name: 'Game Time',
+        name: legs.length > 0 ? 'First Game' : 'Game Time',
         value: eventTime
           ? `<t:${Math.floor(Date.parse(eventTime) / 1000)}:f>`
           : undefined,
@@ -275,22 +318,22 @@ export interface ResultPresentationInput extends PickPresentationInput {
 export function buildResultPresentation(
   input: ResultPresentationInput,
 ): PresentationEmbed {
+  const legs = input.legs ?? [];
+  const selection = legs.length > 0 ? `${legs.length}-leg parlay` : knownText(input.selection);
   return buildPresentationEmbed(input.result, {
-    title: `${DISCORD_FAMILIES[input.result]}${knownText(input.selection) ? ` · ${input.selection}` : ''}`,
+    title: `${DISCORD_FAMILIES[input.result]}${selection ? ` · ${selection}` : ''}`,
     description: [knownText(input.sport), knownText(input.eventName)]
       .filter(Boolean)
       .join(' | '),
     fields: [
-      { name: 'Market', value: knownText(input.market) },
-      { name: 'Selection', value: knownText(input.selection) },
+      { name: 'Legs', value: legList(legs) },
+      { name: 'Market', value: legs.length > 0 ? undefined : knownText(input.market) },
+      { name: 'Selection', value: legs.length > 0 ? undefined : selection },
       { name: 'Result', value: DISCORD_FAMILIES[input.result], inline: true },
       { name: 'P/L', value: unitsLabel(input.profitLossUnits), inline: true },
       {
         name: 'Odds',
-        value:
-          finiteMetric(input.odds) && input.odds !== 0
-            ? `${input.odds > 0 ? '+' : ''}${input.odds}`
-            : undefined,
+        value: oddsLabel(input.odds),
         inline: true,
       },
       {

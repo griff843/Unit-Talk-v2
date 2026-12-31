@@ -1,3 +1,5 @@
+import { isValidAmericanOdds } from './ticket.js';
+
 export const settlementStatuses = ['settled', 'manual_review'] as const;
 export const settlementResults = ['win', 'loss', 'push', 'void', 'cancelled'] as const;
 export const settlementSources = ['operator', 'api', 'feed', 'grading'] as const;
@@ -40,6 +42,11 @@ export interface SettlementRequest {
   notes?: string | undefined;
   reviewReason?: string | undefined;
   settledBy: string;
+  /**
+   * The American price a winning parlay is paid at when a leg pushed or was void. Absent
+   * means the ticket's own price.
+   */
+  settledOdds?: number | undefined;
   /**
    * Required when the target pick is on the evidence plane, and meaningless
    * otherwise. Optional here because `SettlementRequest` is shared with the
@@ -92,6 +99,13 @@ export function validateSettlementRequest(
     if (!request.reviewReason?.trim()) {
       errors.push('reviewReason is required for manual_review');
     }
+  }
+
+  if (
+    request.settledOdds !== undefined &&
+    (!isValidAmericanOdds(request.settledOdds) || request.result !== 'win')
+  ) {
+    errors.push('settledOdds must be a whole American price, and only goes with a win');
   }
 
   // Validated when present, never required here: whether it is required depends

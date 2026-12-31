@@ -15,6 +15,8 @@ export interface OperatorGradingContextInput {
   observedAt: string;
   confidence?: SettlementConfidence;
   notes?: string;
+  /** The price a winning parlay was paid at after a leg pushed or was void. */
+  settledOdds?: number;
 }
 
 export type OperatorGradingContextResolution =

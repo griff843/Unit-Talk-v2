@@ -123,6 +123,10 @@ Up to 5,000 most recent settlement records are scanned per recap computation (`R
 
 Stake defaults to 1u when `stake_units` is null or non-finite.
 
+A parlay is one pick: one result, one stake, one line in the recap, never a line for each leg. A leg that
+pushes or is void drops out, and the units are worked out from the price of the legs left, which the
+settlement saves as `settledOdds`. When every leg drops out the parlay is a push.
+
 **ROI** is net units divided by units risked, times 100, worked out from the unrounded sums and rounded once
 to two decimals (WORK-2026121592). Rounding the units first can move the figure: for the five picks of
 December 16, 2026 it gave −64.06% where the unrounded figure is −64.09%. Net units and units risked are

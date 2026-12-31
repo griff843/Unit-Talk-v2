@@ -14,11 +14,60 @@
  *
  * **Leg membership does not belong in `picks.metadata`.** A leg's relationship
  * to its ticket is relational identity, and putting it in a JSON blob is the
- * defect the capper-attribution work exists to undo. The tables that carry it
- * are a separate lane (A2); `reference-data.ts` therefore keeps
- * `ticketTypes.parlay.enabled = false` until that persistence exists, and this
- * contract is not reachable from the Smart Form until it flips.
+ * defect the capper-attribution work exists to undo. `pick_legs` holds the legs
+ * and grading reads only that table. `metadata.legs` is a copy for display
+ * ({@link ParlayLegDisplay}), written by the server when the ticket is saved.
  */
+
+/** `picks.market` of a parlay ticket. */
+export const PARLAY_MARKET_KEY = 'parlay';
+
+/** One leg as a member reads it. */
+export interface ParlayLegDisplay {
+  selection: string;
+  eventName: string | null;
+  odds: number;
+}
+
+/** True for a saved parlay ticket, read off the pick's metadata. */
+export function isParlayTicket(metadata: unknown): boolean {
+  return asObject(metadata)?.['ticketType'] === 'parlay';
+}
+
+/** The legs to show for a parlay, or none when this is not one or they can't be read. */
+export function readParlayLegDisplay(metadata: unknown): ParlayLegDisplay[] {
+  const ticket = asObject(metadata);
+  if (ticket?.['ticketType'] !== 'parlay' || !Array.isArray(ticket['legs'])) return [];
+  const legs = (ticket['legs'] as unknown[]).map((value): ParlayLegDisplay | null => {
+    const leg = asObject(value);
+    const selection = leg?.['selection'];
+    const eventName = leg?.['eventName'];
+    const odds = leg?.['odds'];
+    return typeof selection === 'string' && selection.trim() && isValidAmericanOdds(odds)
+      ? { selection, eventName: typeof eventName === 'string' ? eventName : null, odds }
+      : null;
+  });
+  return legs.every((leg): leg is ParlayLegDisplay => leg !== null) ? legs : [];
+}
+
+/**
+ * The price a settled pick is paid at. A parlay with a pushed or void leg pays the
+ * smaller parlay, and its settlement says so in `settledOdds`. Every other pick is
+ * paid at its own price.
+ */
+export function readSettledOdds(
+  settlementPayload: unknown,
+  pickOdds: number | null | undefined,
+): number | null {
+  const settled = asObject(settlementPayload)?.['settledOdds'];
+  return isValidAmericanOdds(settled) ? settled : (pickOdds ?? null);
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 /** Inclusive bounds on how many legs a parlay may carry. */
 export const PARLAY_MIN_LEGS = 2;
@@ -171,7 +220,7 @@ export function validateParlayTicket(payload: ParlayTicketPayload): ParlayValida
   const seenIds = new Set<string>();
   const seenMarkets = new Set<string>();
   for (const [index, leg] of legs.entries()) {
-    const where = `leg ${index}`;
+    const where = `leg ${index + 1}`;
     if (typeof leg.id !== 'string' || leg.id.trim().length === 0) {
       errors.push(`${where}: id is required`);
     } else if (seenIds.has(leg.id)) {

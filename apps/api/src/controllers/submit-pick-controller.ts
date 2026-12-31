@@ -10,13 +10,14 @@ import { transitionPickLifecycle } from '@unit-talk/db';
 import type { RepositoryBundle } from '@unit-talk/db';
 import type { ApiResponse } from '../http.js';
 import { ApiError } from '../errors.js';
+import { processParlaySubmission } from '../parlay-submission-service.js';
 import { processShadowSubmission, processSubmission } from '../submission-service.js';
 import {
   enqueueDistributionWithRunTracking,
   releaseHumanCapperDeliveryWithRunTracking,
 } from '../run-audit-service.js';
 import { isGovernanceBrakeSource } from '../distribution-service.js';
-import { findUntestedOfficialSport } from '../official-pick-sports.js';
+import { assertOfficialSportTested } from '../official-pick-sports.js';
 import {
   type Logger,
 } from '@unit-talk/observability';
@@ -72,22 +73,18 @@ export async function submitPickController(
   // the relationship guard removed must still compile and must waive nothing. An unset
   // `outcome` is the fail-closed value, so removing the guard removes the waiver with it.
   const smartForm: { outcome?: SmartFormValidationOutcome } = {};
+  // A parlay's checks are per leg, in processParlaySubmission.
   // UTV2-1672 SMART_FORM_RELATIONSHIP_GUARD_START
-  smartForm.outcome = await validateSmartFormRelationships(payload, repositories.referenceData);
+  if (!payload.legs) smartForm.outcome = await validateSmartFormRelationships(payload, repositories.referenceData);
   // UTV2-1672 SMART_FORM_RELATIONSHIP_GUARD_END
   // Asked here, after the check above has tied the sport to the event, so nothing is saved.
-  if (isHumanCapperDeliveryAuthorized(payload.metadata)) {
-    const untestedSport = findUntestedOfficialSport(payload.metadata);
-    if (untestedSport !== null) {
-      throw new ApiError(
-        403,
-        'OFFICIAL_PICK_SPORT_NOT_TESTED',
-        `Official picks are not open for this sport yet (${untestedSport}). Choose Track Only and submit again.`,
-      );
-    }
+  if (!payload.legs && isHumanCapperDeliveryAuthorized(payload.metadata)) {
+    assertOfficialSportTested(payload.metadata);
   }
   const routingShadowEnabled = isModelDrivenRoutingShadowEnabled(payload);
-  const result = routingShadowEnabled
+  const result = payload.legs
+    ? await processParlaySubmission(payload, repositories)
+    : routingShadowEnabled
     ? await processShadowSubmission(payload, repositories)
     : await processSubmission(payload, repositories, smartForm.outcome);
 

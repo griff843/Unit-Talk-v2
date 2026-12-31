@@ -37,6 +37,7 @@ import type {
   PickCandidateFilterDetails,
   PickReviewRecord,
   ParticipantType,
+  PickLegRecord,
   PickRecord,
   PickLifecycleRecord,
   PromotionHistoryRecord,
@@ -88,6 +89,26 @@ export interface SubmissionAtomicInput {
   lifecycleEvent?: LifecycleEvent | null;
 }
 
+/** A parlay leg as saved in `pick_legs`. Its order in the list is its position on the ticket. */
+export interface PickLegInput {
+  id: string;
+  market: string;
+  selection: string;
+  line: number | null;
+  odds: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface ParlaySubmissionAtomicInput extends SubmissionAtomicInput {
+  idempotencyKey: string;
+  legs: readonly PickLegInput[];
+}
+
+export interface PickLegRepository {
+  /** Each ticket's legs in order. A ticket without saved legs is not in the map. */
+  listByPickIds(pickIds: readonly string[]): Promise<Map<string, PickLegRecord[]>>;
+}
+
 export interface SubmissionAtomicResult {
   submission: SubmissionRecord;
   submissionEvent: SubmissionEventRecord | null;
@@ -124,6 +145,13 @@ export interface SubmissionRepository {
   saveSubmission(input: SubmissionCreateInput): Promise<SubmissionRecord>;
   saveSubmissionEvent(input: SubmissionEventCreateInput): Promise<SubmissionEventRecord>;
   processSubmissionAtomic(input: SubmissionAtomicInput): Promise<SubmissionAtomicResult>;
+  /**
+   * Saves a parlay ticket and its legs in one transaction, or nothing. Null when the same
+   * ticket was saved by another request in the meantime; the caller reads that one.
+   */
+  processParlaySubmissionAtomic?(
+    input: ParlaySubmissionAtomicInput,
+  ): Promise<SubmissionAtomicResult | null>;
 }
 
 export type PromotedPickCandidate = Pick<
@@ -1485,6 +1513,8 @@ export interface ClosingPriceRepository {
 export interface RepositoryBundle {
   submissions: SubmissionRepository;
   picks: PickRepository;
+  /** Parlay legs. Optional so a partial fake bundle keeps working. */
+  pickLegs?: PickLegRepository;
   outbox: OutboxRepository;
   alertDetections: AlertDetectionRepository;
   hedgeOpportunities: HedgeOpportunityRepository;

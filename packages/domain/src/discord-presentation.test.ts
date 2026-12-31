@@ -135,3 +135,28 @@ test('pick title without a line is just the selection', () => {
     'Pick Posted · Lakers ML',
   );
 });
+
+test('a parlay lists every leg under one price and one stake', () => {
+  const parlay = {
+    selection: '2-leg parlay: Lakers ML + Over 220',
+    market: 'parlay',
+    odds: 377,
+    stakeUnits: 2,
+    legs: [
+      { selection: 'Lakers ML', eventName: 'Suns @ Lakers', odds: 150 },
+      { selection: 'Over 220', eventName: 'Heat @ Knicks', odds: -110 },
+    ],
+  };
+  for (const embed of [
+    buildPickPresentation('official-pick', parlay),
+    buildResultPresentation({ ...parlay, result: 'win' }),
+  ]) {
+    assert.match(embed.title, /2-leg parlay$/);
+    const legs = embed.fields.find((field) => field.name === 'Legs')?.value ?? '';
+    for (const leg of parlay.legs) {
+      assert.ok(legs.includes(leg.selection) && legs.includes(leg.eventName), legs);
+    }
+    assert.equal(embed.fields.find((field) => field.name === 'Odds')?.value, '+377');
+    assert.equal(embed.fields.some((field) => field.name === 'Market'), false);
+  }
+});

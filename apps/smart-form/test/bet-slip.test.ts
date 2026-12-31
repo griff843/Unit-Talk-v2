@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {
   MAX_SLIP_LEGS,
   addLeg,
+  buildParlayPayload,
   describeIncompleteLeg,
-  findCombinedPriceKeys,
-  isMultiLegSlip,
   legRefusalMessages,
   moveLeg,
-  multiLegSubmissionRefusal,
+  parlayOdds,
+  parlayProblem,
   refusalForLeg,
   refusalLegId,
   removeLeg,
@@ -18,9 +18,11 @@ import {
   type SlipLeg,
 } from '../lib/bet-slip';
 import type { BetFormValues } from '../lib/form-schema';
+import { buildSubmissionPayload } from '../lib/form-utils';
 
 let counter = 0;
 const nextId = () => `leg-${++counter}`;
+const toPayload = (values: BetFormValues) => buildSubmissionPayload(values);
 
 function moneylineLeg(overrides: Partial<BetFormValues> = {}): Partial<BetFormValues> {
   return {
@@ -45,7 +47,7 @@ function spreadLeg(overrides: Partial<BetFormValues> = {}): Partial<BetFormValue
 function seed(count: number): readonly SlipLeg[] {
   let legs: readonly SlipLeg[] = [];
   for (let i = 0; i < count; i += 1) {
-    const result = addLeg(legs, moneylineLeg({ team: `Team ${i}` }), nextId);
+    const result = addLeg(legs, moneylineLeg({ team: `Team ${i}` }), toPayload, nextId);
     assert.equal(result.ok, true);
     if (result.ok) legs = result.legs;
   }
@@ -54,7 +56,7 @@ function seed(count: number): readonly SlipLeg[] {
 
 describe('addLeg', () => {
   it('appends a complete leg and preserves the parsed values', () => {
-    const result = addLeg([], spreadLeg(), nextId);
+    const result = addLeg([], spreadLeg(), toPayload, nextId);
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.legs.length, 1);
@@ -63,7 +65,7 @@ describe('addLeg', () => {
   });
 
   it('refuses an incomplete leg and names the missing base field', () => {
-    const result = addLeg([], moneylineLeg({ odds: undefined }), nextId);
+    const result = addLeg([], moneylineLeg({ odds: undefined }), toPayload, nextId);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.refusal.code, 'leg_incomplete');
@@ -77,7 +79,7 @@ describe('addLeg', () => {
     // reported one stage at a time. Asserting both at once would have passed
     // for the wrong reason or failed for a reason that is not a defect — this
     // pair states the staging instead of hiding it.
-    const result = addLeg([], moneylineLeg({ team: undefined }), nextId);
+    const result = addLeg([], moneylineLeg({ team: undefined }), toPayload, nextId);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.refusal.code, 'leg_incomplete');
@@ -87,7 +89,7 @@ describe('addLeg', () => {
 
   it('leaves the existing legs untouched when it refuses', () => {
     const legs = seed(2);
-    const result = addLeg(legs, moneylineLeg({ odds: undefined }), nextId);
+    const result = addLeg(legs, moneylineLeg({ odds: undefined }), toPayload, nextId);
     assert.equal(result.ok, false);
     // The operator's already-added legs survive a validation error rather than
     // being discarded with the refused one.
@@ -97,7 +99,7 @@ describe('addLeg', () => {
 
   it('refuses a leg beyond the slip ceiling instead of truncating', () => {
     const legs = seed(MAX_SLIP_LEGS);
-    const result = addLeg(legs, moneylineLeg({ team: 'Overflow' }), nextId);
+    const result = addLeg(legs, moneylineLeg({ team: 'Overflow' }), toPayload, nextId);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.refusal.code, 'slip_full');
@@ -105,10 +107,10 @@ describe('addLeg', () => {
   });
 
   it('keeps both legs when two legs share a market identity — no silent dedupe', () => {
-    const first = addLeg([], moneylineLeg(), nextId);
+    const first = addLeg([], moneylineLeg(), toPayload, nextId);
     assert.equal(first.ok, true);
     if (!first.ok) return;
-    const second = addLeg(first.legs, moneylineLeg(), nextId);
+    const second = addLeg(first.legs, moneylineLeg(), toPayload, nextId);
     assert.equal(second.ok, true);
     if (!second.ok) return;
     assert.equal(second.legs.length, 2);
@@ -185,28 +187,52 @@ describe('summarizeSlip', () => {
     assert.equal(summaries[0].selection, 'Team 0');
     assert.equal(summaries[0].marketLabel.length > 0, true);
   });
-
-  it('computes no combined price of any kind', () => {
-    const legs = seed(3);
-    // The control for "the UI never prices a parlay": pricing lives once, in
-    // @unit-talk/contracts. A combined-price field on the summary turns this red.
-    assert.deepEqual(findCombinedPriceKeys(summarizeSlip(legs)), []);
-  });
 });
 
-describe('multi-leg submission', () => {
-  it('a one-leg slip is not a multi-leg ticket and is submittable', () => {
-    const legs = seed(1);
-    assert.equal(isMultiLegSlip(legs), false);
-    assert.equal(multiLegSubmissionRefusal(legs), null);
+describe('sending the slip as a parlay', () => {
+  const on = (eventName: string, overrides: Partial<BetFormValues> = {}) => {
+    const result = addLeg([], moneylineLeg({ eventName, ...overrides }), toPayload, nextId);
+    assert.ok(result.ok);
+    return result.legs[0]!;
+  };
+
+  it('an empty slip is a single pick and one leg is neither', () => {
+    assert.equal(parlayProblem([], undefined), null);
+    assert.match(parlayProblem([on('A @ B')], undefined) ?? '', /Add another leg/);
   });
 
-  it('a two-leg slip is refused with a stated reason rather than silently failing', () => {
-    const legs = seed(2);
-    assert.equal(isMultiLegSlip(legs), true);
-    const refusal = multiLegSubmissionRefusal(legs);
-    assert.ok(refusal);
-    assert.match(refusal, /cannot be submitted yet/);
+  it('is priced from its legs, unless the capper types the sportsbook price', () => {
+    const legs = [on('A @ B'), on('C @ D')];
+    assert.equal(parlayProblem(legs, undefined), null);
+    assert.equal(parlayOdds(legs, undefined), 264);
+    assert.equal(parlayOdds(legs, 250), 250);
+    assert.match(parlayProblem(legs, '+') ?? '', /whole number/);
+    assert.match(parlayProblem(legs, 50) ?? '', /whole number/);
+  });
+
+  it('needs the sportsbook price when two legs are on one game', () => {
+    const legs = [on('A @ B'), on('A @ B', { team: 'Bears' })];
+    assert.equal(parlayOdds(legs, undefined), null);
+    assert.match(parlayProblem(legs, undefined) ?? '', /same game/);
+    assert.equal(parlayProblem(legs, 300), null);
+  });
+
+  it('sends one ticket with one stake, and each leg as it was added', () => {
+    const legs = [on('A @ B', { units: 5 }), on('C @ D')];
+    const payload = buildParlayPayload(legs, { units: 2, trackOnly: true, capper: 'griff843' });
+    assert.deepEqual([payload.market, payload.stakeUnits, payload.odds], ['parlay', 2, undefined]);
+    assert.equal(payload.metadata?.['ticketType'], 'parlay');
+    assert.equal(payload.metadata?.['distributionMode'], 'track-only');
+    assert.equal(payload.metadata?.['sportsbook'], 'fanatics');
+    assert.deepEqual(payload.legs, legs.map((leg) => leg.payload));
+    const typed = buildParlayPayload(legs, { units: 2, trackOnly: false, sportsbookOdds: 250 });
+    assert.deepEqual([typed.odds, typed.metadata?.['distributionMode']], [250, 'delivery-eligible']);
+  });
+
+  it('a leg the form refuses stays off the slip, with the reason', () => {
+    const result = addLeg([], moneylineLeg(), () => { throw new Error('Not this one.'); }, nextId);
+    assert.deepEqual([result.ok, result.legs.length], [false, 0]);
+    if (!result.ok) assert.equal(result.refusal.message, 'Not this one.');
   });
 });
 
@@ -222,7 +248,7 @@ describe('refusal scope', () => {
     // — which is the guarantee this test must not weaken to reach its subject.
     const broken: readonly SlipLeg[] = [
       legs[0],
-      { id: legs[1].id, values: { ...legs[1].values, odds: undefined as unknown as number } },
+      { ...legs[1], values: { ...legs[1].values, odds: undefined as unknown as number } },
       legs[2],
     ];
 
@@ -253,7 +279,7 @@ describe('refusal scope', () => {
 
   it('a slip-scoped refusal is not attributed to any leg', () => {
     const legs = seed(MAX_SLIP_LEGS);
-    const result = addLeg(legs, moneylineLeg({ team: 'One too many' }), nextId);
+    const result = addLeg(legs, moneylineLeg({ team: 'One too many' }), toPayload, nextId);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.refusal.code, 'slip_full');
@@ -277,7 +303,7 @@ describe('refusal scope', () => {
 
   it('a refusal for the candidate leg is draft-scoped, because no row holds it', () => {
     const legs = seed(2);
-    const result = addLeg(legs, moneylineLeg({ odds: undefined }), nextId);
+    const result = addLeg(legs, moneylineLeg({ odds: undefined }), toPayload, nextId);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.refusal.scope.kind, 'draft');
@@ -297,7 +323,7 @@ describe('refusal scope', () => {
   it('legRefusalMessages keys every leg-scoped refusal by its own leg', () => {
     const legs = seed(2);
     const broken: readonly SlipLeg[] = legs.map((leg) => ({
-      id: leg.id,
+      ...leg,
       values: { ...leg.values, odds: undefined as unknown as number },
     }));
     const messages = legRefusalMessages(revalidateSlip(broken));
