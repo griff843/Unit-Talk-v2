@@ -9607,6 +9607,22 @@ const CURRENT_OFFER_PAGE_LIMIT = 1000;
 /** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
 const CURRENT_OFFER_MAX_PAGES = 10;
 const CURRENT_OFFER_ALIAS_CHUNK = 100;
+/**
+ * How far a price may fall behind the newest one of its game and kind. A collection gives every
+ * price it saves one time, so a price that falls behind was not in the later replies: the book
+ * withdrew it. A poll takes about 10 minutes. This allows for one poll that skipped the price
+ * and one that is still being saved.
+ */
+const LEFT_BEHIND_MS = 25 * 60 * 1000;
+
+/** If collection stops, every price ages together and none is dropped here. */
+function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
+  const newest = rows.reduce((latest, row) => {
+    const at = Date.parse(row.snapshot_at);
+    return at > latest ? at : latest;
+  }, Number.NEGATIVE_INFINITY);
+  return rows.filter((row) => newest - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS);
+}
 
 /**
  * Every current offer of one event, a page at a time. Pages follow the primary key,
@@ -9681,7 +9697,10 @@ export async function fetchCurrentEventOffers(
       .filter((value): value is string => value !== null)
       .sort()
       .at(-1) ?? null;
-  const fresh = all.filter(
+  const fresh = [
+    ...withoutLeftBehind(gameLevel.rows),
+    ...withoutLeftBehind(playerProps.rows),
+  ].filter(
     (row) =>
       typeof row.snapshot_at === 'string' &&
       Date.parse(row.snapshot_at) >= Date.parse(recentSince),

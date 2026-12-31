@@ -224,13 +224,13 @@ test('WORK-2026110705 proof 2b: listRecentOffers reads provider_offer_history an
   assert.equal(small.length, 1200);
 });
 
-/** `count` prices of one kind for one event, each its own second apart, stored in scrambled key order. */
+/** `count` prices of one kind for one event, a tenth of a second apart, as one collection, stored in scrambled key order. */
 function bulkRows(count: number, kind: 'player-prop' | 'game-level' = 'player-prop') {
   return Array.from({ length: count }, (_, i) => ({
     ...CURRENT_ROWS[0]!,
     identity_key: `sgo:${EVENT}:bulk-${String((i * 7919) % count).padStart(6, '0')}`,
     provider_participant_id: kind === 'player-prop' ? `P_${i}` : null,
-    snapshot_at: new Date(Date.parse('2026-06-30T00:00:00.000Z') + i * 1000).toISOString(),
+    snapshot_at: new Date(Date.parse('2026-06-30T12:25:00.000Z') + i * 100).toISOString(),
   }));
 }
 
@@ -310,6 +310,33 @@ test('WORK-2026110705 proof 3: stale canonical data returns an explicit stale st
   );
   assert.equal(empty.state.status, 'empty');
   assert.deepEqual(empty.rows, []);
+});
+
+test('a price that later collections no longer carry is not current', async () => {
+  const at = (minutes: number) => new Date(Date.parse('2026-06-30T12:00:00.000Z') + minutes * 60_000).toISOString();
+  const price = (name: string, minutes: number, participant: string | null = 'PLAYER') => ({
+    ...row(`sgo:${EVENT}:${name}`, name, '', -110, -110, at(minutes)),
+    provider_participant_id: participant,
+  });
+  const names = async (rows: unknown[], since = FRESH_SINCE) => {
+    const read = await fetchCurrentEventOffers(fakeClient({ provider_offer_current: rows }).client, EVENT, since);
+    return { shown: read.rows.map((r) => r.bookmaker_key).sort(), status: read.state.status };
+  };
+
+  // The book withdrew its price half an hour ago; the others were saved again since.
+  assert.deepEqual(await names([price('kept', 60), price('also-kept', 60), price('withdrawn', 30)]), {
+    shown: ['also-kept', 'kept'], status: 'fresh',
+  });
+  // One poll skipped it and the next is still being saved.
+  assert.deepEqual((await names([price('new', 60), price('last-poll', 48), price('skipped-once', 36)])).shown,
+    ['last-poll', 'new', 'skipped-once']);
+  assert.deepEqual((await names([price('new', 60), price('edge', 35)])).shown, ['edge', 'new']);
+  // Player prices and game lines are judged apart, so one kind never hides the other.
+  assert.deepEqual((await names([price('player', 60), price('total', 0, null), price('spread', -30, null)])).shown,
+    ['player', 'total']);
+  // Collection stopped: every price ages together. The age limit alone decides.
+  assert.deepEqual(await names([price('a', 0), price('b', 0)]), { shown: ['a', 'b'], status: 'fresh' });
+  assert.deepEqual(await names([price('a', 0), price('b', -60)], at(30)), { shown: [], status: 'stale' });
 });
 
 test('WORK-2026110705 proof 4: a repository read error is surfaced, never a silent empty list', async () => {
@@ -649,9 +676,11 @@ test('WORK-2026122842: a finished game shows no current prices in any sport, and
     assert.equal(finished.newest, finished.prices[0]?.snapshot_at, `${sport}: the last price time is still reported`);
 
     assert.equal((await browse(sport, 'completed', 160, [])).state, 'empty', sport);
-    assert.equal((await browse(sport, 'in_progress', 160, [0, 10, 350])).shown, 3, `${sport}: in play`);
+    // In play, prices up to 6 hours old may show, but not one its book left behind.
+    assert.equal((await browse(sport, 'in_progress', 160, [340, 350])).shown, 2, `${sport}: in play`);
+    assert.equal((await browse(sport, 'in_progress', 160, [0, 10, 350])).shown, 2, `${sport}: in play, one withdrawn`);
     // The feed may not have marked a started game yet.
-    assert.equal((await browse(sport, 'scheduled', 160, [0, 10, 350])).shown, 3, `${sport}: started, not yet marked`);
+    assert.equal((await browse(sport, 'scheduled', 160, [340, 350])).shown, 2, `${sport}: started, not yet marked`);
     assert.equal((await browse(sport, 'scheduled', -60, [0, 10, 350])).shown, 2, `${sport}: before the start`);
   }
 });
