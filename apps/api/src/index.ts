@@ -172,7 +172,10 @@ server.listen(port, () => {
     pickLineUpdatesTimer = setInterval(() => {
       if (running) return;
       running = true;
-      runPickLineUpdates(runtime.repositories, { logger: console })
+      runPickLineUpdates(runtime.repositories, {
+        logger: console,
+        goodDownTo: environment.UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED === 'true',
+      })
         .catch((error: unknown) => {
           console.error(JSON.stringify({
             service: 'pick-line-updates', event: 'pass.failed',

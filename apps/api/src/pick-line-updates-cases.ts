@@ -60,7 +60,7 @@ export async function game(startsAt: string | null = STARTS) {
       return true;
     } },
   } as unknown as Parameters<typeof runPickLineUpdates>[0];
-  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW) => runPickLineUpdates(repositories, { now }) };
+  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW, goodDownTo = false) => runPickLineUpdates(repositories, { now, goodDownTo }) };
 }
 
 test('each side of a spread, a moneyline and a total is read from its own side', async () => {
@@ -93,6 +93,28 @@ test('a player over/under uses only that player\'s prices', async () => {
   await g.offers('points-all-game-ou', 26.5, -110, -110, 'JALEN BRUNSON');
   assert.equal((await g.run()).saved, 1);
   assert.equal(g.saved.get(`${id}:line:better`)!.text.split('\n')[0], 'Now Under 26.5. Posted at Under 28.5.');
+});
+
+test('"Good down to" is silent unless switched on, and then replaces the line update once every book is past it', async () => {
+  const g = await game();
+  const past = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -4.5, odds: -115 } });
+  const within = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -6.5, odds: -120 } });
+  const none = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 });
+  await g.offers('points-all-game-sp', 5.5, -110, -110);
+  await g.offers('points-all-game-sp', 5.5, -104, -116, null, '2026-12-17T22:59:00.000Z');
+  assert.equal((await g.run()).saved, 3);
+  assert.deepEqual([...g.saved.keys()], [past, within, none].map((id) => `${id}:line:better`));
+  const plain = g.saved.get(`${none}:line:better`)!.text;
+  assert.ok([...g.saved.values()].every((notice) => notice.text === plain), 'off: the text is today\'s text');
+
+  g.saved.clear();
+  assert.equal((await g.run(NOW, true)).saved, 3);
+  assert.deepEqual([...g.saved].map(([key, value]) => [key, value.text]), [
+    [`${past}:line:past-limit`, 'Good down to -4.5 at -115. The best of 3 books we checked is now -5.5 at -116 (DraftKings).'],
+    [`${within}:line:better`, `${plain}\nGood down to -6.5 at -120: DraftKings has -5.5 at -116.`],
+    [`${none}:line:better`, plain],
+  ]);
+  assert.equal((await g.run(NOW, true)).saved, 0, 'said once');
 });
 
 test('another feed\'s prices under the same keys are not used', async () => {
