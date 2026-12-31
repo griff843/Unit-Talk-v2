@@ -484,6 +484,7 @@ export default async function SettlementPage({
             </h2>
             <p className="mb-3 text-sm text-gray-200">
               Settled in the last 30 days, Track Only included. {renderCloseRecord(snapshot.closeRecord)}
+              {' '}A small sample does not establish an edge.
             </p>
             {snapshot.recentSettlements.length === 0 ? (
               <EmptyState message="No settlement records yet." />

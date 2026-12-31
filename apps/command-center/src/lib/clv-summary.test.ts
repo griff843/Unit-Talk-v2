@@ -61,3 +61,10 @@ test('production shape today: every settled pick is unresolved', () => {
   assert.equal(isClvUnresolved(productionShape), true);
   assert.equal(renderClvSummary(productionShape), 'missing');
 });
+
+test('a moved line has a saved close, so it does not read as missing', () => {
+  assert.equal(
+    renderClvSummary({ clvPercent: null, clvUnavailableReason: 'closing_line_moved' }),
+    'no percentage (the line moved)',
+  );
+});
