@@ -69,6 +69,13 @@ import {
   chunkEventIds,
   selectPlayerPropEventIds,
 } from './sgo-player-prop-scope.js';
+import {
+  eventsAboutToStart,
+  isAlreadyCollected,
+  pickedPropKey,
+  pickedPropOddIds,
+  type PickedPropReader,
+} from './picked-prop-closes.js';
 import { mapCooperatively } from './cooperative.js';
 
 /**
@@ -124,6 +131,8 @@ export interface IngestLeagueOptions {
    * the props are merged with the game-line result before normalization.
    */
   playerPropOddIdPatterns?: string[];
+  /** Finds picked player props, so one that is not collected still gets a closing price. */
+  readPickedProps?: PickedPropReader;
   providerOfferStagingMode?: ProviderOfferStagingMode;
   providerDbWritePolicy?: ProviderIngestionDbWritePolicy;
   providerPayloadArchivePolicy?: ProviderPayloadArchivePolicy;
@@ -412,6 +421,43 @@ export async function ingestLeague(
         }
       }
 
+      // Picked props that nothing above asks for, in the last minutes before the start. They are
+      // an extra: a failure is logged and the league's own prices are saved as usual.
+      const pickedKeys = new Set<string>();
+      const startingSoon =
+        options.historical || !options.readPickedProps
+          ? []
+          : eventsAboutToStart(gameLineResult.events, snapshotAt);
+      if (startingSoon.length > 0) {
+        try {
+          const picked = (await options.readPickedProps!(startingSoon)).filter(
+            (prop) => !isAlreadyCollected(prop, propPatterns),
+          );
+          for (const eventId of new Set(picked.map((prop) => prop.providerEventId))) {
+            options.signal?.throwIfAborted();
+            const props = picked.filter((prop) => prop.providerEventId === eventId);
+            const result = await fetchAndPairSGOProps({
+              ...sharedFetchOptions,
+              providerEventIds: [eventId],
+              playerPropOddIdPatterns: props.flatMap(pickedPropOddIds),
+            });
+            noteGap('picked-props', result.gap);
+            for (const prop of props) pickedKeys.add(pickedPropKey(prop));
+            result.pairedProps = result.pairedProps.filter((prop) =>
+              pickedKeys.has(pickedPropKey(prop)),
+            );
+            propResult = propResult ? mergeSgoFetchResults(propResult, result) : result;
+          }
+        } catch (error) {
+          options.signal?.throwIfAborted();
+          options.logger?.warn?.(
+            `[ingestor] sgo/${league} picked props have no closing price from this poll: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+
       fetched = propResult
         ? mergeSgoFetchResults(gameLineResult, propResult)
         : gameLineResult;
@@ -421,8 +467,8 @@ export async function ingestLeague(
         propResult.pairedProps = [];
       }
       if (!options.historical) {
-        fetched.pairedProps = fetched.pairedProps.filter((prop) =>
-          isWithinLiveMarketLimit(league, prop),
+        fetched.pairedProps = fetched.pairedProps.filter(
+          (prop) => isWithinLiveMarketLimit(league, prop) || pickedKeys.has(pickedPropKey(prop)),
         );
       }
       fetched.events = fetched.events.map((event) => withCatalogTeamIds(event, options.teamIds));

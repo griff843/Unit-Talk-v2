@@ -1,6 +1,7 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
   DISCORD_FAMILIES,
+  LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
   buildRecapEmbedData,
   parsePeriodMarket,
   periodResultKey,
@@ -36,7 +37,6 @@ import {
   type VoidContext,
 } from './settlement-service.js';
 import { isManualPlayerUnverifiedIdentityPick } from './clv-service.js';
-import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
 import {
   MONEYLINE_RESULT_MARKET_KEY,
   readMoneylineOutcome,

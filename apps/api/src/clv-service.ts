@@ -8,7 +8,7 @@ import {
   MAX_TRUSTED_PRICE_AGE_MS,
   parseStartTime,
 } from '@unit-talk/db';
-import { americanToImpliedProbability, type PublishedPickPosition } from '@unit-talk/domain';
+import { americanToImpliedProbability, closingPriceMarketNames, type PublishedPickPosition } from '@unit-talk/domain';
 import type {
   ClosingPriceCandidate,
   ClosingPriceRepository,
@@ -32,7 +32,6 @@ import {
   resolvePickParticipantId,
 } from './grading-service.js';
 import { normalizePickMarketKey } from './pick-market-key.js';
-import { LIVE_SGO_KEY_BY_MARKET_TYPE_ID } from './live-sgo-keys.js';
 
 // ── Closing-Source Hierarchy — INIT-4.3.1 ─────────────────────────────────────
 // Version-controlled ranking of closing-source types. Lower rank = higher quality.
@@ -251,16 +250,6 @@ export async function computeAndAttachCLV(
   return outcome.result;
 }
 
-/**
- * Picks whose saved `market_type_id` can't be used to find their closing price. NHL Points
- * (goals + assists) is saved with the basketball id `player_points_ou`, taken from the stat
- * name, and SGO's `points` means goals in hockey. NHL Goals is saved with no id at all.
- */
-const CLOSING_PRICE_MARKET_KEYS: Record<string, string> = {
-  player_hockey_points_ou: 'player_hockey_points_ou',
-  'goals-all-game-ou': 'player_goals_ou',
-};
-
 // Market types where provider_offers rows are event-scoped (provider_participant_id = null).
 // Mirrors the materializer's PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS check — CLV must use
 // null participant when querying provider_offers for these markets, regardless of whether
@@ -341,23 +330,19 @@ async function resolveFeedMarket(
   // provider market key (e.g. 'turnovers-all-game-ou') via the alias table.
   // Falls back through pick.market for historical rows already submitted with
   // provider-native market keys or legacy display strings.
-  const canonicalMarketKey =
-    CLOSING_PRICE_MARKET_KEYS[pick.market] ?? pick.market_type_id ?? pick.market;
-  const providerMarketKey = teamFamily
-    ? TEAM_SIDED_CLOSING_KEYS[teamFamily]
-    : (LIVE_SGO_KEY_BY_MARKET_TYPE_ID[canonicalMarketKey] ??
-      (await providerOffers.resolveProviderMarketKey(canonicalMarketKey, 'sgo')) ??
-      (canonicalMarketKey === pick.market
-        ? null
-        : await providerOffers.resolveProviderMarketKey(pick.market, 'sgo')) ??
-      pick.market);
+  const names = closingPriceMarketNames(pick.market, pick.market_type_id);
+  let providerMarketKey: string | null = teamFamily ? TEAM_SIDED_CLOSING_KEYS[teamFamily] : names.live;
+  for (const alias of names.aliases) {
+    providerMarketKey ??= await providerOffers.resolveProviderMarketKey(alias, 'sgo');
+  }
+  providerMarketKey ??= pick.market;
 
   // game_total_ou / 1h_total_ou / 2h_total_ou offers are event-scoped in provider_offers
   // (provider_participant_id = null), so never pass a participant ID for these markets —
   // the participant_id from a team-linked pick would produce zero rows from the offer lookup.
   return {
     providerMarketKey,
-    eventScoped: teamFamily !== null || PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS.has(canonicalMarketKey),
+    eventScoped: teamFamily !== null || PARTICIPANT_FORBIDDEN_MARKET_TYPE_IDS.has(names.canonical),
   };
 }
 
