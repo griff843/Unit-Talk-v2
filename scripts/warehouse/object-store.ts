@@ -223,7 +223,7 @@ export class S3ObjectStore implements ObjectStore {
           // Let the service reject a corrupted transfer rather than discovering
           // it later during checksum verification.
           ChecksumSHA256: createHash('sha256').update(body).digest('base64'),
-          ...(condition && (condition.etag === null ? { IfNoneMatch: '*' } : { IfMatch: condition.etag })),
+          ...(condition && (condition.etag === null ? { IfNoneMatch: '*' } : { IfMatch: bareEtag(condition.etag) })),
         }),
       )) as { ETag?: string };
       return requireEtag(response.ETag, key);
@@ -298,6 +298,14 @@ export class S3ObjectStore implements ObjectStore {
 function requireEtag(etag: string | undefined, key: string): string {
   if (!etag) throw new Error(`the object store returned no etag for ${key}`);
   return etag;
+}
+
+/**
+ * Hetzner (Ceph) compares a PUT's If-Match with the etag without its quotes, so the quoted form it returns itself never
+ * matches. A store that wants the quotes refuses the write: the conveyor's check then stops the run, nothing is replaced.
+ */
+function bareEtag(etag: string): string {
+  return etag.replace(/^"(.*)"$/, '$1');
 }
 
 /** 412: the stored object differs. 409: another write is in progress. 404: the object to replace is gone. */
