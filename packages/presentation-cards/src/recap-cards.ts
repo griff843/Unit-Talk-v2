@@ -1,4 +1,6 @@
+import sharp from 'sharp';
 import { parseRightsPolicy } from './art-rights.js';
+import type { CachedArt } from './asset.js';
 import { emblem } from './brand.js';
 import {
   betLabel,
@@ -6,11 +8,12 @@ import {
   glow,
   oddsLabel,
   picture,
+  preparePhoto,
   stakeLabel,
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.0.0';
+export const RECAP_CARD_VERSION = '1.1.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -24,6 +27,53 @@ export interface RecapCardResult {
 }
 export interface RecapCardRow extends RecapCardResult {
   view: OfficialPickView;
+  /** The prop player's confirmed photo. Without one the row shows the team logo. */
+  photo?: RecapPhoto;
+}
+/** One player's photo, cut twice: the head for a row, and the whole picture for the background. */
+export interface RecapPhoto {
+  head: string;
+  full: string;
+  /** True when the photo has a solid background, so it can't stand free behind the text. */
+  framed: boolean;
+}
+/** The best winning play, drawn faded behind the figures: the player, or else the team's logo. */
+export type RecapBackdrop = Pick<RecapCardRow, 'view' | 'photo'>;
+const HEAD_SIDE = 136;
+/** Cuts a confirmed photo for a recap card. Null means: show the team logo. */
+export async function prepareRecapPhoto(
+  art: CachedArt | undefined,
+  participantId: string,
+  context: TemplateContext,
+): Promise<RecapPhoto | null> {
+  const photo = await preparePhoto(art, participantId, context);
+  if (!photo) return null;
+  try {
+    const bytes = Buffer.from(
+      photo.dataUri.slice(photo.dataUri.indexOf(',') + 1),
+      'base64',
+    );
+    const { width = 0, height = 0 } = await sharp(bytes).metadata();
+    // The head is in the upper middle of a league photo, above the shoulders.
+    const side = Math.min(width, Math.round(height * 0.84));
+    const head = await sharp(bytes)
+      .extract({
+        left: Math.floor((width - side) / 2),
+        top: 0,
+        width: side,
+        height: side,
+      })
+      .resize(HEAD_SIDE, HEAD_SIDE)
+      .png()
+      .toBuffer();
+    return {
+      head: `data:image/png;base64,${head.toString('base64')}`,
+      full: photo.dataUri,
+      framed: photo.framed,
+    };
+  } catch {
+    return null;
+  }
 }
 export interface RecapCardHead {
   period: RecapCardPeriod;
@@ -103,6 +153,17 @@ function altText(head: string, lines: readonly string[]): string {
   return full.length <= 1024 ? full : head.slice(0, 1024);
 }
 
+/** Decoration only: it sits behind everything and is not a layout box. */
+function behind(height: number, backdrop?: RecapBackdrop): string {
+  const photo = backdrop?.photo,
+    logo = backdrop?.view.team?.logo;
+  const shade = `<rect width="1200" height="${height}" fill="url(#shade)"/>`;
+  if (photo && !photo.framed)
+    return `<image href="${photo.full}" x="-22" y="${height - 555}" width="740" height="555" opacity=".55" preserveAspectRatio="xMidYMax meet"/>${shade}`;
+  if (logo) return picture(logo, -30, height - 590, 560, 0.16) + shade;
+  return `<g opacity=".07">${emblem(60, height - 330, 330)}</g>`;
+}
+
 function shell(
   d: Drawing,
   height: number,
@@ -110,9 +171,10 @@ function shell(
   name: string,
   totals: RecapCardTotals,
   page?: string,
+  backdrop?: RecapBackdrop,
 ): string {
   let b =
-    `<rect width="1200" height="${height}" fill="url(#g)"/><g opacity=".07">${emblem(60, height - 330, 330)}</g>` +
+    `<rect width="1200" height="${height}" fill="url(#g)"/>${behind(height, backdrop)}` +
     emblem(56, 40, 34) +
     d.text('brand', 122, 64, 'UNIT TALK', {
       size: 19,
@@ -178,7 +240,7 @@ function finish(
 ): Card | null {
   if (d.cut) return null;
   return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}" viewBox="0 0 1200 ${height}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${glow('g', GOLD, 260, 330, 620, 0.22)}<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient></defs><rect width="1200" height="${height}" fill="${BLACK}"/>${body}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}" viewBox="0 0 1200 ${height}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${glow('g', GOLD, 260, 330, 620, 0.22)}<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient><linearGradient id="shade" x1="0" x2="1"><stop offset="0" stop-color="${BLACK}" stop-opacity=".55"/><stop offset=".3" stop-color="${BLACK}" stop-opacity=".2"/><stop offset=".5" stop-color="${BLACK}" stop-opacity=".8"/><stop offset=".6" stop-color="${BLACK}" stop-opacity="1"/></linearGradient><clipPath id="head" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs><rect width="1200" height="${height}" fill="${BLACK}"/>${body}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
     width: 1200,
     height,
     altText: alt,
@@ -215,6 +277,7 @@ export function recapCapperCard(
   context: TemplateContext,
   all: readonly RecapCardRow[] = rows,
   page?: string,
+  backdrop?: RecapBackdrop,
 ): Card | null {
   parseRightsPolicy(context?.rightsPolicy);
   if (
@@ -227,7 +290,7 @@ export function recapCapperCard(
   const d = new Drawing(),
     height = Math.max(675, 200 + rows.length * ROW_STEP + 30),
     totals = recapTotals(all);
-  let b = shell(d, height, head, capper, totals, page);
+  let b = shell(d, height, head, capper, totals, page, backdrop);
   const said: string[] = [];
   for (const [i, row] of rows.entries()) {
     const p = row.view,
@@ -242,7 +305,16 @@ export function recapCapperCard(
       d.boxes.push({ id: `${id}${i}`, x, y: top, width: side, height: side });
       b += picture(href, x, top, side);
     };
-    if (p.team) logo('logo', p.team.logo, 530, 52);
+    if (row.photo) {
+      d.boxes.push({ id: `photo${i}`, x: 522, y: y + 4, width: 68, height: 68 });
+      b +=
+        `<circle cx="556" cy="${y + 38}" r="34" fill="${p.team?.color ?? '#3A3C42'}"/>` +
+        `<image href="${row.photo.head}" x="522" y="${y + 4}" width="68" height="68" clip-path="url(#head)"/>`;
+      if (p.team?.logo)
+        b +=
+          `<circle cx="585" cy="${y + 60}" r="15" fill="${BLACK}"/>` +
+          picture(p.team.logo, 574, y + 49, 22);
+    } else if (p.team) logo('logo', p.team.logo, 530, 52);
     else {
       logo('away', p.away.logo, 518, 42);
       logo('home', p.home.logo, 562, 42);
@@ -324,6 +396,7 @@ export function recapSummaryCard(
   cappers: readonly RecapCapperTotals[],
   head: RecapCardHead,
   context: TemplateContext,
+  backdrop?: RecapBackdrop,
 ): Card | null {
   parseRightsPolicy(context?.rightsPolicy);
   const results = cappers.flatMap((capper) => capper.results);
@@ -337,7 +410,7 @@ export function recapSummaryCard(
   const d = new Drawing(),
     height = Math.max(675, 236 + cappers.length * ROW_STEP + 30),
     totals = recapTotals(results);
-  let b = shell(d, height, head, 'All cappers', totals);
+  let b = shell(d, height, head, 'All cappers', totals, undefined, backdrop);
   for (const [x, label, anchor] of [
     [524, 'CAPPER', undefined],
     [796, 'RECORD', 'middle'],

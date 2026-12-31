@@ -9,16 +9,20 @@
  * The card package (and its image library) loads inside the step. Only its types
  * are imported here, so an API with cards off never loads it.
  */
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type {
   OfficialPickView,
+  RecapBackdrop,
   RecapCapperTotals,
   RecapCardHead,
   RecapCardRow,
+  RecapPhoto,
   RenderResult,
   TemplateContext,
 } from '@unit-talk/presentation-cards';
 import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
-import type { PickRecord, RepositoryBundle } from '@unit-talk/db';
+import type { RepositoryBundle } from '@unit-talk/db';
 import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
 import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
 import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
@@ -36,6 +40,9 @@ export const MAX_RECAP_PNG_BYTES = 800 * 1024;
 export const RECAP_CARD_LIMITS = {
   /** Every read and every drawing, together. */
   makeMs: 45_000,
+  /** One player's photo, and all of a recap's photos together. Past either, the row shows the team logo. */
+  photoMs: 1_500,
+  photosMs: 12_000,
   /** The stop check and the edit, together. */
   editMs: 20_000,
   /** WORK-2026121705: the stop check and every delete of the later pages, together. */
@@ -65,6 +72,8 @@ export interface RecapCardOptions {
   botToken?: string;
   apiBaseUrl?: string;
   fetchImpl?: typeof fetch;
+  photoFetchImpl?: typeof fetch;
+  photoCacheDir?: string;
   loadCards?: () => Promise<Cards>;
   limits?: Partial<Record<keyof typeof RECAP_CARD_LIMITS, number>>;
   log?: (line: Record<string, unknown>) => void;
@@ -223,17 +232,9 @@ async function groupByCapper(
   return [...groups.values()];
 }
 
-/** What the card says about one pick, by the pick card's own rules. */
-async function pickView(
-  cards: Cards,
-  entry: Priced,
-  capper: string,
-  repositories: RecapCardRepositories,
-  teams: Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>,
-  inTime: () => void,
-): Promise<OfficialPickView> {
-  const { pick } = entry.row as { pick: PickRecord };
-  const queued = {
+/** The saved pick in the shape the card package reads. */
+function queuedPick({ row: { pick } }: Priced, capper: string) {
+  return {
     payload: {
       market: pick.market,
       selection: pick.selection,
@@ -244,6 +245,32 @@ async function pickView(
       metadata: { ...(asRecord(pick.metadata) ?? {}), capper },
     },
   };
+}
+
+/** The highest winning play, by the text's Top Play order. Undefined on a day without a win. */
+export function topWin<T extends Pick<Priced, 'result' | 'units' | 'stakeUnits' | 'row'>>(
+  entries: readonly T[],
+): T | undefined {
+  return entries
+    .filter((entry) => entry.result === 'win')
+    .sort(
+      (a, b) =>
+        b.units - a.units ||
+        b.stakeUnits - a.stakeUnits ||
+        b.row.pick.created_at.localeCompare(a.row.pick.created_at),
+    )[0];
+}
+
+/** What the card says about one pick, by the pick card's own rules. */
+async function pickView(
+  cards: Cards,
+  entry: Priced,
+  capper: string,
+  repositories: RecapCardRepositories,
+  teams: Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>,
+  inTime: () => void,
+): Promise<OfficialPickView> {
+  const queued = queuedPick(entry, capper);
   let facts: OfficialPickView;
   try {
     facts = cards.readPickFacts(queued);
@@ -403,36 +430,128 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
         })),
       });
       const ordered = cards.byBestUnits(groups.map((group) => ({ ...totals(group), group })));
-      const drawings: (() => ReturnType<Cards['recapSummaryCard']>)[] = [];
-      if (summaryNeeded) drawings.push(() => cards.recapSummaryCard(ordered, head, context));
+      const teams = new Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>();
+      const photos = new Map<string, RecapPhoto | null>();
+      let photosLeft: number = limits.photosMs;
+      /** A photo that is missing, refused or slow gives null, and never costs the recap its card. */
+      const photoOf = async (entry: Priced, view: OfficialPickView, capper: string): Promise<RecapPhoto | null> => {
+        const source =
+          view.market === 'player-prop' && view.team
+            ? cards.confirmedPlayerPhoto(queuedPick(entry, capper))
+            : null;
+        if (!source) return null;
+        const key = `${source.participantId}|${source.url}`;
+        const known = photos.get(key);
+        if (known !== undefined) return known;
+        if (photosLeft <= 0) return null;
+        const from = performance.now();
+        const art = await cards
+          .fetchAndCacheArt(source.participantId, source.url, {
+            cacheDir: options.photoCacheDir ?? join(tmpdir(), 'unit-talk-recap-photos'),
+            rightsPolicy: RIGHTS,
+            timeoutMs: Math.min(limits.photoMs, photosLeft, left()),
+            timeFromStart: true,
+            maxSide: 800,
+            maxSourceSide: 2048,
+            byteCap: 10 * 1024 * 1024,
+            refusedSha256: cards.STAND_IN_PHOTO_SHA256,
+            ...(options.photoFetchImpl ? { fetchImpl: options.photoFetchImpl } : {}),
+            onWork: track,
+          })
+          .catch(() => null);
+        // Never two images at once: a photo past its limit finishes before anything else starts.
+        await Promise.all(images);
+        inTime();
+        const cutting = cards.prepareRecapPhoto(art ?? undefined, source.participantId, context);
+        track(cutting);
+        const photo = await cutting;
+        photosLeft -= performance.now() - from;
+        inTime();
+        photos.set(key, photo);
+        return photo;
+      };
+      const drawnRow = async (entry: Priced, capper: string): Promise<RecapCardRow> => {
+        const view = await pickView(cards, entry, capper, repositories, teams, inTime);
+        const photo = await photoOf(entry, view, capper);
+        return {
+          view,
+          result: entry.result,
+          units: entry.units,
+          stakeUnits: entry.stakeUnits,
+          ...(photo ? { photo } : {}),
+        };
+      };
+      const rowOf = new Map<Priced, RecapCardRow>();
+      if (daily)
+        for (const { group } of ordered)
+          for (const entry of group.picks) rowOf.set(entry, await drawnRow(entry, group.name));
+      /** Decoration: a summary whose best play can't be read keeps the plain background. */
+      const backdropOf = async (from: readonly CapperGroup[]): Promise<RecapBackdrop | undefined> => {
+        const best = topWin(from.flatMap((group) => group.picks));
+        if (!best) return undefined;
+        const row = rowOf.get(best);
+        if (row) return row;
+        try {
+          return await drawnRow(best, from.find((group) => group.picks.includes(best))!.name);
+        } catch {
+          inTime();
+          return undefined;
+        }
+      };
+      const withoutPhoto = <T extends RecapBackdrop>({ photo: _photo, ...rest }: T) => rest;
+      /** `plain` draws the same card without photos, for when one with them can't be used. */
+      const drawings: { photos: boolean; draw: (plain: boolean) => ReturnType<Cards['recapSummaryCard']> }[] = [];
+      if (summaryNeeded) {
+        const best = await backdropOf(groups);
+        drawings.push({
+          photos: !!best?.photo,
+          draw: (plain) =>
+            cards.recapSummaryCard(ordered, head, context, best && plain ? withoutPhoto(best) : best),
+        });
+      }
       if (daily) {
-        const teams = new Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>();
         for (const { group } of ordered) {
-          const rows: RecapCardRow[] = [];
-          for (const entry of group.picks) {
-            const view = await pickView(cards, entry, group.name, repositories, teams, inTime);
-            rows.push({ view, result: entry.result, units: entry.units, stakeUnits: entry.stakeUnits });
-          }
+          const rows = group.picks.map((entry) => rowOf.get(entry)!);
+          const best = await backdropOf([group]);
           for (let from = 0; from < rows.length; from += 10) {
             const part = rows.slice(from, from + 10);
             const page =
               rows.length > 10
                 ? `Picks ${from + 1}-${from + part.length} of ${rows.length}`
                 : undefined;
-            drawings.push(() => cards.recapCapperCard(group.name, part, head, context, rows, page));
+            drawings.push({
+              photos: !!best?.photo || part.some((row) => row.photo),
+              draw: (plain) =>
+                cards.recapCapperCard(
+                  group.name,
+                  plain ? part.map(withoutPhoto) : part,
+                  head,
+                  context,
+                  rows,
+                  page,
+                  best && plain ? withoutPhoto(best) : best,
+                ),
+            });
           }
         }
       }
       const drawn: RenderResult[] = [];
       for (const [index, drawing] of drawings.entries()) {
-        inTime();
-        const card = await cards.renderCard(
-          'recap',
-          cards.RECAP_CARD_VERSION,
-          { window: detail.summary.window, index },
-          drawing,
-          { rightsPolicy: RIGHTS, deadlineMs: Math.min(10_000, left()), cache: new cards.RenderCache(0), onWork: track },
-        );
+        const render = (plain: boolean): Promise<RenderResult | null> => {
+          inTime();
+          return cards.renderCard(
+            'recap',
+            cards.RECAP_CARD_VERSION,
+            { window: detail.summary.window, index },
+            () => drawing.draw(plain),
+            { rightsPolicy: RIGHTS, deadlineMs: Math.min(10_000, left()), cache: new cards.RenderCache(0), onWork: track },
+          );
+        };
+        let card = await render(false);
+        if (drawing.photos && (!card || card.png.length > MAX_RECAP_PNG_BYTES)) {
+          await Promise.all(images);
+          card = await render(true);
+        }
         if (!card) throw new TextOnly('not-drawn');
         if (card.png.length > MAX_RECAP_PNG_BYTES) throw new TextOnly('image-too-large');
         drawn.push(card);

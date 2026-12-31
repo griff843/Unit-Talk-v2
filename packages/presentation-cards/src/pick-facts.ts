@@ -206,6 +206,21 @@ function checkedResolution(outbox: QueuedPick): Json | null {
 }
 const idOf = (value: unknown): string | undefined => knownText(record(value)['participantId']);
 
+/** NBA's grey stand-in for a player without a photo, by the file as downloaded. */
+export const STAND_IN_PHOTO_SHA256: readonly string[] = [
+  'e366885fc4212e3a4100f49ed48ad866fd05b32e2d25898c2c24205e789e2632',
+];
+/** The address the API confirmed for exactly this prop's player, or null. The worker's rule, copied like the rest. */
+export function confirmedPlayerPhoto(outbox: QueuedPick): { participantId: string; url: string } | null {
+  const metadata = record(record(outbox.payload)['metadata']);
+  const playerId = idOf(checkedResolution(outbox)?.['player']),
+    savedId = knownText(metadata['participantId']) ?? knownText(metadata['playerId']),
+    url = knownText(metadata['thumbnailUrl']);
+  return metadata['thumbnailVerified'] === true && url && playerId && savedId === playerId
+    ? { participantId: playerId, url }
+    : null;
+}
+
 interface KnownTeam {
   participantId: string;
   brand: BrandedTeam;

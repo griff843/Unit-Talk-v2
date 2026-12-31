@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { validatedArt } from './asset.js';
 import { DECEMBER_16, LAYOUT_SAMPLES, buildSample, queuedSample } from './official-pick-samples.js';
 import { NoCard, readPickFacts } from './pick-facts.js';
 import {
   byBestUnits,
   recapCapperCard,
   recapSummaryCard,
+  prepareRecapPhoto,
   recapTotals,
   type RecapCardResult,
   type RecapCardRow,
+  type RecapPhoto,
 } from './recap-cards.js';
 import type { Card } from './types.js';
 
@@ -113,4 +117,47 @@ test('the longest prop draws on a capper card in full, with nothing overlapping'
     assert.ok(card.boxes.some((b) => b.id === 'name0'), `${id}: the player's name is on the card`);
     checkBoxes(card, id);
   }
+});
+
+const NBA_PHOTO = 'https://cdn.nba.com/headshots/nba/latest/1040x760/1628369.png';
+async function fixturePhoto(): Promise<RecapPhoto> {
+  const bytes = await readFile(new URL('../assets/fixtures/nba-1628369.png', import.meta.url));
+  const art = await validatedArt('player:x', NBA_PHOTO, bytes, 'owner-accepted');
+  const photo = await prepareRecapPhoto(art!, 'player:x', { rightsPolicy: 'owner-accepted' });
+  assert.ok(photo);
+  assert.equal(await prepareRecapPhoto(art!, 'player:y', { rightsPolicy: 'owner-accepted' }), null, 'another player');
+  return photo;
+}
+
+test('a player photo is on its own row, a team bet keeps its logo, and nothing overlaps', async () => {
+  const photo = await fixturePhoto();
+  const prop = { ...(await row('prop-photo', { result: 'win', units: 3.81, stakeUnits: 4 })), photo };
+  const team = await row('mavericks-ml', { result: 'loss', units: -1, stakeUnits: 1 });
+  const card = recapCapperCard('griff843', [prop, team], daily, { rightsPolicy: 'owner-accepted' }, [prop, team], undefined, prop);
+  assert.ok(card);
+  checkBoxes(card, 'photo row');
+  assert.ok(card.boxes.some((b) => b.id === 'photo0'));
+  assert.ok(card.boxes.some((b) => b.id === 'logo1'));
+  assert.equal(card.svg.split(photo.head).length - 1, 1);
+  assert.equal(card.svg.split(photo.full).length - 1, 1, 'the best play is behind the figures');
+});
+
+test('the background is the player, else the team logo, else the plain mark', async () => {
+  const photo = await fixturePhoto();
+  const best = await row('prop-photo', { result: 'win', units: 2, stakeUnits: 2 });
+  const cappers = [{ name: 'griff843', results }];
+  const draw = (backdrop?: Parameters<typeof recapSummaryCard>[3]) => {
+    const card = recapSummaryCard(cappers, daily, { rightsPolicy: 'owner-accepted' }, backdrop);
+    assert.ok(card);
+    checkBoxes(card, 'summary');
+    return card.svg;
+  };
+  assert.ok(draw({ ...best, photo }).includes(photo.full));
+  for (const without of [best, { ...best, photo: { ...photo, framed: true } }]) {
+    const svg = draw(without);
+    assert.ok(svg.includes(best.view.team!.logo!));
+    assert.ok(!svg.includes(photo.full));
+  }
+  const plain = draw();
+  assert.ok(!plain.includes('<image'));
 });
