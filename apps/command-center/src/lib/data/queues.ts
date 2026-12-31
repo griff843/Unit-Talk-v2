@@ -5,6 +5,7 @@ import { applyPickPopulation, applyOperatorPickPopulation, readPickPopulation } 
 import { pickIdPrefixRange } from '../command-palette-model';
 import { readEffectiveSettlementTruth } from './results-ops';
 import { mapPickIdentityRead } from './pick-identity';
+import { compareWithClose } from '../close-comparison';
 import { OperatorInputError } from '../describe-error';
 
 // ── Shared internal type ─────────────────────────────────────────────────────
@@ -155,6 +156,8 @@ export interface SettlementRow {
   clvPercent?: number | null;
   beatsClosingLine?: boolean | null;
   clvStatus?: string | null;
+  /** The pick against its closing price, also when the line moved. */
+  closeComparison?: string;
   clvUnavailableReason?: string | null;
   clvResolvedMarketKey?: string | null;
   isOpeningLineFallback?: boolean | null;
@@ -1086,6 +1089,7 @@ export async function getPickDetail(pickId: string): Promise<PickDetailViewRespo
         clvPercent,
         beatsClosingLine,
         clvStatus,
+        closeComparison: compareWithClose(payload, pick).text,
         clvUnavailableReason,
         clvResolvedMarketKey,
         isOpeningLineFallback,
