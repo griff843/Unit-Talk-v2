@@ -35,7 +35,10 @@ test('pick facts: the copy is the worker pick card rules word for word, apart fr
       .trim();
   const fromWorker =
     between(worker, 'const PERIODS: Readonly', '/** `participantResolution`, only where') +
-    between(worker, '/** `participantResolution`, only where', '/** The address the API confirmed');
+    between(worker, '/** `participantResolution`, only where', '/** The address the API confirmed') +
+    between(worker, '/** The address the API confirmed', '\n// ----');
+  const standIn = /\[\s*'[0-9a-f]{64}',\s*\]/u;
+  assert.equal(standIn.exec(copy)?.[0], standIn.exec(worker)?.[0], 'the stand-in photo');
   assert.equal(
     tidy(copy.slice(copy.indexOf('const PERIODS: Readonly'))),
     tidy(

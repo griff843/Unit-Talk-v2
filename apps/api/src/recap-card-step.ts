@@ -437,7 +437,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       const photoOf = async (entry: Priced, view: OfficialPickView, capper: string): Promise<RecapPhoto | null> => {
         const source =
           view.market === 'player-prop' && view.team
-            ? cards.confirmedPlayerPhoto(queuedPick(entry, capper))
+            ? cards.confirmedPhoto(queuedPick(entry, capper))
             : null;
         if (!source) return null;
         const key = `${source.participantId}|${source.url}`;
