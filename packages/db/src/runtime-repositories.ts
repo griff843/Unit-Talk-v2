@@ -9615,13 +9615,24 @@ const CURRENT_OFFER_ALIAS_CHUNK = 100;
  */
 const LEFT_BEHIND_MS = 25 * 60 * 1000;
 
-/** If collection stops, every price ages together and none is dropped here. */
+/**
+ * If collection stops, every price ages together and none is dropped here. At peak hours the
+ * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), so a
+ * newer Pinnacle price says nothing about the other books: they are judged without it.
+ */
 function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
-  const newest = rows.reduce((latest, row) => {
+  const isPinnacle = (row: CurrentOfferRow) => row.bookmaker_key === 'pinnacle';
+  let newest = Number.NEGATIVE_INFINITY;
+  let newestOfOthers = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
     const at = Date.parse(row.snapshot_at);
-    return at > latest ? at : latest;
-  }, Number.NEGATIVE_INFINITY);
-  return rows.filter((row) => newest - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS);
+    if (at > newest) newest = at;
+    if (!isPinnacle(row) && at > newestOfOthers) newestOfOthers = at;
+  }
+  return rows.filter(
+    (row) =>
+      (isPinnacle(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
+  );
 }
 
 /**
