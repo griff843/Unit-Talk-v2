@@ -136,6 +136,38 @@ test('pick title without a line is just the selection', () => {
   );
 });
 
+test('a long parlay shows every leg, split over fields, within Discord\'s limits', () => {
+  const ticket = (text: string, eventName: string) => ({
+    market: 'parlay',
+    odds: 90000,
+    stakeUnits: 1,
+    notes: 'n'.repeat(3000),
+    legs: Array.from({ length: 12 }, (_, index) => ({
+      selection: `Leg${index + 1} ${text}`, eventName, odds: -110, outcome: 'void',
+    })),
+  });
+  for (const [parlay, showsGames] of [
+    [ticket('Shai Gilgeous-Alexander Over 7.5 Rebounds + Assists', 'Trail Blazers @ Timberwolves'), true],
+    [ticket('x'.repeat(180), 'Trail Blazers @ Timberwolves '.repeat(4)), false],
+    [ticket('x'.repeat(2000), 'g'.repeat(2000)), false],
+  ] as const) {
+    for (const embed of [
+      buildPickPresentation('official-pick', parlay),
+      buildResultPresentation({ ...parlay, result: 'win' }),
+    ]) {
+      const fields = embed.fields.filter((field) => field.name.startsWith('Legs'));
+      const lines = fields.flatMap((field) => field.value.split('\n'));
+      assert.ok(fields.length > 1 && fields.every((field) => field.value.length <= 1024));
+      assert.equal(lines.length, 12);
+      lines.forEach((line, index) => {
+        assert.ok(line.startsWith(`${index + 1}. Leg${index + 1} `), line);
+        assert.ok(line.includes('(-110)') && line.endsWith('Void, dropped out'), line);
+        assert.equal(line.includes('Trail Blazers'), showsGames);
+      });
+    }
+  }
+});
+
 test('a parlay lists every leg under one price and one stake', () => {
   const parlay = {
     selection: '2-leg parlay: Lakers ML + Over 220',

@@ -200,25 +200,48 @@ const LEG_OUTCOMES: Readonly<Record<string, string>> = {
   void: 'Void, dropped out',
   pending: 'Not needed',
 };
-/** Every leg on its own line. The games are left out when all of it would not fit one field. */
-function legList(legs: readonly PresentationLeg[]): string | undefined {
+const FIELD_MAX = 1024;
+/** Leaves room for the rest of the message: Discord allows 6000 characters in all. */
+const LEGS_MAX = 3600;
+/** Every leg on its own line, in as many fields as that takes. Only whole lines move to the next field. */
+function legFields(legs: readonly PresentationLeg[]): PresentationField[] {
+  const share = Math.min(FIELD_MAX, Math.floor(LEGS_MAX / Math.max(legs.length, 1)) - 1);
   const write = (withGame: boolean) =>
-    legs
-      .map((leg, index) => {
-        const odds = oddsLabel(leg.odds);
-        const outcome = leg.outcome ? LEG_OUTCOMES[leg.outcome] : undefined;
-        return [
-          `${index + 1}. ${leg.selection}${odds ? ` (${odds})` : ''}`,
-          withGame ? knownText(leg.eventName) : undefined,
-          outcome,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-      })
-      .join('\n');
-  if (legs.length === 0) return undefined;
+    legs.map((leg, index) => {
+      const odds = oddsLabel(leg.odds);
+      const outcome = leg.outcome ? LEG_OUTCOMES[leg.outcome] : undefined;
+      const start = `${index + 1}. `;
+      const end = [
+        odds ? ` (${odds})` : '',
+        ...[withGame ? knownText(leg.eventName) : undefined, outcome].map((text) =>
+          text ? ` · ${text}` : '',
+        ),
+      ].join('');
+      const room = share - start.length - end.length;
+      const selection =
+        withGame || leg.selection.length <= room
+          ? leg.selection
+          : `${leg.selection.slice(0, room - 1)}…`;
+      return `${start}${selection}${end}`;
+    });
   const full = write(true);
-  return full.length <= 1024 ? full : write(false);
+  // The games go first when the ticket is too long to show everything.
+  const lines =
+    full.join('\n').length <= LEGS_MAX && full.every((line) => line.length <= FIELD_MAX)
+      ? full
+      : write(false);
+  const values: string[] = [];
+  for (const line of lines) {
+    const last = values.at(-1);
+    if (last !== undefined && last.length + 1 + line.length <= FIELD_MAX)
+      values[values.length - 1] = `${last}\n${line}`;
+    else values.push(line);
+  }
+  return values.map((value, index) => ({
+    name: index === 0 ? 'Legs' : 'Legs (continued)',
+    value,
+    inline: false,
+  }));
 }
 function oddsLabel(odds: unknown): string | undefined {
   return finiteMetric(odds) && odds !== 0 ? `${odds > 0 ? '+' : ''}${odds}` : undefined;
@@ -275,7 +298,7 @@ export function buildPickPresentation(
       .filter(Boolean)
       .join(' | '),
     fields: [
-      { name: 'Legs', value: legList(legs), inline: false },
+      ...legFields(legs),
       {
         name: 'Market',
         value: legs.length > 0 ? undefined : knownText(input.market),
@@ -326,7 +349,7 @@ export function buildResultPresentation(
       .filter(Boolean)
       .join(' | '),
     fields: [
-      { name: 'Legs', value: legList(legs) },
+      ...legFields(legs),
       { name: 'Market', value: legs.length > 0 ? undefined : knownText(input.market) },
       { name: 'Selection', value: legs.length > 0 ? undefined : selection },
       { name: 'Result', value: DISCORD_FAMILIES[input.result], inline: true },
