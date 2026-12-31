@@ -27,7 +27,9 @@ export interface PickedProp {
 export interface PickedPropRow {
   market: string;
   market_type_id: string | null;
-  metadata: unknown;
+  providerEventId: string | null;
+  /** Null when the pick is not on one player or team. */
+  providerParticipantId: string | null;
 }
 
 /** The picked props of these games. A read that fails must throw. */
@@ -81,16 +83,12 @@ export function eventsAboutToStart(
 /** Names each pick's market the way closing-line value looks it up, so the two always meet. */
 export async function toPickedProps(
   rows: readonly PickedPropRow[],
-  providerEventIds: readonly string[],
   resolveMarketKey: ResolveMarketKey,
 ): Promise<PickedProp[]> {
   const props = new Map<string, PickedProp>();
   for (const row of rows) {
-    const scope = asRecord(asRecord(row.metadata)?.['edgeScope']);
-    const providerEventId = scope?.['providerEventId'];
-    const providerParticipantId = scope?.['providerParticipantId'];
-    if (typeof providerEventId !== 'string' || !providerEventIds.includes(providerEventId)) continue;
-    if (typeof providerParticipantId !== 'string' || providerParticipantId === '') continue;
+    const { providerEventId, providerParticipantId } = row;
+    if (!providerEventId || !providerParticipantId) continue;
     const names = closingPriceMarketNames(row.market, row.market_type_id);
     let marketKey = names.live;
     for (const alias of names.aliases) marketKey ??= await resolveMarketKey(alias, 'sgo');
@@ -106,21 +104,37 @@ export function createPickedPropReader(
   resolveMarketKey: ResolveMarketKey,
 ): PickedPropReader {
   const client = createDatabaseClientFromConnection(connection);
+  // The pick's own game and player, which every form pick with a listed game carries. The edge
+  // details name them too, but only when an edge could be worked out.
   return async (providerEventIds) => {
-    const { data, error } = await client
+    const events = await client
+      .from('events')
+      .select('id, external_id')
+      .in('external_id', [...providerEventIds])
+      .abortSignal(AbortSignal.timeout(READ_TIMEOUT_MS));
+    if (events.error) throw new Error(`Games of picked props could not be read: ${events.error.message}`);
+    const feedIds = new Map((events.data ?? []).map((event) => [event.id, event.external_id]));
+    if (feedIds.size === 0) return [];
+
+    const picks = await client
       .from('picks')
-      .select('market, market_type_id, metadata')
+      .select('market, market_type_id, event_id:metadata->>eventId, participants(external_id)')
       .eq('source', 'smart-form')
       .gte('created_at', new Date(Date.now() - PICK_LOOKBACK_DAYS * 86_400_000).toISOString())
-      .in('metadata->edgeScope->>providerEventId', [...providerEventIds])
+      .in('metadata->>eventId', [...feedIds.keys()])
+      .not('participant_id', 'is', null)
       .abortSignal(AbortSignal.timeout(READ_TIMEOUT_MS));
-    if (error) throw new Error(`Picked props could not be read: ${error.message}`);
-    return toPickedProps(data ?? [], providerEventIds, resolveMarketKey);
+    if (picks.error) throw new Error(`Picked props could not be read: ${picks.error.message}`);
+    return toPickedProps(
+      (picks.data ?? []).map((pick) => ({
+        market: pick.market,
+        market_type_id: pick.market_type_id,
+        providerEventId: feedIds.get(String(pick.event_id)) ?? null,
+        // One pick has one participant; the untyped client can only guess at a list.
+        providerParticipantId:
+          (pick.participants as unknown as { external_id: string | null } | null)?.external_id ?? null,
+      })),
+      resolveMarketKey,
+    );
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }

@@ -8,6 +8,7 @@ import {
   eventsAboutToStart,
   isAlreadyCollected,
   pickedPropOddIds,
+  createPickedPropReader,
   toPickedProps,
   type PickedProp,
 } from './picked-prop-closes.js';
@@ -136,24 +137,23 @@ test('a failed read or request is logged and does not fail the league', async ()
 });
 
 test('picks become the ids SGO uses, and anything that is not one player over/under is left out', async () => {
-  const scope = { providerEventId: EVENT, providerParticipantId: GIBBS };
-  const row = (market: string, edgeScope: unknown = scope, market_type_id: string | null = null) => ({
+  const row = (market: string, ids = {}, market_type_id: string | null = null) => ({
     market,
     market_type_id,
-    metadata: { edgeScope },
+    providerEventId: EVENT,
+    providerParticipantId: GIBBS,
+    ...ids,
   });
   const aliases: Record<string, string> = { player_receiving_yards_ou: YARDS };
   const props = await toPickedProps(
     [
       row(YARDS),
-      row('Receiving Yards', scope, 'player_receiving_yards_ou'), // the same prop, by its own name
+      row('Receiving Yards', {}, 'player_receiving_yards_ou'), // the same prop, by its own name
       row('rushing_attempts-all-1h-ou'),
       row('spread'),
-      row(YARDS, { ...scope, providerEventId: 'another-game' }),
-      row(YARDS, { providerEventId: EVENT, providerParticipantId: null }),
-      row(YARDS, null),
+      row(YARDS, { providerEventId: null }),
+      row(YARDS, { providerParticipantId: null }),
     ],
-    [EVENT],
     async (key) => aliases[key] ?? null,
   );
   assert.deepEqual(props, [PICKED, { ...PICKED, marketKey: 'rushing_attempts-all-1h-ou' }]);
@@ -163,16 +163,48 @@ test('picks become the ids SGO uses, and anything that is not one player over/un
   ]);
 });
 
+test('picks are found by their own game and player, with no edge details needed', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: URL[] = [];
+  let events: unknown[] = [{ id: 'event-uuid', external_id: EVENT }];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    requests.push(url);
+    return Response.json(
+      url.pathname.endsWith('/events')
+        ? events
+        : [{ market: YARDS, market_type_id: null, event_id: 'event-uuid', participants: { external_id: GIBBS } }],
+    );
+  };
+  try {
+    const read = createPickedPropReader(
+      { url: 'http://127.0.0.1:54321', key: 'loopback-key', role: 'service_role' },
+      async () => null,
+    );
+    assert.deepEqual(await read([EVENT]), [PICKED]);
+    assert.equal(requests[0]!.searchParams.get('external_id'), `in.(${EVENT})`);
+    const picks = requests[1]!.searchParams;
+    assert.equal(picks.get('metadata->>eventId'), 'in.(event-uuid)');
+    assert.equal(picks.get('source'), 'eq.smart-form');
+    assert.equal(picks.get('participant_id'), 'not.is.null');
+
+    events = [];
+    requests.length = 0;
+    assert.deepEqual(await read([EVENT]), []);
+    assert.equal(requests.length, 1, 'no unbounded read of picks when the games are unknown');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a stat whose alias is an old SGO name is asked for by the name SGO sends now', async () => {
   const aliases: Record<string, string> = {
     player_goals_against_ou: 'goalie_goals_against-all-game-ou',
     player_goals_ou: 'points-all-game-ou',
   };
   const keyFor = async (market: string, marketTypeId: string) => {
-    const metadata = { edgeScope: { providerEventId: EVENT, providerParticipantId: GIBBS } };
     const [prop] = await toPickedProps(
-      [{ market, market_type_id: marketTypeId, metadata }],
-      [EVENT],
+      [{ market, market_type_id: marketTypeId, providerEventId: EVENT, providerParticipantId: GIBBS }],
       async (key) => aliases[key] ?? null,
     );
     return prop?.marketKey;
