@@ -3983,7 +3983,8 @@ const ODDS_API_MLB_EVENT = {
   id: 'mlb-event-1',
   sport_key: 'baseball_mlb',
   sport_title: 'MLB',
-  commence_time: '2026-12-31T18:00:00.000Z',
+  // Always tomorrow: a fixed date here failed every run once it passed.
+  commence_time: new Date(Date.now() + 86_400_000).toISOString(),
   home_team: 'Yankees',
   away_team: 'Red Sox',
   bookmakers: [
@@ -4139,7 +4140,7 @@ test('ingestOddsApiLeague: each book is tracked independently for is_opening', a
 
 test('ingestOddsApiLeague: event that has not started has no is_closing rows', async () => {
   const repositories = createInMemoryIngestorRepositoryBundle();
-  // snapshotAt (now) is before commence_time (2026-12-31)
+  // snapshotAt (now) is before commence_time (tomorrow)
   await ingestOddsApiLeague({
     apiKey: 'test-key',
     league: 'MLB',
