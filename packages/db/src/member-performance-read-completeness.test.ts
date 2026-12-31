@@ -850,6 +850,27 @@ test('WORK-2026121581: a participant with more games than one response holds kee
   assert.equal(requests.length, 2);
 });
 
+test('a name shared by more games than one response holds keeps every game, within the same bounds', async () => {
+  const population = Array.from({ length: POSTGREST_MAX_ROWS + 8 }, (_, index) => ({
+    id: `event-${String(index).padStart(5, '0')}`,
+    event_name: 'Away @ Home',
+    created_at: '2026-11-03T12:34:56.123456+00:00',
+  }));
+  const { requests, repository } = await eventReaderSdk((url) => {
+    assert.equal(url.searchParams.get('event_name'), 'ilike.Away @ Home');
+    assert.equal(url.searchParams.get('sport_id'), 'eq.NBA');
+    assert.deepEqual(url.searchParams.getAll('event_date'), ['gte.2026-11-01', 'lte.2026-11-05']);
+    const after = url.searchParams.get('or')?.match(/id\.gt\.([^)]+)/)?.[1];
+    return population.filter((row) => !after || row.id > after).slice(0, POSTGREST_MAX_ROWS);
+  });
+  const events = await repository<DatabaseEventRepository>(DatabaseEventRepository.prototype).listByName(
+    ' Away @ Home ',
+    { sportId: 'NBA', from: '2026-11-01', to: '2026-11-05' },
+  );
+  assert.deepEqual(events, population);
+  assert.equal(requests.length, 2);
+});
+
 // One batch read must give the same rows as one read per pick, or nothing at all.
 const batchReaders = [
   { name: 'settlements', prototype: DatabaseSettlementRepository.prototype, single: 'listByPick' },
