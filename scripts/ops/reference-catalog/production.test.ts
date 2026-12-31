@@ -158,6 +158,16 @@ test('an undo restores imported details, keeps newer ones, and never deletes a p
   assert.deepEqual({ restored: again.restored, kept: again.kept }, { restored: 0, kept: ['EDITED'] }, 'repeating an undo changes nothing');
 });
 
+test('an undo leaves a player the import skipped with the team the collector stored', async () => {
+  // The collector made the planned move first, so the import never stamped this row.
+  const skipped = { team_external_id: 'NEW', availability: { status: 'out' } };
+  const participants = [{ id: '1', external_id: 'MOVED', updated_at: 'v1', metadata: { ...skipped } }];
+  const after = { team_external_id: 'NEW', reference_catalog: { observed_at: 'then' } };
+  const result = await rollbackProduction(fakeClient({ participants }), { planId: 'p', startedAt: 'then', rows: [{ externalId: 'MOVED', id: '1', before: { team_external_id: 'OLD' }, after }] });
+  assert.deepEqual([result.restored, result.kept], [0, ['MOVED']]);
+  assert.deepEqual(participants[0]?.metadata, skipped);
+});
+
 test('the public log names only a few of the players an undo kept', () => {
   const kept = Array.from({ length: 50 }, (_, i) => `P${i}`);
   const summary = summarizeUndo({ restored: 0, removed: 0, kept });

@@ -71,7 +71,9 @@ $R rollback --undo journal/<file>
 ```
 
 Before the first write the import refuses if the plan is not the reviewed one, the provider data is
-over 24 hours old, a target team is missing, or a row changed since the export. It saves a journal,
+over 24 hours old, a target team is missing, or a row's name, id or sport changed since the export. A
+player that something else added or moved since then keeps what is stored, and the import lists it
+under `skipped` with the reason. More than 50 of those (`MAX_SKIPPED`) refuse the import. It saves a journal,
 writes 200 rows at a time, reads every row back, and undoes everything if one step fails. Running it
 again with the same `--journal` folder skips finished rows, so a crash is fixed by the same command,
 and the journal it reports undoes both runs. Undo restores only the keys the
@@ -131,8 +133,9 @@ read is spent on a plan that is held. Import and undo need the same choice as th
    lists every transfer and conflict, and counts new players by team. The more-than-10 transfer hold
    is off here because of that list, so read all of it.
 3. `import` with that run's number and plan id applies exactly that plan, within 24 hours. It refuses
-   an incomplete league, a held change, another league or a row that changed since. Start it soon
-   after the plan: while the collector runs, one moved player is enough to need a new plan.
+   an incomplete league, a held change or another league. Players the collector added or moved since
+   the plan keep what it stored and are listed under `skipped`; the next plan picks them up. Over 50 of
+   them need a new plan. A plan stays valid when this code changes, as long as its id still matches.
 4. `undo` takes the same run number and plan id, and needs nothing from the import run. It restores
    the details that import changed and leaves any row changed since. It never deletes a player the
    import added; that is the owner's decision. Run it only for a plan that was imported.

@@ -106,9 +106,9 @@ export function checkUndoLeagues(plan: CatalogPlan, leagues: string): void {
 }
 
 /**
- * What an import of this plan changes, rebuilt from the plan run's own files. An import refuses
- * unless every row still matches that baseline, so this equals the journal the import wrote, and
- * the undo does not depend on a runner that may have died.
+ * What an import of this plan may have changed, rebuilt from the plan run's own files, so the undo
+ * does not depend on a runner that may have died. It also names the players the import skipped. The
+ * undo leaves those alone, because they do not hold what the import would have written.
  */
 export function journalFromPlan(baseline: CatalogBaseline, plan: CatalogPlan, expectedPlanId: string): Journal {
   if (plan.planId !== hashOf(plan.changes) || plan.planId !== expectedPlanId) {
