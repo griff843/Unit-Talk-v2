@@ -183,6 +183,8 @@ function coerceSubmissionPayload(
   // WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END
   // UTV2-1672 CAPPER_TRACK_ONLY_PIN_GUARD_END
 
+  const legs = coerceLegs(payload.legs, metadata);
+
   // UTV2-1672 SMART_FORM_HTTP_CONTRACT_GUARD_START
   // `smart-form` is also a legacy plain source label used by in-process
   // service callers, so smart-form-validation.ts keys its canonical contract on
@@ -193,7 +195,6 @@ function coerceSubmissionPayload(
   // and skip every canonical event, team and participant check, while still
   // landing in LIVE_SOURCES. Requests arriving at the HTTP boundary must carry
   // the full contract; the exemption then covers only in-process callers.
-  const legs = coerceLegs(payload.legs, metadata);
   if (source === 'smart-form') {
     if (metadata['distributionMode'] === undefined) {
       throw new ApiError(

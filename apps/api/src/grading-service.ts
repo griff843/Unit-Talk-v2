@@ -582,13 +582,13 @@ async function executeGradingPass(
         });
         return;
       }
-              details.push(
+      details.push(
         await settle('void', {
-            voidReason: 'event_called_off',
-            eventId: unplayed.id,
-            eventStatus: unplayed.status,
-            providerEventId: unplayed.external_id,
-          }),
+          voidReason: 'event_called_off',
+          eventId: unplayed.id,
+          eventStatus: unplayed.status,
+          providerEventId: unplayed.external_id,
+        }),
       );
       return;
     }
@@ -654,14 +654,14 @@ async function executeGradingPass(
           details.push({ pickId: pick.id, outcome: 'skipped', reason: heldReason });
           return;
         }
-                  details.push(
+        details.push(
           await settle('void', {
-              voidReason: 'player_did_not_play',
-              eventId: event.id,
-              gameResultId: satOut.id,
-              eventMatchedBy: eventResolution.matchedBy,
-              providerEventId: event.external_id,
-            }),
+            voidReason: 'player_did_not_play',
+            eventId: event.id,
+            gameResultId: satOut.id,
+            eventMatchedBy: eventResolution.matchedBy,
+            providerEventId: event.external_id,
+          }),
         );
         return;
       }
