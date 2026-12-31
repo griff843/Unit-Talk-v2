@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { validatedArt } from './asset.js';
 import { DECEMBER_16, LAYOUT_SAMPLES, buildSample, queuedSample } from './official-pick-samples.js';
 import { NoCard, readPickFacts } from './pick-facts.js';
 import {
   byBestUnits,
   recapCapperCard,
   recapSummaryCard,
+  prepareRecapPhoto,
   recapTotals,
   type RecapCardResult,
   type RecapCardRow,
+  type RecapPhoto,
 } from './recap-cards.js';
 import type { Card } from './types.js';
 
@@ -113,4 +117,85 @@ test('the longest prop draws on a capper card in full, with nothing overlapping'
     assert.ok(card.boxes.some((b) => b.id === 'name0'), `${id}: the player's name is on the card`);
     checkBoxes(card, id);
   }
+});
+
+const NBA_PHOTO = 'https://cdn.nba.com/headshots/nba/latest/1040x760/1628369.png';
+async function fixturePhoto(): Promise<RecapPhoto> {
+  const bytes = await readFile(new URL('../assets/fixtures/nba-1628369.png', import.meta.url));
+  const art = await validatedArt('player:x', NBA_PHOTO, bytes, 'owner-accepted');
+  const photo = await prepareRecapPhoto(art!, 'player:x', { rightsPolicy: 'owner-accepted' });
+  assert.ok(photo);
+  assert.equal(await prepareRecapPhoto(art!, 'player:y', { rightsPolicy: 'owner-accepted' }), null, 'another player');
+  return photo;
+}
+
+test('a player photo is on its own row, a team bet keeps its logo, and nothing overlaps', async () => {
+  const photo = await fixturePhoto();
+  const prop = { ...(await row('prop-photo', { result: 'win', units: 3.81, stakeUnits: 4 })), photo };
+  const team = await row('mavericks-ml', { result: 'loss', units: -1, stakeUnits: 1 });
+  const card = recapCapperCard('griff843', [prop, team], daily, { rightsPolicy: 'owner-accepted' }, [prop, team], undefined, prop);
+  assert.ok(card);
+  checkBoxes(card, 'photo row');
+  assert.ok(card.boxes.some((b) => b.id === 'photo0'));
+  assert.ok(card.boxes.some((b) => b.id === 'logo1'));
+  assert.equal(card.svg.split(photo.head).length - 1, 1);
+  assert.equal(card.svg.split(photo.full).length - 1, 1, 'the best play is behind the figures');
+});
+
+test('the background is the player, else the team logo, else the plain mark', async () => {
+  const photo = await fixturePhoto();
+  const best = await row('prop-photo', { result: 'win', units: 2, stakeUnits: 2 });
+  const cappers = [{ name: 'griff843', results }];
+  const draw = (backdrop?: Parameters<typeof recapSummaryCard>[3]) => {
+    const card = recapSummaryCard(cappers, daily, { rightsPolicy: 'owner-accepted' }, backdrop);
+    assert.ok(card);
+    checkBoxes(card, 'summary');
+    return card.svg;
+  };
+  assert.ok(draw({ ...best, photo }).includes(photo.full));
+  for (const without of [best, { ...best, photo: { ...photo, framed: true } }]) {
+    const svg = draw(without);
+    assert.ok(svg.includes(best.view.team!.logo!));
+    assert.ok(!svg.includes(photo.full));
+  }
+  const plain = draw();
+  assert.ok(!plain.includes('<image'));
+});
+
+test('a single pick fills the card in the pick card look, for every bet and result', async () => {
+  const photo = await fixturePhoto();
+  let drawn = 0;
+  for (const sample of [...DECEMBER_16, ...LAYOUT_SAMPLES]) {
+    const { view } = await buildSample(sample);
+    if (!view.away || !view.home) continue;
+    // As before, a team bet whose team isn't known by id gives no card.
+    if (!view.team && view.market !== 'player-prop' && view.market !== 'game-total') continue;
+    for (const result of [
+      { result: 'win', units: 12.35, stakeUnits: 10 },
+      { result: 'loss', units: -12.35, stakeUnits: 12.35 },
+      { result: 'push', units: 0, stakeUnits: 1 },
+    ] as const)
+      for (const shown of view.market === 'player-prop' && view.team ? [undefined, photo, { ...photo, framed: true }] : [undefined]) {
+        const only = { view, ...result, ...(shown ? { photo: shown } : {}) };
+        const card = recapCapperCard('Sample Capper A', [only], daily, { rightsPolicy: 'owner-accepted' });
+        const id = `${sample.id} ${result.result} ${shown ? `photo ${shown.framed}` : ''}`;
+        assert.ok(card, `${id}: drawn with no text cut short`);
+        checkBoxes(card, id);
+        for (const part of ['name0', 'meta0', 'result0', 'units0', 'game0', 'name'])
+          assert.ok(card.boxes.some((b) => b.id === part), `${id}: ${part}`);
+        assert.match(card.altText, new RegExp(`^DAILY RECAP, Wed, Dec 16\\. Sample Capper A: `, 'u'));
+        drawn += 1;
+      }
+  }
+  assert.ok(drawn > 60, String(drawn));
+});
+
+test('a single win has its player large behind it, and a single loss only small', async () => {
+  const photo = await fixturePhoto();
+  const draw = async (result: RecapCardResult) => {
+    const only = { ...(await row('prop-photo', result)), photo };
+    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === 'photo0')!;
+  };
+  assert.equal((await draw({ result: 'win', units: 1, stakeUnits: 1 })).width, 600);
+  assert.equal((await draw({ result: 'loss', units: -1, stakeUnits: 1 })).width, 280);
 });
