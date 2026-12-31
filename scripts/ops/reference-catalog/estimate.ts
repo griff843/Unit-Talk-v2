@@ -12,7 +12,7 @@ export const LEAGUE_ASSUMPTIONS: Readonly<
   NHL: { teams: 32, players: [23, 45] },
   MLB: { teams: 30, players: [26, 45] },
   NFL: { teams: 32, players: [53, 90] },
-  NCAAF: { teams: 266, players: [85, 125] },
+  NCAAF: { teams: 262, players: [85, 125] },
   NCAAB: { teams: 365, players: [13, 20] },
 };
 
