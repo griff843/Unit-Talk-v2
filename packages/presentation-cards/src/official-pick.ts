@@ -213,11 +213,22 @@ export async function preparePhoto(
     return null;
   }
 }
+/** What a recap shows on the pick card of a capper's only pick. The rest of the card stays the same. */
+export interface PickCardRecap {
+  title: string;
+  date: string;
+  /** A win keeps the team's color and the large player. Anything else is plain, with a small one. */
+  won: boolean;
+  result: string;
+  units: string;
+  color: string;
+}
 /** The approved version B pick card. Null when a value is missing or would not fit in full. */
 export function officialPickCard(
   p: OfficialPickView,
   context: TemplateContext,
   photo: PreparedPhoto | null = null,
+  recap?: PickCardRecap,
 ): Card | null {
   parseRightsPolicy(context?.rightsPolicy);
   if (!complete(p)) return null;
@@ -226,31 +237,35 @@ export function officialPickCard(
     hero = p.market === 'game-total' ? undefined : p.team,
     { away, home } = p,
     pair = !hero && away && home ? { away, home } : null,
-    shown = prop && hero ? photo : null;
+    shown = prop && hero ? photo : null,
+    plain = !!recap && !recap.won;
   const first = hero?.color ?? away?.color ?? GOLD,
     second = hero?.color ?? home?.color ?? GOLD;
   const defs =
-    (pair
+    (pair && !plain
       ? glow('g', first, 720, 120, 560, 0.85) +
         glow('h', second, 1120, 560, 560, 0.85)
-      : hero
+      : hero && !plain
         ? glow('g', first, 900, 330, 640, 1) +
           glow('h', first, 1200, 675, 420, 0.3)
         : glow('g', GOLD, 1000, 300, 560, 0.28) +
           glow('h', GOLD, 1200, 675, 300, 0.1)) +
     `<linearGradient id="f" x1="0" x2="1"><stop offset="0" stop-color="${BLACK}" stop-opacity=".96"/><stop offset=".62" stop-color="${BLACK}" stop-opacity="0"/></linearGradient>` +
     '<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient>' +
-    '<clipPath id="frame"><rect x="762" y="126" width="380" height="395" rx="18"/></clipPath>';
+    '<clipPath id="frame"><rect x="762" y="126" width="380" height="395" rx="18"/></clipPath>' +
+    (plain && shown
+      ? '<clipPath id="small"><circle cx="930" cy="330" r="140"/></clipPath>'
+      : '');
   let b =
     '<rect width="1200" height="675" fill="url(#g)"/><rect width="1200" height="675" fill="url(#h)"/>';
   // Decoration only: these sit behind everything and are not layout boxes.
   if (pair && p.market === 'game-total')
     b += `<text x="400" y="530" font-family="Barlow Condensed" font-weight="700" font-size="540" fill="${WHITE}" opacity=".05">${xml(p.line!)}</text>`;
-  else if (hero?.logo)
+  else if (hero?.logo && !plain)
     b += prop
       ? picture(hero.logo, 600, -60, 700, 0.18)
       : picture(hero.logo, 560, -90, 860, 0.13);
-  else if (!hero) b += `<g opacity=".09">${emblem(700, 150, 360)}</g>`;
+  else if (!hero || plain) b += `<g opacity=".09">${emblem(700, 150, 360)}</g>`;
   b += '<rect width="1200" height="675" fill="url(#f)"/>';
   // Header.
   b +=
@@ -271,7 +286,7 @@ export function officialPickCard(
     d.boxes.push({ id: 'league', x: 1096, y: 28, width: 50, height: 50 });
     b += picture(mark.dataUri, 1096, 28, 50);
   }
-  const eyebrow = d.text('eyebrow', 76, 152, 'OFFICIAL PICK', {
+  const eyebrow = d.text('eyebrow', 76, 152, recap?.title ?? 'OFFICIAL PICK', {
     size: 28,
     weight: 600,
     tracking: 0.14,
@@ -280,20 +295,42 @@ export function officialPickCard(
   b +=
     `<rect x="56" y="126" width="6" height="32" fill="${GOLD}"/>` +
     eyebrow.svg +
-    d.text('market', 278, 152, marketLabel(p).toUpperCase(), {
-      size: 28,
-      weight: 600,
-      tracking: 0.06,
-      fill: '#C9CBD0',
-    }).svg;
+    (recap
+      ? d.text('date', 76 + eyebrow.width + 14, 152, recap.date.toUpperCase(), {
+          size: 28,
+          weight: 600,
+          tracking: 0.04,
+          fill: '#C9CBD0',
+        })
+      : d.text('market', 278, 152, marketLabel(p).toUpperCase(), {
+          size: 28,
+          weight: 600,
+          tracking: 0.06,
+          fill: '#C9CBD0',
+        })
+    ).svg;
+  // A recap's footer holds the result, so the odds and stake go above it. A bet on part of a game says so.
+  if (recap)
+    b += d.text(
+      'meta',
+      56,
+      526,
+      [p.period, oddsLabel(p.odds), stakeLabel(p.stakeUnits)]
+        .filter(Boolean)
+        .join('\u00a0\u00a0·\u00a0\u00a0'),
+      { size: 32, width: 540, weight: 600, fill: '#C9CBD0' },
+    ).svg;
+  /** Keeps the bet clear of that line. */
+  const above = (y: number): number => (recap ? Math.min(y, 492) : y);
   // The pick itself.
   if (p.market === 'game-total') {
-    const side = d.text('side', 50, 330, p.side!.toUpperCase(), {
+    const up = recap ? 20 : 0;
+    const side = d.text('side', 50, 330 - up, p.side!.toUpperCase(), {
       size: 190,
     });
     b +=
       side.svg +
-      d.text('line', 50, 500, String(p.line), {
+      d.text('line', 50, 500 - up - (recap ? 4 : 0), String(p.line), {
         size: 190,
         width: 540,
         floor: 90,
@@ -303,8 +340,8 @@ export function officialPickCard(
     if (ax + 92 < 612)
       b += `<path d="${
         p.side === 'over'
-          ? `M${ax} 326 L${ax + 46} 250 L${ax + 92} 326 Z`
-          : `M${ax} 250 L${ax + 46} 326 L${ax + 92} 250 Z`
+          ? `M${ax} ${326 - up} L${ax + 46} ${250 - up} L${ax + 92} ${326 - up} Z`
+          : `M${ax} ${250 - up} L${ax + 46} ${326 - up} L${ax + 92} ${250 - up} Z`
       }" fill="${GRADIENT}"/>`;
     if (pair) b += versus(d, pair, 613, 170, 250, 48);
   } else {
@@ -352,15 +389,27 @@ export function officialPickCard(
     b += d.text(
       'bet',
       54,
-      top
-        ? short
-          ? Math.max(main.y + 104, 480)
-          : Math.max(main.y + 88, 456)
-        : main.y + (short ? 120 : 104),
+      above(
+        top
+          ? short
+            ? Math.max(main.y + 104, 480)
+            : Math.max(main.y + 88, 456)
+          : main.y + (short ? 120 : 104),
+      ),
       bet,
       { size: short ? 112 : 76, width, floor: 34, fill: GRADIENT },
     ).svg;
     if (pair) b += versus(d, pair, 690, 215, 210, 44);
+    else if (plain && shown) {
+      d.boxes.push({ id: 'photo', x: 790, y: 190, width: 280, height: 280 });
+      b +=
+        `<circle cx="930" cy="330" r="140" fill="${hero?.color ?? '#3A3C42'}"/>` +
+        `<image href="${shown.dataUri}" x="790" y="190" width="280" height="280" preserveAspectRatio="xMidYMin slice" clip-path="url(#small)"/>`;
+      if (hero?.logo)
+        b +=
+          `<circle cx="1034" cy="434" r="44" fill="${BLACK}"/>` +
+          picture(hero.logo, 1002, 402, 64);
+    } else if (plain && hero) b += d.mark('hero', hero, 790, 190, 280);
     else if (shown) {
       if (shown.framed) {
         d.boxes.push({ id: 'photo', x: 760, y: 124, width: 384, height: 399 });
@@ -373,7 +422,7 @@ export function officialPickCard(
     else if (hero && !hero.logo) b += d.mark('hero', hero, 742, 138, 400);
   }
   // Footer.
-  b += `<rect x="0" y="545" width="1200" height="130" fill="#000" fill-opacity=".55"/><rect x="0" y="545" width="1200" height="2" fill="${GOLD}" fill-opacity=".7"/>`;
+  b += `<rect x="0" y="545" width="1200" height="130" fill="#000" fill-opacity=".55"/>${recap ? `<rect x="0" y="545" width="1200" height="3" fill="${recap.color}"/>` : `<rect x="0" y="545" width="1200" height="2" fill="${GOLD}" fill-opacity=".7"/>`}`;
   const label = (id: string, x: number, value: string, end = false): string =>
     d.text(`${id}-label`, x, 585, value, {
       size: 19,
@@ -381,20 +430,37 @@ export function officialPickCard(
       fill: MUTE,
       ...(end ? { anchor: 'end' as const } : {}),
     }).svg;
-  b +=
-    label('odds', 56, 'ODDS') +
-    d.text('odds', 56, 642, oddsLabel(p.odds), {
-      size: 60,
-      width: 168,
-      floor: 30,
-    }).svg +
-    label('stake', 236, 'STAKE') +
-    d.text('stake', 236, 642, stakeLabel(p.stakeUnits).toUpperCase(), {
-      size: 60,
-      width: 236,
-      floor: 30,
-      fill: GRADIENT,
-    }).svg;
+  if (recap)
+    b +=
+      label('result', 56, 'RESULT') +
+      d.text('result', 56, 642, recap.result, {
+        size: 60,
+        width: 168,
+        floor: 30,
+        fill: recap.color,
+      }).svg +
+      label('units', 236, 'UNITS') +
+      d.text('units', 236, 642, recap.units, {
+        size: 60,
+        width: 236,
+        floor: 30,
+        fill: recap.color,
+      }).svg;
+  else
+    b +=
+      label('odds', 56, 'ODDS') +
+      d.text('odds', 56, 642, oddsLabel(p.odds), {
+        size: 60,
+        width: 168,
+        floor: 30,
+      }).svg +
+      label('stake', 236, 'STAKE') +
+      d.text('stake', 236, 642, stakeLabel(p.stakeUnits).toUpperCase(), {
+        size: 60,
+        width: 236,
+        floor: 30,
+        fill: GRADIENT,
+      }).svg;
   if (hero && away && home) {
     const small = (id: string, team: BrandedTeam, x: number): number => {
       if (team.logo) b += d.mark(`${id}-logo`, team, x, 596, 52);

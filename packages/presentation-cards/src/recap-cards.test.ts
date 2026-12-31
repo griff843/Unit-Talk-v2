@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { validatedArt } from './asset.js';
+import { loadLeagueLogos, validatedArt } from './asset.js';
+import { officialPickCard } from './official-pick.js';
 import { DECEMBER_16, LAYOUT_SAMPLES, buildSample, queuedSample } from './official-pick-samples.js';
 import { NoCard, readPickFacts } from './pick-facts.js';
 import {
@@ -114,7 +115,7 @@ test('the longest prop draws on a capper card in full, with nothing overlapping'
   ] as const) {
     const card = recapCapperCard('Sample Capper A', rows, daily, { rightsPolicy: 'owner-accepted' });
     assert.ok(card, `${id}: drawn with no text cut short`);
-    assert.ok(card.boxes.some((b) => b.id === 'name0'), `${id}: the player's name is on the card`);
+    assert.ok(card.boxes.some((b) => b.id === 'name0' || b.id === 'name'), `${id}: the player's name is on the card`);
     checkBoxes(card, id);
   }
 });
@@ -181,7 +182,7 @@ test('a single pick fills the card in the pick card look, for every bet and resu
         const id = `${sample.id} ${result.result} ${shown ? `photo ${shown.framed}` : ''}`;
         assert.ok(card, `${id}: drawn with no text cut short`);
         checkBoxes(card, id);
-        for (const part of ['name0', 'meta0', 'result0', 'units0', 'game0', 'name'])
+        for (const part of ['meta', 'result', 'units', 'matchup-label', 'capper'])
           assert.ok(card.boxes.some((b) => b.id === part), `${id}: ${part}`);
         assert.match(card.altText, new RegExp(`^DAILY RECAP, Wed, Dec 16\\. Sample Capper A: `, 'u'));
         drawn += 1;
@@ -194,8 +195,30 @@ test('a single win has its player large behind it, and a single loss only small'
   const photo = await fixturePhoto();
   const draw = async (result: RecapCardResult) => {
     const only = { ...(await row('prop-photo', result)), photo };
-    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === 'photo0')!;
+    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === 'photo')!;
   };
   assert.equal((await draw({ result: 'win', units: 1, stakeUnits: 1 })).width, 600);
   assert.equal((await draw({ result: 'loss', units: -1, stakeUnits: 1 })).width, 280);
+});
+
+test('a single pick is the pick card: the same pick, photo and matchup in the same places', async () => {
+  const photo = await fixturePhoto();
+  const context = { rightsPolicy: 'owner-accepted', leagueLogos: await loadLeagueLogos('owner-accepted') } as const;
+  for (const id of ['prop-photo', 'prop-framed-long', 'mavericks-ml']) {
+    const only = { ...(await row(id, { result: 'win', units: 1, stakeUnits: 1 })), photo };
+    const recap = recapCapperCard('griff843', [only], daily, context)!;
+    const pick = officialPickCard({ ...only.view, capper: 'griff843' }, context, { dataUri: photo.full, framed: false })!;
+    const own = ['eyebrow', 'market', 'date', 'meta', 'odds-label', 'odds', 'stake-label', 'stake', 'result-label', 'result', 'units-label', 'units'];
+    const shared = (card: Card) => card.boxes.filter((b) => !own.includes(b.id));
+    assert.ok(shared(pick).some((b) => b.id === 'league'), id);
+    assert.deepEqual(shared(recap), shared(pick), id);
+  }
+});
+
+test('a single bet on part of a game says so', async () => {
+  const only = await row('mavericks-ml', { result: 'win', units: 1, stakeUnits: 1 });
+  const card = recapCapperCard('griff843', [{ ...only, view: { ...only.view, period: '1H' } }], daily, { rightsPolicy: 'owner-accepted' });
+  assert.ok(card);
+  assert.ok(card.svg.includes('>1H\u00a0'));
+  assert.ok(card.altText.includes('1H'));
 });
