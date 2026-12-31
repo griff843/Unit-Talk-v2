@@ -174,7 +174,7 @@ test('missing or unusable decided prices/stakes never produce partially priced o
     null,
   );
 });
-test('void/cancelled remain in total record and refunds do not contaminate decided ROI', () => {
+test('void/cancelled remain in total record; a push is risked and a void is not, as in recaps', () => {
   const { stats, leaderboard } = aggregateMemberPerformance(
     [
       result('1', 'win'),
@@ -186,7 +186,7 @@ test('void/cancelled remain in total record and refunds do not contaminate decid
   );
   assert.equal(stats.picks, 4);
   assert.deepEqual([stats.wins, stats.losses, stats.pushes], [1, 0, 1]);
-  assert.equal(stats.roiPct, 150);
+  assert.equal(stats.roiPct, 75); // +3 on 4 units: the push stake counts, the voids don't
   assert.deepEqual(stats.lastFive, ['W', 'P']);
   assert.equal(leaderboard.entries[0]!.streak, 0);
   assert.equal(
