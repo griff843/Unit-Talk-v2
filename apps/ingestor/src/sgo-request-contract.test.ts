@@ -379,17 +379,17 @@ test('college leagues run only when named, by SGO\'s exact code', async () => {
 });
 
 test('each college team id belongs to its own league and names one of our teams once', () => {
-  const roster = readFileSync(new URL('../../../packages/db/src/ncaaf-participant-roster.json', import.meta.url), 'utf8');
-  const seededFootball = new Set(roster.match(/unit-talk:ncaaf:ncaa:\d+/gu));
-  // NCAAB's catalog is WORK-2026122594, which checks its own ids against its roster.
   for (const [league, count] of [['NCAAF', 262], ['NCAAB', 365]] as const) {
     const ids = Object.entries(SGO_TEAM_IDS[league] ?? {});
+    const roster = readFileSync(
+      new URL(`../../../packages/db/src/${league.toLowerCase()}-participant-roster.json`, import.meta.url), 'utf8');
+    const seeded = new Set(roster.match(/unit-talk:ncaa[fb]:ncaa:\d+/gu));
     assert.equal(ids.length, count);
     assert.equal(new Set(ids.map(([, ours]) => ours)).size, count, `${league} uses one of our teams twice`);
     for (const [feedId, ours] of ids) {
       assert.ok(feedId.endsWith(`_${league}`), feedId);
       assert.match(ours, new RegExp(`^unit-talk:${league.toLowerCase()}:ncaa:\\d+$`, 'u'));
-      if (league === 'NCAAF') assert.ok(seededFootball.has(ours), `${ours} is not a seeded team`);
+      assert.ok(seeded.has(ours), `${ours} is not a seeded team`);
     }
   }
 });

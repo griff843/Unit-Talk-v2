@@ -1099,6 +1099,7 @@ type NcaafRosterRow = {
   id: string;
   externalId: string;
   displayName: string;
+  commonName: string;
   ncaaOrgId: number;
   subdivision: 'FBS' | 'FCS';
   abbreviation: string;
@@ -1236,6 +1237,127 @@ test('the NCAAF catalog migration is participants-only, additive, and conflict-r
   assert.match(rollback, /metadata->>'seedIssue' = 'UTV2-1971'/);
   assert.match(rollback, /rollback refused: seeded participant is referenced/);
   assert.doesNotMatch(rollback, /\b(?:CREATE|ALTER)\s+TABLE\b/i);
+});
+
+type NcaabRoster = Pick<NcaafRoster, 'season' | 'academicYear' | 'sources'> & {
+  participants: Array<Omit<NcaafRosterRow, 'subdivision' | 'commonName'> & { institutionName: string }>;
+};
+
+const ncaabRoster = JSON.parse(
+  readFileSync(
+    new URL('./ncaab-participant-roster.json', import.meta.url),
+    'utf8',
+  ),
+) as NcaabRoster;
+
+test('the frozen 2026-27 Division I basketball roster is the NCAA list, with unique schools', () => {
+  assert.equal(ncaabRoster.season, 2027);
+  assert.equal(ncaabRoster.academicYear, 2027);
+  assert.equal(ncaabRoster.sources.length, 1);
+  assert.equal(ncaabRoster.sources[0]?.count, 365);
+  assert.match(
+    ncaabRoster.sources[0]?.url ?? '',
+    /^https:\/\/web3\.ncaa\.org\/directory\/api\/.*sportCode=MBB/,
+  );
+  assert.equal(ncaabRoster.participants.length, 365);
+  for (const key of [
+    'id',
+    'externalId',
+    'displayName',
+    'abbreviation',
+  ] as const) {
+    const values = ncaabRoster.participants.map((row) =>
+      row[key].trim().toLowerCase(),
+    );
+    assert.ok(values.every((value) => value.length > 1));
+    assert.equal(new Set(values).size, 365, `duplicate ${key}`);
+  }
+  for (const row of ncaabRoster.participants) {
+    assert.equal(row.externalId, `unit-talk:ncaab:ncaa:${row.ncaaOrgId}`);
+    assert.ok(row.institutionConference.length > 0);
+  }
+});
+
+test('a school in both college sports has the same everyday, NCAA and search name', () => {
+  const basketball = new Map(ncaabRoster.participants.map((row) => [row.ncaaOrgId, row]));
+  for (const row of ncaafRoster.participants) {
+    const same = basketball.get(row.ncaaOrgId);
+    assert.equal(same?.displayName, row.commonName);
+    assert.equal(same?.institutionName, row.displayName);
+    assert.equal(same?.abbreviation, row.abbreviation);
+    assert.notEqual(same?.id, row.id);
+  }
+});
+
+test('the NCAAB catalog migration carries the frozen roster and is participants-only', () => {
+  const migration = readFileSync(
+    new URL(
+      '../../../supabase/migrations/20261230220000_ncaab_participant_catalog.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const rollback = readFileSync(
+    new URL(
+      '../../../db/migrations-rollback/20261230220000_ncaab_participant_catalog.down.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const catalog: unknown = JSON.parse(
+    /\$catalog\$(\[.*\])\$catalog\$/.exec(migration)?.[1] ?? 'null',
+  );
+  assert.deepEqual(catalog, ncaabRoster.participants);
+  assert.deepEqual(
+    [...migration.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(\S+)/g)].map(
+      (match) => match[1],
+    ),
+    ['public.participants'],
+  );
+  assert.doesNotMatch(migration, /ON\s+CONFLICT|NCAAF|UTV2-1971/i);
+  assert.match(migration, /'seedIssue', 'WORK-2026122594'/);
+  assert.match(rollback, /metadata->>'seedIssue' = 'WORK-2026122594'/);
+  assert.match(rollback, /rollback refused: seeded participant is referenced/);
+  assert.doesNotMatch(rollback, /UTV2-1971/);
+});
+
+test('the football rename carries the roster and only changes names', () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+  const migration = read('supabase/migrations/20261230220100_ncaaf_everyday_team_names.sql');
+  const rollback = read('db/migrations-rollback/20261230220100_ncaaf_everyday_team_names.down.sql');
+  assert.equal(new Set(ncaafRoster.participants.map((row) => row.commonName.toLowerCase())).size, 266);
+  assert.deepEqual(
+    JSON.parse(/\$names\$(\[.*\])\$names\$/.exec(migration)?.[1] ?? 'null'),
+    ncaafRoster.participants.map((row) => ({
+      id: row.id,
+      externalId: row.externalId,
+      institutionName: row.displayName,
+      commonName: row.commonName,
+    })),
+  );
+  for (const sql of [migration, rollback]) {
+    assert.deepEqual(
+      [...sql.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(\S+)/g)].map((match) => match[0]),
+      ['UPDATE public.participants'],
+    );
+  }
+});
+
+test('a college is found by its everyday, search and NCAA name', async () => {
+  const repository = harness(() =>
+    recordingBuilder([], [
+      {
+        id: 'uconn',
+        external_id: 'unit-talk:ncaab:ncaa:164',
+        display_name: 'UConn',
+        metadata: { abbreviation: 'UConn', institutionName: 'University of Connecticut' },
+      },
+    ]),
+  );
+  for (const query of ['uconn', 'connecticut', 'University of Conn']) {
+    const teams = (await repository.searchTeams('NCAAB', query, 10)) as Array<{ participantId: string }>;
+    assert.deepEqual(teams.map((team) => team.participantId), ['uconn'], query);
+  }
 });
 
 const wnbaFranchises = [
