@@ -4,7 +4,9 @@
  * pick-notice switches, and the database refuses a pick that was never delivered to members.
  */
 import type { RepositoryBundle } from '@unit-talk/db';
-import { evaluatePickLine, LINE_UPDATE_BOOKS, pickLineUpdateText } from '@unit-talk/domain';
+import {
+  evaluateGoodDownTo, evaluatePickLine, LINE_UPDATE_BOOKS, pastGoodDownToText, pickLineUpdateText, readGoodDownTo,
+} from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
 const PAGE = 200;
@@ -25,7 +27,12 @@ export interface PickLineUpdateResult {
 
 export async function runPickLineUpdates(
   repositories: Repositories,
-  options: { now?: Date; logger?: Pick<Console, 'error'> } = {},
+  options: {
+    now?: Date;
+    logger?: Pick<Console, 'error'>;
+    /** Also says whether the price is within the capper's own "Good down to". Off unless true. */
+    goodDownTo?: boolean;
+  } = {},
 ): Promise<PickLineUpdateResult> {
   const now = options.now ?? new Date();
   const result: PickLineUpdateResult = { open: 0, compared: 0, saved: 0, failed: 0 };
@@ -44,25 +51,33 @@ export async function runPickLineUpdates(
         // No known start, or already started: in-play prices say nothing about a pre-game pick.
         if (!feed || !(startsAt > now.getTime())) continue;
         result.compared += 1;
-        const update = evaluatePickLine(
-          feed.position,
-          (await providerOffers.listCurrentMarketOffers({ ...feed, bookmakerKeys: LINE_UPDATE_BOOKS })).map((row) => ({
-            bookmakerKey: row.bookmaker_key ?? null,
-            line: row.line === null ? null : Number(row.line),
-            overOdds: row.over_odds ?? null,
-            underOdds: row.under_odds ?? null,
-            observedAt: row.snapshot_at ?? null,
-          })),
-          now,
-        );
+        const offers = (await providerOffers.listCurrentMarketOffers({ ...feed, bookmakerKeys: LINE_UPDATE_BOOKS })).map((row) => ({
+          bookmakerKey: row.bookmaker_key ?? null,
+          line: row.line === null ? null : Number(row.line),
+          overOdds: row.over_odds ?? null,
+          underOdds: row.under_odds ?? null,
+          observedAt: row.snapshot_at ?? null,
+        }));
+        const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
+        const limit = options.goodDownTo ? readGoodDownTo(feed.position, pick.metadata) : null;
+        const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
+        if (goodDownTo?.state === 'past') {
+          // Said once, and in place of the plain line update, which would tell members less.
+          if (await pickNotices.recordUpdate({
+            key: `${pick.id}:line:past-limit`, kind: 'line', pickId: pick.id,
+            ...pastGoodDownToText(pick.selection, goodDownTo), expiresAt,
+          })) result.saved += 1;
+          continue;
+        }
+        const update = evaluatePickLine(feed.position, offers, now);
         if (update.state === 'none') continue;
         const saved = await pickNotices.recordUpdate({
           // Once for each direction, so a line that keeps moving does not keep posting.
           key: `${pick.id}:line:${update.pickNumber}`,
           kind: 'line',
           pickId: pick.id,
-          ...pickLineUpdateText(pick.selection, update),
-          expiresAt: new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString(),
+          ...pickLineUpdateText(pick.selection, update, goodDownTo),
+          expiresAt,
         });
         if (saved) result.saved += 1;
       } catch (error) {

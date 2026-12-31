@@ -102,6 +102,8 @@ export interface AppEnv {
   UNIT_TALK_PICK_NOTICES_ENABLED?: string | undefined;
   /** The API's line check on published picks. It only saves updates. On only when exactly 'true'. */
   UNIT_TALK_PICK_LINE_UPDATES_ENABLED?: string | undefined;
+  /** Adds the capper's own "Good down to" to that line check. On only when exactly 'true'. */
+  UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED?: string | undefined;
   /** The API's player status check on published picks. It only saves updates. On only when exactly 'true'. */
   UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED?: string | undefined;
   UNIT_TALK_DISCORD_BOT_RUNTIME_MODE?: string | undefined;
@@ -319,6 +321,7 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_PICK_CARDS_ENABLED: optionalEnv('UNIT_TALK_PICK_CARDS_ENABLED', merged),
     UNIT_TALK_PICK_NOTICES_ENABLED: optionalEnv('UNIT_TALK_PICK_NOTICES_ENABLED', merged),
     UNIT_TALK_PICK_LINE_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_LINE_UPDATES_ENABLED', merged),
+    UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED: optionalEnv('UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED', merged),
     UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED', merged),
     UNIT_TALK_DISCORD_BOT_RUNTIME_MODE: optionalEnv(
       'UNIT_TALK_DISCORD_BOT_RUNTIME_MODE',
