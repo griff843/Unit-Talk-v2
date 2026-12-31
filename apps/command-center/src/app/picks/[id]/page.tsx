@@ -85,6 +85,7 @@ interface SettlementRow {
   clvPercent?: number | null;
   beatsClosingLine?: boolean | null;
   clvStatus?: string | null;
+  closeComparison?: string;
   clvUnavailableReason?: string | null;
   clvResolvedMarketKey?: string | null;
   clvAvailableMarkets?: string[];
@@ -665,6 +666,9 @@ export default async function PickDetailPage({ params }: PickDetailPageProps) {
                 ) : null}
                 {row.reviewReason ? (
                   <p className="mt-1 text-xs text-yellow-400">Review reason: {row.reviewReason}</p>
+                ) : null}
+                {row.closeComparison ? (
+                  <p className="mt-1 text-xs text-gray-300">Closing price: {row.closeComparison}</p>
                 ) : null}
                 {row.clvUnavailableReason ? (
                   <p className="mt-1 text-xs text-amber-300">

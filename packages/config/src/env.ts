@@ -48,7 +48,6 @@ export interface AppEnv {
   UNIT_TALK_INGESTOR_AUTORUN?: string | undefined;
   UNIT_TALK_INGESTOR_SKIP_RESULTS?: string | undefined;
   UNIT_TALK_INGESTOR_RESULTS_LOOKBACK_HOURS?: string | undefined;
-  UNIT_TALK_INGESTOR_RESULTS_CATCH_UP_HOURS?: string | undefined;
   UNIT_TALK_INGESTOR_RESULTS_MAX_FETCH_MS?: string | undefined;
   UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES?: string | undefined;
   UNIT_TALK_PROVIDER_OFFER_STAGING_MODE?: string | undefined;
@@ -103,6 +102,8 @@ export interface AppEnv {
   UNIT_TALK_PICK_NOTICES_ENABLED?: string | undefined;
   /** The API's line check on published picks. It only saves updates. On only when exactly 'true'. */
   UNIT_TALK_PICK_LINE_UPDATES_ENABLED?: string | undefined;
+  /** The API's player status check on published picks. It only saves updates. On only when exactly 'true'. */
+  UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED?: string | undefined;
   UNIT_TALK_DISCORD_BOT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_ALERT_AGENT_RUNTIME_MODE?: string | undefined;
   UNIT_TALK_GIT_SHA?: string | undefined;
@@ -263,7 +264,6 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_INGESTOR_AUTORUN: optionalEnv('UNIT_TALK_INGESTOR_AUTORUN', merged),
     UNIT_TALK_INGESTOR_SKIP_RESULTS: optionalEnv('UNIT_TALK_INGESTOR_SKIP_RESULTS', merged),
     UNIT_TALK_INGESTOR_RESULTS_LOOKBACK_HOURS: optionalEnv('UNIT_TALK_INGESTOR_RESULTS_LOOKBACK_HOURS', merged),
-    UNIT_TALK_INGESTOR_RESULTS_CATCH_UP_HOURS: optionalEnv('UNIT_TALK_INGESTOR_RESULTS_CATCH_UP_HOURS', merged),
     UNIT_TALK_INGESTOR_RESULTS_MAX_FETCH_MS: optionalEnv('UNIT_TALK_INGESTOR_RESULTS_MAX_FETCH_MS', merged),
     UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES: optionalEnv('UNIT_TALK_INGESTOR_OFFER_STALE_MINUTES', merged),
     UNIT_TALK_PROVIDER_OFFER_STAGING_MODE: optionalEnv('UNIT_TALK_PROVIDER_OFFER_STAGING_MODE', merged),
@@ -319,6 +319,7 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_PICK_CARDS_ENABLED: optionalEnv('UNIT_TALK_PICK_CARDS_ENABLED', merged),
     UNIT_TALK_PICK_NOTICES_ENABLED: optionalEnv('UNIT_TALK_PICK_NOTICES_ENABLED', merged),
     UNIT_TALK_PICK_LINE_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_LINE_UPDATES_ENABLED', merged),
+    UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED', merged),
     UNIT_TALK_DISCORD_BOT_RUNTIME_MODE: optionalEnv(
       'UNIT_TALK_DISCORD_BOT_RUNTIME_MODE',
       merged,

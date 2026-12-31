@@ -71,7 +71,9 @@ $R rollback --undo journal/<file>
 ```
 
 Before the first write the import refuses if the plan is not the reviewed one, the provider data is
-over 24 hours old, a target team is missing, or a row changed since the export. It saves a journal,
+over 24 hours old, a target team is missing, or a row's name, id or sport changed since the export. A
+player that something else added or moved since then keeps what is stored, and the import lists it
+under `skipped` with the reason. More than 50 of those (`MAX_SKIPPED`) refuse the import. It saves a journal,
 writes 200 rows at a time, reads every row back, and undoes everything if one step fails. Running it
 again with the same `--journal` folder skips finished rows, so a crash is fixed by the same command,
 and the journal it reports undoes both runs. Undo restores only the keys the
@@ -85,8 +87,10 @@ pull records a stop and sends nothing else. Correct the limits, then set
 ## Rules the plan follows
 
 - Existing participants keep their id, external id and name. Nothing is deleted.
-- Provider teams never create a catalog team. WNBA and NCAAF teams were seeded without SGO ids, so
-  the plan suggests matches; `--team-map` accepts a reviewed `{ "SGO_TEAM_ID": "our external_id" }`.
+- Provider teams never create a catalog team. WNBA and college teams have our own ids, so they are
+  matched through the collector's reviewed list, `apps/ingestor/src/sgo-team-ids.ts`, never by name.
+  In those leagues only the listed teams' rosters are read; any other SGO team is reported. To add a
+  school, add a reviewed line there; `--team-map` is only for a league without such a list.
 - SGO's `LA_CLIPPERS_NBA` is our `LOS_ANGELES_CLIPPERS_NBA` (`CATALOG_TEAM_BY_SGO_ID`). A production import
   is refused while any of the four leagues' teams has no SGO match. A player stored under SGO's id is
   relinked, not counted as a transfer. Load only once the live collector has that same translation, or it
@@ -97,10 +101,14 @@ pull records a stop and sends nothing else. Correct the limits, then set
   Otherwise it is **not verified**. Stale links are listed and left alone.
 - A transfer keeps the earlier team in `metadata.reference_catalog.previous_teams`.
 - More than 10 transfers in a league are held until `--approve-transfers` names it (policy section 7).
-- A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30) was matched,
+- A league is **complete** only if each of its teams (NBA 30, NFL 32, NHL 32, MLB 30, NCAAF 266, NCAAB 365) was matched,
   read, and lists a believable number of players (`ROSTER_RULES`). An empty, missing, thin or swollen
   team makes the whole league wait: nothing in it changes and nobody in it is called stale. A finished
-  request proves only that SGO answered. The limits are our estimates; the first plan run shows real counts.
+  request proves only that SGO answered. The limits are ours, set from the counts of the first plan run on 2026-12-30.
+- SGO lists no football team for four of our 266 schools (`notListed`). They may stay unmatched, and a
+  player linked to one is not verified, never stale.
+- A college league waits until all of its teams are in the catalog. NCAAB teams have to be loaded first.
+  The college size limits are estimates until a first plan shows real counts.
 - Data older than a stored link changes nothing.
 - Players count for the team they name. SGO does not say a team's answer holds only current players, so
   rows naming another team are kept and counted in the report. If they are more than half of a team's
@@ -114,20 +122,32 @@ pull records a stop and sends nothing else. Correct the limits, then set
 `.github/workflows/roster-load.yml`, started by hand from main. The owner approved one load of NBA,
 NFL, NHL and MLB on 2026-12-25. A recurring load, or another league, needs its own approval.
 
+Each run covers one choice of `leagues` (`PRODUCTION_LOADS`): the four together, `NCAAF`, or `NCAAB`.
+The college choices start nothing by themselves: ask the owner before every college read or load, with
+the request count from `estimate`. Load a college league only after its teams are in the catalog, or the
+read is spent on a plan that is held. Import and undo need the same choice as their plan run.
+
 1. `plan` reads every roster and our catalog, writes nothing, and prints the report and plan id.
-2. A person checks the report: all four leagues `complete`, a sensible player count for every team,
+2. A person checks the report: every league it names `complete`, a sensible player count for every team,
    nothing held, and sensible changes. It
    lists every transfer and conflict, and counts new players by team. The more-than-10 transfer hold
    is off here because of that list, so read all of it.
 3. `import` with that run's number and plan id applies exactly that plan, within 24 hours. It refuses
-   an incomplete league, a held change, another league or a row that changed since. Start it soon
-   after the plan: while the collector runs, one moved player is enough to need a new plan.
+   an incomplete league, a held change or another league. Players the collector added or moved since
+   the plan keep what it stored and are listed under `skipped`; the next plan picks them up. Over 50 of
+   them need a new plan. A player the collector moves again right after the write is listed under
+   `overwritten` and keeps the collector's team: SGO's game feed can disagree with its rosters.
+   A player whose team would change but who is in a game from 14 days before the read onward keeps the
+   stored team and is listed too: SGO's rosters can lag weeks behind a trade, and its game feed can be
+   wrong as well, so a person settles those.
+   A plan stays valid when this code changes, as long as its id still matches.
 4. `undo` takes the same run number and plan id, and needs nothing from the import run. It restores
    the details that import changed and leaves any row changed since. It never deletes a player the
    import added; that is the owner's decision. Run it only for a plan that was imported.
 
 If an import fails, it undoes itself the same way. If that is cut off too, start `undo`; repeating it
-is safe. Then run `plan` again rather than resuming. The repository is public, so the plan is kept
+is safe. Either way the same plan can be imported again within its 24 hours: the new players it left
+behind are recognized. The repository is public, so the plan is kept
 encrypted with the database key, for 90 days, and account limits are masked in the log. Changing that
 key makes it unreadable. `production.ts` holds the refusals.
 

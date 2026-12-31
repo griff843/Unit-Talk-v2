@@ -15,7 +15,7 @@ export const metadata: Metadata = pageMetadata(
 const steps = [
   [
     'Inspect the record',
-    'Start with the complete settled history. Free includes every settled official pick, recap and correction.',
+    'Start with the complete settled history. Free includes every settled official pick, recap and correction. The public archive is not connected to this site yet.',
   ],
   [
     'Choose your membership',
@@ -50,8 +50,8 @@ export default function HowItWorksPage() {
         <div className="ut-notice">
           <span className="ut-status-dot" aria-hidden="true" />
           <p>
-            This describes the membership journey. Public checkout and Discord
-            onboarding are unavailable on this website.
+            This describes the membership journey. Public checkout, Discord
+            onboarding and the results archive are unavailable on this website.
           </p>
         </div>
         <ol className="ut-journey mt-8">

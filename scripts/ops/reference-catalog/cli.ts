@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { resolveSgoUsagePolicy } from '../../../apps/ingestor/src/provider-ingestion-policy.js';
 import { SgoUsageBudget } from '../../../apps/ingestor/src/sgo-usage-budget.js';
+import { createDatabaseClientFromConnection } from '../../../packages/db/src/client.js';
 import { DatabaseParticipantRepository } from '../../../packages/db/src/runtime-repositories.js';
 import { markDisposableDatabase, openDisposableDatabase } from './disposable-db.js';
 import { estimatePull } from './estimate.js';
@@ -11,7 +12,7 @@ import { createFileBudgetStore } from './file-budget-store.js';
 import { importPlan, rollbackImport, type Journal } from './importer.js';
 import { planReferenceCatalog, projectPlan, type CatalogPlan } from './planner.js';
 import { renderReport } from './report.js';
-import { checkProductionPlan, exportProductionBaseline, journalFromPlan, productionClient, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
+import { checkProductionPlan, checkUndoLeagues, exportProductionBaseline, journalFromPlan, playedSince, productionClient, productionConnection, rollbackProduction, summarizeUndo } from './production.js';
 import { checkIsolatedEnvironment, loadSnapshot, pullReferenceSnapshot } from './sgo-reference-source.js';
 import { SGO_LEAGUE_BY_SPORT, type CatalogBaseline } from './types.js';
 
@@ -28,8 +29,8 @@ Only mark-disposable adds that mark, once, to a new database with no players or 
   import   --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
   rollback --undo <journal file>
   production-export   --out <file>
-  production-import   --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
-  production-rollback --baseline <file> --plan <plan.json> --expect <plan id>
+  production-import   --leagues <load> --baseline <file> --plan <plan.json> --expect <plan id> --journal <dir>
+  production-rollback --leagues <load> --baseline <file> --plan <plan.json> --expect <plan id>
 `;
 
 async function main() {
@@ -156,6 +157,7 @@ async function main() {
       expectedPlanId: need('expect'),
       participants: new DatabaseParticipantRepository(db.connection),
       rollback: (journal) => rollbackImport(db, journal),
+      playedSince: (ids, since) => playedSince(createDatabaseClientFromConnection(db.connection), ids, since),
       journalDir: need('journal'),
     });
     console.log(JSON.stringify(result, null, 2));
@@ -181,13 +183,14 @@ async function main() {
     const connection = productionConnection(process.env);
     const client = productionClient(process.env);
     const plan = read(need('plan')) as CatalogPlan;
-    checkProductionPlan(plan);
+    checkProductionPlan(plan, need('leagues'));
     const result = await importPlan({
       baseline: read(need('baseline')) as CatalogBaseline,
       plan,
       expectedPlanId: need('expect'),
       participants: new DatabaseParticipantRepository(connection),
       rollback: (journal) => rollbackProduction(client, journal),
+      playedSince: (ids, since) => playedSince(client, ids, since),
       journalDir: need('journal'),
     });
     console.log(JSON.stringify(result, null, 2));
@@ -196,7 +199,9 @@ async function main() {
 
   if (positionals[0] === 'production-rollback') {
     const client = productionClient(process.env);
-    const journal = journalFromPlan(read(need('baseline')) as CatalogBaseline, read(need('plan')) as CatalogPlan, need('expect'));
+    const plan = read(need('plan')) as CatalogPlan;
+    checkUndoLeagues(plan, need('leagues'));
+    const journal = journalFromPlan(read(need('baseline')) as CatalogBaseline, plan, need('expect'));
     const result = await rollbackProduction(client, journal);
     console.log(JSON.stringify(summarizeUndo(result), null, 2));
     if (result.kept.length > 0) process.exitCode = 2;

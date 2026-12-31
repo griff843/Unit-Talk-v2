@@ -1,4 +1,5 @@
 import { HISTORY_STATE_KEY, type OddsHistorySchedule } from './odds-history-schedule.js';
+import type { BookTimeMemory } from './book-time-memory.js';
 import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
@@ -51,7 +52,6 @@ import type {
   ProviderOfferReplayMarketCoverage,
 } from './provider-offer-replay.js';
 import { resolveAndInsertResults } from './results-resolver.js';
-import { hasOnePersonSides } from './sgo-leagues.js';
 import { withCatalogTeamIds, type SgoTeamIds } from './sgo-team-ids.js';
 import {
   createEmptyLineDrops,
@@ -59,6 +59,7 @@ import {
   fetchAndPairSGOProps,
   mergeLineDrops,
   type SGOFetchOptions,
+  type SGOFetchGap,
   type SGOFetchResult,
 } from './sgo-fetcher.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
@@ -68,6 +69,13 @@ import {
   chunkEventIds,
   selectPlayerPropEventIds,
 } from './sgo-player-prop-scope.js';
+import {
+  eventsAboutToStart,
+  isAlreadyCollected,
+  pickedPropKey,
+  pickedPropOddIds,
+  type PickedPropReader,
+} from './picked-prop-closes.js';
 import { mapCooperatively } from './cooperative.js';
 
 /**
@@ -123,6 +131,8 @@ export interface IngestLeagueOptions {
    * the props are merged with the game-line result before normalization.
    */
   playerPropOddIdPatterns?: string[];
+  /** Finds picked player props, so one that is not collected still gets a closing price. */
+  readPickedProps?: PickedPropReader;
   providerOfferStagingMode?: ProviderOfferStagingMode;
   providerDbWritePolicy?: ProviderIngestionDbWritePolicy;
   providerPayloadArchivePolicy?: ProviderPayloadArchivePolicy;
@@ -144,6 +154,8 @@ export interface IngestLeagueOptions {
   lineDropAlerter?: Pick<LineDropAlerter, 'observe'>;
   /** Saves history less often for far-off games. Without it every row is saved. (WORK-2026121528) */
   historySchedule?: OddsHistorySchedule;
+  /** Keeps a book's older price from replacing a newer one. Shared across polls by the runner. */
+  bookTimes?: BookTimeMemory;
   /** Overrides the reviewed team id list. For tests. */
   teamIds?: SgoTeamIds;
 }
@@ -213,8 +225,7 @@ export async function ingestLeague(
   }
 
   const snapshotAt = options.snapshotAt ?? new Date().toISOString();
-  // Results are only credited to teams, so a fight's result is settled by hand for now.
-  const skipResults = options.skipResults || hasOnePersonSides(league);
+  const skipResults = options.skipResults;
   const providerDbWritePolicy = options.providerDbWritePolicy ?? {
     statementTimeoutMs: 15_000,
     lockTimeoutMs: 5_000,
@@ -304,6 +315,16 @@ export async function ingestLeague(
     let normalizedCount = 0;
     let pairedCount = 0;
     let skippedCount = 0;
+    // An answer that left something out is used for what it holds, and said so in the log
+    // and the run record. A game that is missing is asked for again on the next poll.
+    const fetchGaps: Array<{ fetch: string } & SGOFetchGap> = [];
+    const noteGap = (fetch: string, gap: SGOFetchGap | null | undefined) => {
+      if (!gap) return;
+      fetchGaps.push({ fetch, ...gap });
+      options.logger?.warn?.(
+        `[ingestor] sgo/${league} ${fetch} answer is not complete: ${JSON.stringify(gap)}`,
+      );
+    };
     let archiveFailure:
       | {
           message: string;
@@ -335,6 +356,7 @@ export async function ingestLeague(
           ? { requestObserver: (capture) => options.replayCaptureSession?.recordRequest(capture) }
           : {}),
         ...(options.historical ? { historical: true } : {}),
+        ...(options.bookTimes ? { bookTimes: options.bookTimes } : {}),
         onRawPage: (payload, rawBody) => oddsPages.add(payload, rawBody),
       };
 
@@ -353,6 +375,7 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       const gameLineResult = await callSgo(oddsCb, gameLineFetchFn);
+      noteGap('odds', gameLineResult.gap);
 
       // Player-prop fetch (UTV2-1275 Wave 1): a SEPARATE request using PLAYER_ID
       // oddID patterns, never Pinnacle-only (Pinnacle carries no player props),
@@ -391,9 +414,47 @@ export async function ingestLeague(
               includeOpenCloseOdds: true,
             });
           const batchResult = await callSgo(oddsCb, propFetchFn);
+          noteGap('player-props', batchResult.gap);
           propResult = propResult
             ? mergeSgoFetchResults(propResult, batchResult)
             : batchResult;
+        }
+      }
+
+      // Picked props that nothing above asks for, in the last minutes before the start. They are
+      // an extra: a failure is logged and the league's own prices are saved as usual.
+      const pickedKeys = new Set<string>();
+      const startingSoon =
+        options.historical || !options.readPickedProps
+          ? []
+          : eventsAboutToStart(gameLineResult.events, snapshotAt);
+      if (startingSoon.length > 0) {
+        try {
+          const picked = (await options.readPickedProps!(startingSoon)).filter(
+            (prop) => !isAlreadyCollected(prop, propPatterns),
+          );
+          for (const eventId of new Set(picked.map((prop) => prop.providerEventId))) {
+            options.signal?.throwIfAborted();
+            const props = picked.filter((prop) => prop.providerEventId === eventId);
+            const result = await fetchAndPairSGOProps({
+              ...sharedFetchOptions,
+              providerEventIds: [eventId],
+              playerPropOddIdPatterns: props.flatMap(pickedPropOddIds),
+            });
+            noteGap('picked-props', result.gap);
+            for (const prop of props) pickedKeys.add(pickedPropKey(prop));
+            result.pairedProps = result.pairedProps.filter((prop) =>
+              pickedKeys.has(pickedPropKey(prop)),
+            );
+            propResult = propResult ? mergeSgoFetchResults(propResult, result) : result;
+          }
+        } catch (error) {
+          options.signal?.throwIfAborted();
+          options.logger?.warn?.(
+            `[ingestor] sgo/${league} picked props have no closing price from this poll: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
         }
       }
 
@@ -406,8 +467,8 @@ export async function ingestLeague(
         propResult.pairedProps = [];
       }
       if (!options.historical) {
-        fetched.pairedProps = fetched.pairedProps.filter((prop) =>
-          isWithinLiveMarketLimit(league, prop),
+        fetched.pairedProps = fetched.pairedProps.filter(
+          (prop) => isWithinLiveMarketLimit(league, prop) || pickedKeys.has(pickedPropKey(prop)),
         );
       }
       fetched.events = fetched.events.map((event) => withCatalogTeamIds(event, options.teamIds));
@@ -820,6 +881,20 @@ export async function ingestLeague(
           options.circuitBreaker,
         );
       fetchedResults = await timePhase('resultsFetch', () => callSgo(resultsCb, resultsFetchFn));
+      noteGap('results', fetchedResults.gap);
+      // Neither regular request returns a cancelled game, or a postponed one without odds: prices
+      // ask for open odds and results for final games. Asking by id is how its status gets here.
+      // Voiding needs it, and for a postponed game also needs to know when it was last seen so.
+      if (fetchedResults.calledOffGames?.length) {
+        await resolveSgoEntities(fetchedResults.calledOffGames, repositories, {
+          ...(options.logger ? { logger: options.logger } : {}),
+          providerKey: 'sgo',
+          ingestionCycleRunId: run.id,
+          snapshotAt,
+          historical: options.historical ?? false,
+          signal: options.signal,
+        });
+      }
       try {
         await archiveRawProviderPayload({
           providerKey: 'sgo',
@@ -975,6 +1050,7 @@ export async function ingestLeague(
         resultsErrorsCount: resolvedResults.errors,
         resultsGamesAlreadyStored: resolvedResults.gamesAlreadyStored,
         newResultsCount: resolvedResults.newResults,
+        ...(fetchGaps.length > 0 ? { fetchGaps } : {}),
         phaseTimings,
         quota,
       },

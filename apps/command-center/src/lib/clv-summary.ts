@@ -35,6 +35,11 @@ export function renderClvSummary(settlement: ClvSummaryInput | undefined | null)
     return `${settlement.clvPercent.toFixed(2)}% (${lineVerdict}${fallbackSuffix})`;
   }
 
+  // The close was saved. Only the percentage is withheld, because the lines differ.
+  if (settlement.clvUnavailableReason === 'closing_line_moved') {
+    return 'no percentage (the line moved)';
+  }
+
   if (settlement.clvUnavailableReason) {
     return `missing (${settlement.clvUnavailableReason})`;
   }

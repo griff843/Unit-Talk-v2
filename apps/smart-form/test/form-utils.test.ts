@@ -8,11 +8,15 @@ import {
   canOfferManualPlayer,
   describeInvalidFields,
   describeOffersState,
+  describeUnreadOffers,
+  formatObservedAt,
+  describeSearchResultContext,
   easternDateIso,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
   inferStatTypeFromMarketTypeId,
   mapOfferToFormMarketType,
+  getStatTypesForSport,
   resolvePlayerPropMarketKey,
   resolveSportsbookId,
   withManualPlayer,
@@ -23,6 +27,7 @@ import {
 import type { CanonicalParticipantResolution } from '@unit-talk/contracts';
 import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
 import type { CatalogData } from '../lib/catalog.ts';
+import type { BrowseSearchResult } from '../lib/api-client.ts';
 
 function buildBaseValues(overrides: Partial<BetFormValues> = {}): BetFormValues {
   return {
@@ -80,6 +85,28 @@ const catalog: CatalogData = {
   ticketTypes: [],
   cappers: [{ id: 'griff843', displayName: 'griff843' }],
 };
+
+test('describeSearchResultContext names the team or the opponent and never a time', () => {
+  const result = (overrides: Partial<BrowseSearchResult>): BrowseSearchResult => ({
+    resultType: 'team', participantId: 'home-id', displayName: 'Chiefs', teamId: 'home-id', teamName: 'Chiefs',
+    contextLabel: 'vs Jaguars · Dec 28, 12:00 AM',
+    matchup: {
+      eventId: 'evt', externalId: null, eventName: 'Jacksonville Jaguars vs. Kansas City Chiefs', eventDate: '2026-12-28',
+      startTime: '2026-12-28T18:00:00Z', status: 'scheduled', sportId: 'NFL', leagueId: null,
+      teams: [
+        { participantId: 'home-id', teamId: null, displayName: 'Chiefs', role: 'home' },
+        { participantId: 'away-id', teamId: 'away-team', displayName: 'Jaguars', role: 'away' },
+      ],
+    },
+    ...overrides,
+  });
+  assert.equal(describeSearchResultContext(result({})), 'vs Jaguars');
+  assert.equal(describeSearchResultContext(result({ participantId: 'away-team' })), 'vs Chiefs');
+  assert.equal(describeSearchResultContext(result({ participantId: 'unknown' })), null);
+  assert.equal(describeSearchResultContext(result({ resultType: 'player', participantId: 'p' })), 'Chiefs');
+  assert.equal(describeSearchResultContext(result({ resultType: 'player', participantId: 'p', teamName: null })), 'Team not listed');
+  assert.equal(describeSearchResultContext(result({ resultType: 'matchup', participantId: null })), null);
+});
 
 test('calcPayout returns profit for positive American odds', () => {
   assert.equal(calcPayout(2, 150), 3);
@@ -609,7 +636,7 @@ const CATALOG_STAT_TYPES: Record<string, string[]> = {
   NBA: [
     'Points', 'Rebounds', 'Assists', 'Threes', 'Steals', 'Blocks', 'Turnovers',
     'Points + Assists', 'Field Goals Made', 'Free Throws Made', 'Minutes Played',
-    'Plus Minus', 'Plus/Minus',
+    'Plus Minus', 'Plus/Minus', 'Double-Double', 'Triple-Double',
   ],
   NHL: [
     'Shots on Goal', 'Saves', 'Goals', 'Assists', 'Points', 'Blocked Shots',
@@ -622,9 +649,21 @@ const CATALOG_STAT_TYPES: Record<string, string[]> = {
   NFL: [
     'Passing Yards', 'Rushing Yards', 'Receiving Yards', 'Touchdowns', 'Receptions',
     'Interceptions', 'Rushing Attempts', 'Passing Attempts', 'Passing Touchdowns',
-    'Rush + Rec Yards', 'Tackles', 'Sacks',
+    'Rush + Rec Yards', 'Tackles', 'Tackles + Assists', 'Solo Tackles', 'Assisted Tackles', 'Sacks',
   ],
 };
+
+test('NFL tackles must say which kind; other stats are listed as they are', () => {
+  const catalog = {
+    sports: ['NFL', 'NBA'].map((id) => ({
+      id, name: id, marketTypes: [], teams: [],
+      statTypes: ['Tackles', 'Solo Tackles', 'Tackles + Assists', 'Sacks'],
+    })),
+    sportsbooks: [], ticketTypes: [], cappers: [],
+  } as unknown as Parameters<typeof getStatTypesForSport>[0];
+  assert.deepEqual(getStatTypesForSport(catalog, 'NFL'), ['Solo Tackles', 'Tackles + Assists', 'Sacks']);
+  assert.equal(getStatTypesForSport(catalog, 'NBA').length, 4);
+});
 
 test('every catalog stat type for NHL, NBA, MLB and NFL resolves a market key without throwing', () => {
   for (const [sport, statTypes] of Object.entries(CATALOG_STAT_TYPES)) {
@@ -818,13 +857,26 @@ test('WORK-2026110705: stale offers state surfaces the last-observed timestamp, 
   assert.ok(stale);
   assert.equal(stale.tone, 'stale');
   assert.match(stale.label, /Stale offers/);
-  assert.match(stale.label, /2026-06-30 12:41 UTC/);
+  assert.match(stale.label, /Jun 30, 8:41\sAM ET$/);
   assert.equal(stale.lastObservedAt, '2026-06-30T12:41:02.424Z');
   assert.doesNotMatch(stale.label, /No live offers/);
 
   const empty = describeOffersState({ status: 'empty', newestObservedAt: null, freshSince: 'x', truncated: false });
   assert.equal(empty?.tone, 'none');
   assert.notEqual(empty?.label, stale.label);
+});
+
+test('WORK-2026122852: an observed time is Eastern, with the day unless it is today', () => {
+  const now = new Date('2026-12-28T19:15:00.000Z');
+  assert.match(formatObservedAt('2026-12-28T19:13:29.659Z', now), /^2:13\sPM ET$/);
+  // 11 PM Eastern the day before is already the 28th in UTC.
+  assert.match(formatObservedAt('2026-12-28T04:00:00.000Z', now), /^Dec 27, 11:00\sPM ET$/);
+});
+
+test('WORK-2026122852: prices that were not read are never reported as no live offers', () => {
+  assert.equal(describeUnreadOffers(false, false), 'Choose a game for live offers');
+  assert.equal(describeUnreadOffers(true, false), 'Loading offers');
+  assert.equal(describeUnreadOffers(true, true), 'Offers didn’t load');
 });
 
 test('WORK-2026110705: truncated fresh offers are flagged partial; complete fresh and missing state are silent', () => {
@@ -844,7 +896,7 @@ test('WORK-2026110705: truncated fresh offers are flagged partial; complete fres
 
 test('WORK-2026110705: BetForm routes an empty offers list through the offers state before falling back to "No live offers"', () => {
   const source = readFileSync(new URL('../app/submit/components/BetForm.tsx', import.meta.url), 'utf8');
-  assert.match(source, /describeOffersState\(eventBrowse\?\.offersState\)/);
+  assert.match(source, /describeOffersState\(eventBrowse\.offersState\)/);
   assert.match(source, /offersStateNotice\.label/);
 });
 

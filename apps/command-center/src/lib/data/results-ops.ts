@@ -12,6 +12,13 @@ import type { Database } from '../../../../../packages/db/src/database.types.js'
 import { getDataClient } from './client';
 import { applyOperatorPickPopulation } from '../governed-population';
 import { assertQuerySucceeded, readAuthoritativeCount } from '../query-result';
+import {
+  compareWithClose,
+  countCloseOutcomes,
+  type CloseComparison,
+  type CloseRecord,
+  type ComparedPick,
+} from '../close-comparison';
 
 
 export interface SettlementOpsRow {
@@ -101,6 +108,10 @@ export interface ResultsOpsSnapshot {
   deliveredAwaitingSettlement: DeliveredAwaitingSettlementRow[];
   trackOnlyAwaitingSettlement: TrackOnlyAwaitingSettlementRow[];
   recentSettlements: SettlementOpsRow[];
+  /** Each shown or counted settlement against its closing price, by settlement id. */
+  closeComparisons: Record<string, CloseComparison>;
+  /** Settled picks of the last 30 days, without voided or cancelled ones. */
+  closeRecord: CloseRecord;
   manualReview: SettlementOpsRow[];
   corrections: SettlementOpsRow[];
   pagination: {
@@ -137,6 +148,8 @@ export interface EffectiveSettlementTruth {
 
 const HISTORY_PAGE_SIZE = 1_000;
 const CURRENT_REVIEW_PAGE_SIZE = 250;
+const COMPARED_PICKS_BATCH_SIZE = 100;
+const CLOSE_RECORD_DAYS = 30;
 const CURRENT_REVIEW_HISTORY_BATCH_SIZE = 100;
 const SETTLEMENT_COLUMNS =
   'id, pick_id, status, result, source, confidence, review_reason, settled_by, corrects_id, settled_at, created_at, payload';
@@ -421,6 +434,36 @@ function readClvFields(payload: unknown): Pick<
   };
 }
 
+/**
+ * Only a moved line needs the pick itself, for its price and side. A failed read leaves those
+ * settlements without a comparison and does not take the settlement page down.
+ */
+async function readComparedPicks(
+  client: SupabaseClient<Database>,
+  rows: SettlementOpsRow[],
+): Promise<Map<string, ComparedPick>> {
+  const ids = [...new Set(rows.filter((row) => row.clvStatus === 'closing_line_moved').map((row) => row.pickId))];
+  const picks = new Map<string, ComparedPick>();
+  for (let from = 0; from < ids.length; from += COMPARED_PICKS_BATCH_SIZE) {
+    const { data, error } = await client
+      .from('picks')
+      .select('id, selection, odds, metadata')
+      .in('id', ids.slice(from, from + COMPARED_PICKS_BATCH_SIZE));
+    if (error) {
+      console.error('Closing price comparison: picks could not be read', error.message);
+      continue;
+    }
+    for (const pick of data ?? []) {
+      picks.set(pick.id, {
+        selection: pick.selection,
+        odds: pick.odds === null ? null : Number(pick.odds),
+        metadata: pick.metadata,
+      });
+    }
+  }
+  return picks;
+}
+
 export async function getResultsOpsSnapshot(filter: ResultsOpsFilter = {}): Promise<ResultsOpsSnapshot> {
   const client = await getDataClient() as SupabaseClient<Database>;
   const nowMs = Date.now();
@@ -510,6 +553,23 @@ export async function getResultsOpsSnapshot(filter: ResultsOpsFilter = {}): Prom
   const manualReviewPage = pageRows(settlementTruth.manualReview, filter.manualReviewPage);
   const correctionsPage = pageRows(settlementTruth.corrections, filter.correctionsPage);
 
+  const recordSince = new Date(nowMs - CLOSE_RECORD_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const recordRows = settlementTruth.settlements.filter(
+    (row) =>
+      row.status === 'settled' &&
+      row.result !== 'void' &&
+      row.result !== 'cancelled' &&
+      row.settledAt >= recordSince,
+  );
+  const comparedRows = [
+    ...new Set([...recordRows, ...settlementsPage.rows, ...manualReviewPage.rows, ...correctionsPage.rows]),
+  ];
+  const comparedPicks = await readComparedPicks(client, comparedRows);
+  const closeComparisons = Object.fromEntries(
+    comparedRows.map((row) => [row.id, compareWithClose(row.payload, comparedPicks.get(row.pickId) ?? null)]),
+  );
+  const closeRecord = countCloseOutcomes(recordRows.map((row) => closeComparisons[row.id]!.outcome));
+
   const stuckPosted: StuckPostedPick[] = ((stuckResult.data ?? []) as Array<Record<string, unknown>>).map((row) => {
     const createdAt = typeof row['created_at'] === 'string' ? row['created_at'] : null;
     const postedAt = typeof row['posted_at'] === 'string' ? row['posted_at'] : null;
@@ -592,6 +652,8 @@ export async function getResultsOpsSnapshot(filter: ResultsOpsFilter = {}): Prom
     deliveredAwaitingSettlement,
     trackOnlyAwaitingSettlement,
     recentSettlements: settlementsPage.rows,
+    closeComparisons,
+    closeRecord,
     manualReview: manualReviewPage.rows,
     corrections: correctionsPage.rows,
     pagination: {

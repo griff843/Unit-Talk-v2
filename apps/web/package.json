@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --port 4400",
     "type-check": "tsc --noEmit",
-    "test": "NEXT_PUBLIC_SITE_URL=https://unit-talk.com tsx --test src/lib/site-config.test.ts src/lib/results.test.ts"
+    "test": "NEXT_PUBLIC_SITE_URL=https://unit-talk.com tsx --test src/lib/site-config.test.ts"
   },
   "dependencies": {
     "next": "15.5.18",

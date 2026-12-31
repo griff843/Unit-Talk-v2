@@ -169,6 +169,7 @@ function lookup(
     providerEventId: EVENT,
     providerMarketKey: MARKET,
     providerParticipantId: PARTICIPANT,
+    line: 24.5,
     ...overrides,
   };
 }
@@ -177,7 +178,7 @@ test(
   'every near-miss row is refused before any matching row exists (UTV2-1898)',
   { skip: skipReason },
   async () => {
-    // Seeded FIRST and alone: four rows that each differ from the target scope
+    // Seeded FIRST and alone: rows that each differ from the target scope
     // in exactly one field. If any predicate were dropped, the query would have
     // a row to return, and the pick would inherit its price. The assertion is
     // that it returns nothing at all.
@@ -198,6 +199,16 @@ test(
         idempotencyKey: `utv2-1898-${RUN_ID}-wrong-participant`,
         providerParticipantId: `${PARTICIPANT}-other`,
       }),
+      offer({
+        idempotencyKey: `utv2-1898-${RUN_ID}-wrong-line`,
+        bookmakerKey: 'draftkings',
+        line: 25.5,
+      }),
+      offer({
+        idempotencyKey: `utv2-1898-${RUN_ID}-one-sided`,
+        bookmakerKey: 'bet365',
+        underOdds: null,
+      }),
     ]);
 
     const found =
@@ -206,7 +217,7 @@ test(
     assert.equal(
       found,
       null,
-      'four one-field-off offers exist; an exact-scope lookup must match none of them',
+      'only one-field-off and one-sided offers exist; an exact-scope lookup must match none of them',
     );
   },
 );
@@ -224,6 +235,7 @@ test(
       ['event', lookup({ providerEventId: `${EVENT}-other` })],
       ['market', lookup({ providerMarketKey: 'rebounds-all-game-ou' })],
       ['participant', lookup({ providerParticipantId: `${PARTICIPANT}-other` })],
+      ['line', lookup({ line: 25.5 })],
     ];
 
     for (const [label, criteria] of cases) {

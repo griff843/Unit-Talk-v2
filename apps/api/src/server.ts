@@ -521,10 +521,6 @@ export async function routeRequest(
     return handleAlertSignalQuality(request, response, runtime);
   }
 
-  if (method === 'GET' && url.pathname === '/api/picks') {
-    return handlePicksQuery(request, response, runtime);
-  }
-
   const routingPreviewMatch =
     method === 'GET'
       ? /^\/api\/picks\/([^/]+)\/routing-preview$/.exec(url.pathname)
@@ -551,10 +547,6 @@ export async function routeRequest(
       runtime,
       promotionPreviewMatch[1] ?? '',
     );
-  }
-
-  if (method === 'GET' && url.pathname === '/api/settlements/recent') {
-    return handleSettlementsRecent(request, response, runtime);
   }
 
   if (method === 'GET' && url.pathname === '/api/public/results' && publicResultsEnabled()) {
@@ -638,8 +630,13 @@ export async function routeRequest(
   // the trace GET is, and its role policy is stated here for the same reason:
   // auth.ts is outside this lane. Only an operator or the Discord bot's own
   // service key may read it (`canReadMemberPicks`).
+  // WORK-2026122715: the pick list and the recent results follow the same policy.
+  // Their only production caller is the bot's `/results`.
   const memberPicksRoute =
-    method === 'GET' && url.pathname === '/api/member/picks';
+    method === 'GET' &&
+    (url.pathname === '/api/member/picks' ||
+      url.pathname === '/api/picks' ||
+      url.pathname === '/api/settlements/recent');
   const memberPerformanceRoute =
     method === 'GET' &&
     (url.pathname === '/api/operator/stats' ||
@@ -740,6 +737,14 @@ export async function routeRequest(
 
   if (memberPerformanceRoute) {
     return handleMemberPerformance(request, response, runtime);
+  }
+
+  if (memberPicksRoute && url.pathname === '/api/picks') {
+    return handlePicksQuery(request, response, runtime);
+  }
+
+  if (memberPicksRoute && url.pathname === '/api/settlements/recent') {
+    return handleSettlementsRecent(request, response, runtime);
   }
 
   if (memberPicksRoute) {

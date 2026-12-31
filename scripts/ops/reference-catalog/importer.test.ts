@@ -6,7 +6,7 @@ import type { ParticipantUpsertInput } from '../../../packages/db/src/repositori
 import type { ParticipantRow } from '../../../packages/db/src/types.js';
 import { openDisposableDatabase, tempDir } from './disposable-db.js';
 import { ANY_ROSTER, baselineOf, player, team } from './fixtures.js';
-import { importPlan, type Journal } from './importer.js';
+import { importPlan, MAX_SKIPPED, type Journal } from './importer.js';
 import { planReferenceCatalog } from './planner.js';
 import type { ProviderPlayer, ProviderSnapshot } from './types.js';
 
@@ -35,6 +35,7 @@ function setup(unread: string[] = []) {
     importPlan({
       baseline, plan, expectedPlanId: plan.planId, participants, journalDir, now: NOW,
       rollback: (journal) => { undone.push(journal); return { restored: 0, removed: 0, kept: [] }; },
+      playedSince: async () => new Set(),
       ...extra,
     });
   const meta = async (id: string) => (await participants.findByExternalId(id))?.metadata as Record<string, unknown>;
@@ -64,21 +65,123 @@ test('an unreviewed, altered, old or future plan is refused before any write', a
   assert.deepEqual(fs.readdirSync(s.journalDir), []);
 });
 
-test('a catalog that changed after the plan is refused, but a new injury report is not a change', async () => {
+test('a player added or moved since the plan keeps what is stored, and is reported', async () => {
   const s = setup();
-  await s.participants.updateMetadata(s.mover.id, { availability: { status: 'questionable' } });
-  await s.participants.upsertByExternalId({ externalId: 'NEW_1_NBA', displayName: 'New', participantType: 'player', sport: 'NBA', league: 'NBA', metadata: { team_external_id: CELTICS } });
-  await assert.rejects(s.run(), /NEW_1_NBA: it was created by something else/);
+  // The collector stored its own spelling of the new player, on another team.
+  await s.participants.upsertByExternalId({ externalId: 'NEW_1_NBA', displayName: 'N. New', participantType: 'player', sport: 'NBA', league: 'NBA', metadata: { team_external_id: CELTICS } });
+  const created = await s.run();
+  assert.deepEqual([created.written, created.alreadyApplied], [1, 0]);
+  assert.deepEqual(created.skipped, [{ externalId: 'NEW_1_NBA', reason: 'it was created by something else' }]);
+  assert.deepEqual(await s.meta('NEW_1_NBA'), { team_external_id: CELTICS });
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, CELTICS);
+  const journal = JSON.parse(fs.readFileSync(created.journal as string, 'utf8')) as Journal;
+  assert.deepEqual(journal.rows.map((row) => row.externalId), ['MOVER_1_NBA'], 'an undo cannot reach a skipped player');
+  assert.deepEqual(await s.run(), { ...created, written: 0, alreadyApplied: 1 }, 'a repeat writes nothing and still reports the skip');
+
+  // The collector already made the planned move, as it did in production on 2026-12-31.
   const t = setup();
-  await t.participants.updateMetadata(t.mover.id, { position: 'C' });
-  await assert.rejects(t.run(), /MOVER_1_NBA: its team or details changed/);
+  await t.participants.updateMetadata(t.mover.id, { team_external_id: CELTICS });
+  const moved = await t.run();
+  assert.deepEqual([moved.written, moved.skipped], [1, [{ externalId: 'MOVER_1_NBA', reason: 'its team or details changed' }]]);
+  assert.equal('reference_catalog' in (await t.meta('MOVER_1_NBA')), false);
+});
+
+test('more changed players than the collector explains, a renamed row or a proof fixture is refused before any write', async () => {
+  const ids = Array.from({ length: MAX_SKIPPED + 1 }, (_, i) => `NEW_${i}_NBA`);
+  const baseline = baselineOf([team('NBA', HAWKS, 'Hawks'), team('NBA', CELTICS, 'Celtics')]);
+  const plan = planReferenceCatalog(baseline, snapshot([...ids, 'LAST_1_NBA'].map((id): [string, string, string] => [id, id, HAWKS])), { rosterRules: ANY_ROSTER });
+  const s = setup();
+  const start = async (count: number) => {
+    const participants = new InMemoryParticipantRepository(structuredClone(baseline.participants) as unknown as ParticipantRow[]);
+    for (const id of ids.slice(0, count)) {
+      await participants.upsertByExternalId({ externalId: id, displayName: id, participantType: 'player', sport: 'NBA', league: 'NBA', metadata: { team_external_id: HAWKS } });
+    }
+    return { participants, result: s.run({ baseline, plan, expectedPlanId: plan.planId, participants }) };
+  };
+  const over = await start(MAX_SKIPPED + 1);
+  await assert.rejects(over.result, /NEW_0_NBA: it was created by something else/);
+  assert.equal(await over.participants.findByExternalId('LAST_1_NBA'), null);
+  assert.equal((await (await start(MAX_SKIPPED)).result).skipped.length, MAX_SKIPPED);
+
   const marked = setup();
   await marked.participants.updateMetadata(marked.mover.id, { proofIssue: 'UTV2-1' });
   await assert.rejects(marked.run(), /MOVER_1_NBA: it is a proof fixture/);
-  const u = setup();
-  await u.participants.updateMetadata(u.mover.id, { availability: { status: 'questionable' } });
-  assert.equal((await u.run()).written, 2);
-  assert.deepEqual((await u.meta('MOVER_1_NBA')).availability, { status: 'questionable' });
+  const renamed = setup();
+  const other = structuredClone(renamed.baseline.participants).map((row) => (row.id === renamed.mover.id ? { ...row, display_name: 'Someone Else' } : row));
+  await assert.rejects(renamed.run({ participants: new InMemoryParticipantRepository(other as unknown as ParticipantRow[]) }), /MOVER_1_NBA: its name, sport or type changed/);
+});
+
+test('a team the collector writes back during the import is kept and reported, and the rest stays', async () => {
+  // Written, then moved back before the final check, as in production on 2026-12-31.
+  const after = (change: Record<string, unknown>) => {
+    const s = setup();
+    const participants = {
+      listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
+      upsertManyByExternalId: async (inputs: ParticipantUpsertInput[]) => {
+        const rows = await s.participants.upsertManyByExternalId(inputs);
+        await s.participants.updateMetadata(s.mover.id, change);
+        return rows;
+      },
+    };
+    return { s, result: s.run({ participants }) };
+  };
+  const back = after({ team_external_id: HAWKS });
+  const result = await back.result;
+  assert.deepEqual([result.written, result.skipped, result.overwritten], [2, [], ['MOVER_1_NBA']]);
+  assert.equal((await back.s.meta('MOVER_1_NBA')).team_external_id, HAWKS);
+  assert.equal((await back.s.meta('NEW_1_NBA')).team_external_id, HAWKS);
+  assert.equal(back.s.undone.length, 0);
+  // On the planned team with other details, the write itself went wrong.
+  const wrong = after({ position: 'C' });
+  await assert.rejects(wrong.result, /import failed and was undone.*MOVER_1_NBA: not in its planned state/s);
+
+  // Moved after the first check but before its own write.
+  const t = setup();
+  let reads = 0;
+  const early = await t.run({
+    participants: {
+      listByExternalIds: async (ids: string[]) => {
+        reads += 1;
+        // The first two reads are the check: the players, then their teams.
+        if (reads === 3) await t.participants.updateMetadata(t.mover.id, { team_external_id: 'MIAMI_HEAT_NBA' });
+        return t.participants.listByExternalIds(ids);
+      },
+      upsertManyByExternalId: t.participants.upsertManyByExternalId.bind(t.participants),
+    },
+  });
+  assert.deepEqual([early.written, early.skipped.map((entry) => entry.externalId)], [1, ['MOVER_1_NBA']]);
+  assert.equal((await t.meta('MOVER_1_NBA')).team_external_id, 'MIAMI_HEAT_NBA');
+});
+
+test('after an undone import that left its new players, the same plan finishes without that run\'s journal', async () => {
+  const s = setup();
+  await s.run();
+  // What a production undo leaves: the change is put back, the new player stays.
+  await s.participants.updateMetadata(s.mover.id, { ...(s.mover.metadata as object), reference_catalog: undefined });
+  const row = await s.participants.findByExternalId('MOVER_1_NBA');
+  delete (row?.metadata as Record<string, unknown>).reference_catalog;
+  const again = await s.run({ journalDir: tempDir('import-again'), now: new Date(NOW.getTime() + 1) });
+  assert.deepEqual([again.written, again.alreadyApplied, again.skipped], [1, 1, []]);
+  const journal = JSON.parse(fs.readFileSync(again.journal as string, 'utf8')) as Journal;
+  assert.deepEqual(journal.rows.map((entry) => [entry.externalId, entry.id, entry.before?.team_external_id ?? null]), [['MOVER_1_NBA', s.mover.id, HAWKS], ['NEW_1_NBA', null, null]]);
+});
+
+test('a recent game outranks the roster, so that player keeps the stored team and is reported', async () => {
+  const s = setup();
+  const asked: unknown[] = [];
+  const result = await s.run({ playedSince: async (ids, since) => { asked.push([ids, since]); return new Set(ids); } });
+  assert.deepEqual(asked, [[[s.mover.id], '2026-12-10']], 'only players whose team would change, from 14 days before the roster read');
+  assert.equal(result.written, 1);
+  assert.match(result.skipped[0]?.reason ?? '', /a recent game has this player on the stored team/);
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, HAWKS);
+  await assert.rejects(setup().run({ playedSince: () => Promise.reject(new Error('could not read recent games')) }), /could not read recent games/);
+});
+
+test('a new injury report since the plan is not a change', async () => {
+  const s = setup();
+  await s.participants.updateMetadata(s.mover.id, { availability: { status: 'questionable' } });
+  assert.equal((await s.run()).written, 2);
+  assert.deepEqual((await s.meta('MOVER_1_NBA')).availability, { status: 'questionable' });
 });
 
 test('a half-read league waits, and older provider data cannot undo a newer link', async () => {
@@ -117,7 +220,7 @@ test('a failed write, or a writer that drops stored details, is undone from a jo
   await assert.rejects(s.run({ participants: failing, now: new Date(NOW.getTime() + 1), rollback: () => { throw new Error('down'); } }), /could not be undone\. Run rollback with/);
 });
 
-test('a team the collector changes between the check and the write is kept, and the import is undone', async () => {
+test('a player who moves in the instant before the write is kept, and the rest is still written', async () => {
   const s = setup();
   const overtaken = {
     listByExternalIds: s.participants.listByExternalIds.bind(s.participants),
@@ -126,9 +229,19 @@ test('a team the collector changes between the check and the write is kept, and 
       return s.participants.upsertManyByExternalId(inputs);
     },
   };
-  await assert.rejects(s.run({ participants: overtaken }), /import failed and was undone.*MOVER_1_NBA was not written: it changed/);
+  const result = await s.run({ participants: overtaken });
+  assert.deepEqual([result.written, result.skipped.map((entry) => entry.externalId)], [1, ['MOVER_1_NBA']]);
   assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, 'MIAMI_HEAT_NBA');
-  assert.equal(s.undone.length, 1);
+  assert.equal((await s.meta('NEW_1_NBA')).team_external_id, HAWKS);
+  assert.equal(s.undone.length, 0);
+  // A writer that never stops is given up on, and the import is undone.
+  const t = setup();
+  const refusing = {
+    listByExternalIds: t.participants.listByExternalIds.bind(t.participants),
+    upsertManyByExternalId: () => Promise.reject(new Error('Participant X was not written: it changed after this write was planned')),
+  };
+  await assert.rejects(t.run({ participants: refusing }), /import failed and was undone.*was not written: it changed/);
+  assert.equal(t.undone.length, 1);
 });
 
 test('a number is not filled in for a player who has left the planned team', async () => {
@@ -142,19 +255,17 @@ test('a number is not filled in for a player who has left the planned team', asy
 
   const before = fresh();
   await before.updateMetadata(mover.id, { team_external_id: CELTICS });
-  await assert.rejects(start(before), /MOVER_1_NBA: its team or details changed/);
+  assert.deepEqual([(await start(before)).written, (await start(before)).skipped.length], [0, 1]);
 
   const during = fresh();
-  await assert.rejects(
-    start({
-      listByExternalIds: during.listByExternalIds.bind(during),
-      upsertManyByExternalId: async (inputs) => {
-        await during.updateMetadata(mover.id, { team_external_id: CELTICS });
-        return during.upsertManyByExternalId(inputs);
-      },
-    }),
-    /MOVER_1_NBA was not written: it changed/,
-  );
+  const result = await start({
+    listByExternalIds: during.listByExternalIds.bind(during),
+    upsertManyByExternalId: async (inputs) => {
+      await during.updateMetadata(mover.id, { team_external_id: CELTICS });
+      return during.upsertManyByExternalId(inputs);
+    },
+  });
+  assert.deepEqual([result.written, result.skipped.length], [0, 1]);
   const stored = (await during.findByExternalId('MOVER_1_NBA'))?.metadata as Record<string, unknown>;
   assert.deepEqual([stored.team_external_id, stored.jersey_number], [CELTICS, null]);
 });

@@ -295,7 +295,7 @@ export async function readAllPages<Row extends { id: string }>(
 /** Receipts recorded inside this many days are judged; older ones are history. */
 export const RECEIPT_AUTHORITY_WINDOW_DAYS = 30;
 
-export type ReceiptDestinationClass = 'governed' | 'control' | 'simulated' | 'unrecognized';
+export type ReceiptDestinationClass = 'governed' | 'control' | 'recap' | 'simulated' | 'unrecognized';
 
 export interface ReceiptRowLike {
   id: string;
@@ -322,6 +322,8 @@ export function receiptLogicalTarget(row: ReceiptRowLike): string | null {
 /**
  * `governed` — a destination the registry, worker coverage and kill switch
  * govern (`governedDeliveryTargets`). `control` — the canary lane.
+ * `recap` — the recap channel, which has its own kill switch (`human-capper-recaps`)
+ * and is not a pick delivery, so it says nothing about how fresh pick delivery is.
  * `simulated` — a dry-run receipt, which delivered nothing. Anything else,
  * including a bare channel id with no logical target, is `unrecognized`: the
  * monitor cannot show it was authorized, so it does not call it clean.
@@ -335,12 +337,14 @@ export function classifyReceiptDestination(row: ReceiptRowLike): ReceiptDestinat
   if (name.startsWith('#')) name = name.slice(1);
   if ((governedDeliveryTargets as readonly string[]).includes(name)) return 'governed';
   if (name === 'canary') return 'control';
+  if (name === 'recaps') return 'recap';
   return 'unrecognized';
 }
 
 export interface ReceiptAuthorityPartition<Row> {
   governed: Row[];
   control: Row[];
+  recap: Row[];
   simulated: Row[];
   unrecognized: Row[];
 }
@@ -348,7 +352,7 @@ export interface ReceiptAuthorityPartition<Row> {
 export function partitionReceiptAuthority<Row extends ReceiptRowLike>(
   rows: readonly Row[],
 ): ReceiptAuthorityPartition<Row> {
-  const out: ReceiptAuthorityPartition<Row> = { governed: [], control: [], simulated: [], unrecognized: [] };
+  const out: ReceiptAuthorityPartition<Row> = { governed: [], control: [], recap: [], simulated: [], unrecognized: [] };
   for (const row of rows) out[classifyReceiptDestination(row)].push(row);
   return out;
 }

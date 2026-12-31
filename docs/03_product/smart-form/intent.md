@@ -222,6 +222,11 @@ This is the safety boundary of the whole surface, and it is enforced server-side
   value is refused. (Before WORK-2026092802, an allow-listed capper's explicit Track Only request
   was rewritten to `delivery-eligible`; production pick `c12f1e2f` was queued that way on
   2026-09-28. The fix was deployed at `063a9f36a` and accepted in production with pick `92789b58`.)
+- `apps/api/src/official-pick-sports.ts` — the sports whose picks may be official: NBA and NFL. An
+  official pick in any other sport is refused with `OFFICIAL_PICK_SPORT_NOT_TESTED` and nothing is
+  saved; the same pick as Track Only is accepted. Release checks the saved pick again, so approving
+  an older one sends nothing either (`sport-not-tested`). A sport is added after its Track Only
+  picks have been saved, priced and settled correctly in production.
 - `SMART_FORM_HTTP_CONTRACT_GUARD` in the same handler — a Smart Form submission that reaches HTTP
   declaring no `distributionMode` at all is refused.
 - `submit-pick-controller.ts`, the Track Only branch — a Track Only pick returns

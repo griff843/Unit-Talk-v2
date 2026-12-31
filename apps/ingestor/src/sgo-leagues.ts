@@ -24,6 +24,11 @@ export function hasOnePersonSides(league: string | null): boolean {
   return league !== null && ONE_PERSON_SIDE_LEAGUES.has(league.toUpperCase());
 }
 
+/** The same, for a sport as our catalog names it. Stored events carry this, not the league. */
+export function isOnePersonSideSport(sportId: string | null): boolean {
+  return [...ONE_PERSON_SIDE_LEAGUES].some((league) => catalogSportId(league) === catalogSportId(sportId));
+}
+
 export function catalogSportId(leagueOrSport: string | null): string | null {
   const key = leagueOrSport?.toUpperCase();
   return key ? (CATALOG_SPORT_BY_LEAGUE.get(key) ?? key) : null;

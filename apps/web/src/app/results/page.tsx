@@ -1,189 +1,90 @@
-import type { Metadata } from 'next';
-import Link from 'next/link';
-import { PageHeader } from '@/components/PageHeader';
-import { RecordStatus, RecordUnavailable } from '@/components/RecordStatus';
-import { RecordSummary } from '@/components/RecordSummary';
-import { ResultsTable } from '@/components/ResultsTable';
-import { byCapper, sportsIn, summarize } from '@/lib/results';
-import { readResults, resultsEnabled } from '@/lib/results-source';
-import { PAGE_TITLES } from '@/lib/site-config';
 import { pageMetadata } from '@/lib/site-metadata';
-
-export const dynamic = 'force-dynamic';
+import type { Metadata } from 'next';
+import { CTAButton } from '@/components/CTAButton';
+import { PageHeader } from '@/components/PageHeader';
+import { ResultsAvailability } from '@/components/ResultsAvailability';
+import { ResponsiblePlayBanner } from '@/components/ResponsiblePlayBanner';
+import { PAGE_TITLES } from '@/lib/site-config';
+const description =
+  'The complete settled official-pick record: wins, losses, pushes, voids and correction history. No public results feed is connected yet; no performance figures are displayed.';
 export const metadata: Metadata = pageMetadata(
   PAGE_TITLES.results,
-  'Every settled official Unit Talk pick, with its posted odds, stake and result. Losses and corrections stay in.',
+  description,
   '/results',
 );
-const PAGE_SIZE = 50;
-
-type Query = { capper?: string; sport?: string; page?: string };
-
-function address(query: Query): string {
-  const search = new URLSearchParams(
-    Object.entries(query).filter((entry): entry is [string, string] =>
-      Boolean(entry[1]),
-    ),
-  ).toString();
-  return search ? `/results?${search}` : '/results';
-}
-
-function Filter({
-  label,
-  options,
-  selected,
-  link,
-}: {
-  label: string;
-  options: Array<{ value: string; name: string }>;
-  selected: string | undefined;
-  link: (value: string | undefined) => string;
-}) {
-  if (options.length < 2) return null;
-  return (
-    <nav className="ut-filter" aria-label={`Filter by ${label.toLowerCase()}`}>
-      <span>{label}</span>
-      {[{ value: undefined, name: 'All' }, ...options].map((option) => (
-        <Link
-          key={option.value ?? 'all'}
-          href={link(option.value)}
-          aria-current={option.value === selected ? 'true' : undefined}
-        >
-          {option.name}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
-export default async function ResultsPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const [record, query] = await Promise.all([readResults(), searchParams]);
-  const cappers = byCapper(record?.rows ?? []);
-  const sports = sportsIn(record?.rows ?? []);
-  // An address with an unknown capper or sport shows the full record, never an empty one.
-  const capper = cappers.find(({ slug }) => slug === query['capper'])?.slug;
-  const sport = sports.find((name) => name === query['sport']);
-  const rows = (record?.rows ?? []).filter(
-    (row) =>
-      (!capper || row.capperSlug === capper) && (!sport || row.sport === sport),
-  );
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const asked = Number(query['page']);
-  const page = Number.isInteger(asked)
-    ? Math.min(Math.max(asked, 1), pages)
-    : 1;
-
+export default function ResultsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Results"
-        title="Every settled pick. Losses too."
-        lead="Each official pick at the odds and stake we posted, with the result. Nothing is removed for losing."
+        eyebrow="Results & transparency"
+        title="We keep the losses too."
+        lead="Every settled official pick belongs in the record. Wins, losses, pushes, voids and corrections all stay visible. The complete settled history belongs across every membership."
       />
-      <section className="ut-wrap ut-section-tight">
-        <h2 className="sr-only">The record</h2>
-        {!record ? (
-          <RecordUnavailable enabled={resultsEnabled} />
-        ) : (
-          <>
-            <div className="ut-filters">
-              <Filter
-                label="Capper"
-                options={cappers.map(({ slug, name }) => ({
-                  value: slug,
-                  name,
-                }))}
-                selected={capper}
-                link={(value) => address({ capper: value, sport })}
-              />
-              <Filter
-                label="Sport"
-                options={sports.map((name) => ({ value: name, name }))}
-                selected={sport}
-                link={(value) => address({ capper, sport: value })}
-              />
-            </div>
-            <RecordSummary summary={summarize(rows)} />
-            {rows.length > 0 ? (
-              <ResultsTable
-                rows={rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)}
-              />
-            ) : (
-              <p className="ut-text-secondary mt-8">
-                {record.rows.length > 0
-                  ? 'No settled picks match both filters.'
-                  : 'No official pick has settled yet. The first result will appear here.'}
-              </p>
-            )}
-            {pages > 1 ? (
-              <nav className="ut-pages" aria-label="Pages of results">
-                {page > 1 ? (
-                  <Link
-                    className="ut-link"
-                    href={address({ capper, sport, page: String(page - 1) })}
-                  >
-                    ← Newer
-                  </Link>
-                ) : (
-                  <span />
-                )}
-                <span>
-                  Page {page} of {pages}
-                </span>
-                {page < pages ? (
-                  <Link
-                    className="ut-link"
-                    href={address({ capper, sport, page: String(page + 1) })}
-                  >
-                    Older →
-                  </Link>
-                ) : (
-                  <span />
-                )}
-              </nav>
-            ) : null}
-            <RecordStatus record={record} />
-          </>
-        )}
+      <section className="ut-wrap ut-section pt-0">
+        <h2 className="sr-only">Public results availability</h2>
+        <ResultsAvailability />
       </section>
       <section className="ut-wrap ut-section ut-section-rule">
-        <h2 className="ut-subheading">How the record is kept</h2>
-        <dl className="ut-rules">
+        <div className="ut-section-heading">
+          <p className="ut-eyebrow">A record you can evaluate</p>
+          <h2>Context before claims.</h2>
+        </div>
+        <div className="ut-feature-grid">
+          <article className="ut-feature">
+            <span className="ut-step-number">01</span>
+            <h3>Every outcome</h3>
+            <p>
+              Losses are never hidden by default to make performance look
+              better. Every settled official pick is included, with its capper,
+              sport, event, market, selection, recorded odds and outcome.
+            </p>
+          </article>
+          <article className="ut-feature">
+            <span className="ut-step-number">02</span>
+            <h3>Measurable performance</h3>
+            <p>
+              Records, units and ROI need a settled sample and a date range.
+              Missing metrics remain unavailable. CLV is shown only when
+              supported by recorded closing-line evidence.
+            </p>
+          </article>
+          <article className="ut-feature">
+            <span className="ut-step-number">03</span>
+            <h3>History stays intact</h3>
+            <p>
+              Corrections disclose what changed and preserve the original result
+              and history. Simulations and backtests are kept separate from live
+              results.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section className="ut-wrap ut-section ut-section-rule">
+        <div className="ut-split">
           <div>
-            <dt>What counts</dt>
-            <dd>
-              Every official pick that was posted to members and has settled.
-              Open picks belong to paying members and are never shown here.
-            </dd>
+            <p className="ut-eyebrow">Free includes the settled record</p>
+            <h2 className="ut-subheading mt-3">
+              Inspect first. Decide for yourself.
+            </h2>
           </div>
           <div>
-            <dt>Units</dt>
-            <dd>
-              A win pays at the posted odds and a loss costs the posted stake. A
-              push returns the stake. A void never stood, so it isn’t risked.
-            </dd>
+            <p className="ut-text-secondary leading-relaxed">
+              Free includes settled official picks, recaps and corrections. It
+              does not include active paid official picks before settlement or
+              premium real-time alerts. Membership never guarantees a winning
+              result.
+            </p>
+            <div className="ut-actions mt-6">
+              <CTAButton href="/pricing">Explore membership</CTAButton>
+              <CTAButton href="/cappers" variant="secondary">
+                About the capper record
+              </CTAButton>
+            </div>
           </div>
-          <div>
-            <dt>ROI</dt>
-            <dd>
-              Units won or lost, divided by units risked. Pushes count as risked.
-            </dd>
-          </div>
-          <div>
-            <dt>Corrections</dt>
-            <dd>
-              When a result was wrong, the pick shows the right one and says what
-              it was before.
-            </dd>
-          </div>
-        </dl>
-        <p className="ut-text-muted mt-8 text-sm">
-          Past results don’t predict future ones. You can lose your whole stake.
-        </p>
+        </div>
+      </section>
+      <section className="ut-wrap pb-16">
+        <ResponsiblePlayBanner />
       </section>
     </>
   );

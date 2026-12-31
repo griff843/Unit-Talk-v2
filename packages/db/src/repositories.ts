@@ -729,6 +729,12 @@ export interface ScopedProviderOfferLookup {
    * `undefined` is not admissible.
    */
   providerParticipantId: string | null;
+  /**
+   * The pick's line. Books quote the same market at different lines, and a
+   * price at another line says nothing about this pick. `null` matches only
+   * offers that carry no line, such as a moneyline.
+   */
+  line: number | null;
   /** Restrict to one book/provider when set. */
   providerKey?: string | undefined;
 }
@@ -968,9 +974,11 @@ export interface EventRepository {
   listByName(eventName: string, within?: EventNameBounds): Promise<EventRow[]>;
   /**
    * Returns all events whose event_date is on or before the given snapshotAt timestamp.
-   * Used by the ingestor to identify started events for closing line detection.
+   * Used by the ingestor to find games whose final it still has to ask for.
+   * With `sinceDate` (YYYY-MM-DD), older events are left out. Every event in the range
+   * comes back, also past the database's 1,000-row reply limit. (WORK-2026122722)
    */
-  listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]>;
+  listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]>;
 }
 
 export interface EventParticipantUpsertInput {

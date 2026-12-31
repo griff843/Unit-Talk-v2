@@ -62,10 +62,37 @@ export function readOutcomeAtValue(
   actualValue: number,
 ): GradedOutcome | null {
   if (!Number.isFinite(actualValue)) return null;
-  if (marketKey === MONEYLINE_RESULT_MARKET_KEY) return readMoneylineOutcome(actualValue);
+  // The same endings name the result of part of a game: `1h_moneyline_win`.
+  if (marketKey.endsWith('_moneyline_win')) return readMoneylineOutcome(actualValue);
+  if (YES_NO_RESULT_MARKET_KEYS.has(marketKey)) return readYesNoOutcome(actualValue, pick.line, pick.selection);
   if (pick.line === null || !Number.isFinite(pick.line)) return null;
-  if (marketKey === SPREAD_RESULT_MARKET_KEY) return readSpreadOutcome(actualValue, pick.line);
+  if (marketKey.endsWith('_spread_margin')) return readSpreadOutcome(actualValue, pick.line);
   return readTotalOutcome(actualValue, pick.line, pick.selection);
+}
+
+/** Did the player get one? SGO answers 1 or 0, so there is no number to beat. */
+export const YES_NO_RESULT_MARKET_KEYS: ReadonlySet<string> = new Set([
+  'doubleDouble-all-game-yn',
+  'tripleDouble-all-game-yn',
+]);
+
+/**
+ * A pick says Yes or No, or Over or Under 0.5, which is the same bet. Any other line, or a
+ * selection that says neither, is null.
+ */
+export function readYesNoOutcome(
+  actualValue: number,
+  line: number | null,
+  selection: string,
+): GradedOutcome | null {
+  if ((actualValue !== 0 && actualValue !== 1) || (line !== null && line !== 0.5)) return null;
+  const yes = /\byes\b/i.test(selection);
+  const no = /\bno\b/i.test(selection);
+  const side = inferSelectionSide(selection);
+  if (yes && no) return null;
+  const pickedYes = yes || no ? yes : side === null ? null : side === 'over';
+  if (pickedYes === null || ((yes || no) && side !== null)) return null;
+  return pickedYes === (actualValue === 1) ? 'win' : 'loss';
 }
 
 function inferSelectionSide(selection: string) {

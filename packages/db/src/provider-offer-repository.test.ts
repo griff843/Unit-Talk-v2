@@ -21,7 +21,7 @@ import type {
 type ProviderOfferRepositoryHarness = {
   client: {
     from(table: string): {
-      select(): never;
+      select(): unknown;
       upsert(
         rows: Array<Record<string, unknown>>,
         options: Record<string, unknown>,
@@ -111,6 +111,12 @@ type CycleStatusHarness = {
   upsertCycleStatus(input: ProviderCycleStatusUpsertInput): Promise<Record<string, unknown>>;
 };
 
+/** The writer's check for newer current prices, finding none. */
+function noNewerCurrentOffers() {
+  const query = { eq: () => query, in: () => query, gt: () => query, order: () => query, range: async () => ({ data: [], error: null }) };
+  return query;
+}
+
 test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to preserve first-write flags', async () => {
   const historyUpsertCalls: Array<{
     rows: Array<Record<string, unknown>>;
@@ -140,9 +146,7 @@ test('DatabaseProviderOfferRepository.upsertBatch uses ignoreDuplicates to prese
 
       assert.equal(table, 'provider_offer_current');
       return {
-        select() {
-          throw new Error('provider_offer_current select should not be called in upsertBatch');
-        },
+        select: noNewerCurrentOffers,
         async upsert(rows: Array<Record<string, unknown>>, options: Record<string, unknown>) {
           currentUpsertCalls.push({ rows, options });
           return {
@@ -231,7 +235,8 @@ test('WORK-2026121527: the counts come from the history save, 500 rows at a time
       from(table: string) {
         return {
           select() {
-            throw new Error('no row is read before it is saved');
+            if (table === 'provider_offer_current') return noNewerCurrentOffers();
+            throw new Error('no history row is read before it is saved');
           },
           async upsert(rows: Array<Record<string, unknown>>) {
             if (table !== 'provider_offer_history') return { error: null, count: null };
@@ -819,14 +824,38 @@ test('upsertBatch leaves a row out of history but still updates its current offe
     .map((row) => row['provider_market_key']);
   assert.deepEqual(written('provider_offer_history'), ['a']);
   assert.deepEqual(written('provider_offer_current'), ['a', 'b']);
-  // The count covers only the rows it sent to history, and no row is read first.
-  assert.deepEqual(calls.map((call) => call.steps.map(([name]) => name)), [['upsert'], ['upsert']]);
+  // The count covers only the rows it sent to history, and no history row is read first. One
+  // request looks for current prices newer than this batch.
+  assert.deepEqual(calls.map((call) => [call.table, call.steps[0]?.[0]]), [
+    ['provider_offer_history', 'upsert'], ['provider_offer_current', 'select'], ['provider_offer_current', 'upsert'],
+  ]);
+});
+
+test('WORK-2026122845: a row older than the current price is saved to history only', async () => {
+  const stored = (market: string, snapshotAt: string) => ({ identity_key: `sgo:e1:${market}::fanduel`, snapshot_at: snapshotAt });
+  const { repository, calls, step } = recordingRepository((call) => (step(call, 'select').length === 0 ? [] : [
+    // Postgres writes the same moment differently, so times are compared, not text.
+    stored('newer', '2026-12-15T12:05:00+00:00'), stored('same', '2026-12-15T12:00:00+00:00'),
+  ]));
+  const result = await repository.upsertBatch([thinOffer('newer'), thinOffer('same'), thinOffer('first-seen')]);
+  assert.equal(result.historyCount, 3);
+  const [check, write] = calls.filter((call) => call.table === 'provider_offer_current');
+  assert.deepEqual([step(check!, 'eq'), step(check!, 'in'), step(check!, 'gt')], [
+    [['provider_key', 'sgo']], [['provider_event_id', ['e1']]], [['snapshot_at', '2026-12-15T12:00:00.000Z']],
+  ]);
+  assert.deepEqual((step(write!, 'upsert')[0]![0] as Array<Record<string, unknown>>).map((row) => row['provider_market_key']), ['same', 'first-seen']);
+});
+
+test('WORK-2026122845: a failed check stops the current prices from being written', async () => {
+  const { repository, calls } = recordingRepository(() => null, { message: 'timeout' });
+  await assert.rejects(repository.upsertBatch([thinOffer('a')], { saveToHistory: () => false }), /Failed to check for newer current offers: timeout/);
+  assert.deepEqual(calls.map((call) => call.steps[0]?.[0]), ['select']);
 });
 
 test('upsertBatch reads and writes no history when every row is left out', async () => {
   const { repository, calls } = recordingRepository(() => []);
   assert.equal((await repository.upsertBatch([thinOffer('a')], { saveToHistory: () => false })).historyCount, 0);
-  assert.deepEqual(calls.map((call) => call.table), ['provider_offer_current']);
+  assert.deepEqual(calls.map((call) => call.table), ['provider_offer_current', 'provider_offer_current']);
 });
 
 test('listSavedOffers reads past the 1000-row limit, within the window and the events asked for', async () => {

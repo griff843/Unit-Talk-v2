@@ -1,6 +1,7 @@
 import type { CatalogData } from './catalog';
-import type { EventOffersState } from './api-client';
+import type { BrowseSearchResult, EventOffersState } from './api-client';
 export { mapOfferToFormMarketType, resolveOfferMarketTypeId } from './offer-market';
+import { formatTimeInEST } from './betting-utils';
 import { exactPlayerStat } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
@@ -42,6 +43,22 @@ export function easternDateIso(now: Date): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+/**
+ * Who a search result belongs to: a player's team, or a team's opponent. The game and its start
+ * time are shown once, on their own line. The API's `contextLabel` is not used here because it
+ * formats the game's date as a time, so every game read "12:00 AM".
+ */
+export function describeSearchResultContext(result: BrowseSearchResult): string | null {
+  if (result.resultType === 'player') return result.teamName ?? 'Team not listed';
+  if (result.resultType !== 'team') return null;
+  const isTeam = (team: BrowseSearchResult['matchup']['teams'][number]) =>
+    team.teamId === result.participantId || team.participantId === result.participantId;
+  const opponent = result.matchup.teams.some(isTeam)
+    ? result.matchup.teams.find((team) => !isTeam(team))
+    : undefined;
+  return opponent ? `vs ${opponent.displayName}` : null;
+}
+
 export interface SubmissionContext {
   submissionMode?: 'live-offer' | 'manual';
   eventId?: string | null;
@@ -78,7 +95,8 @@ export function getStatTypesForSport(
   sportId: string,
 ): string[] {
   const sport = catalog.sports.find((s) => s.id === sportId);
-  return sport?.statTypes ?? [];
+  // The database still lists plain "Tackles" for the NFL, which doesn't say solo or combined.
+  return (sport?.statTypes ?? []).filter((stat) => sportId !== 'NFL' || stat !== 'Tackles');
 }
 
 /**
@@ -183,6 +201,8 @@ export function inferStatTypeFromMarketTypeId(
   if (marketKey.includes('hits allowed') || marketKey.includes('hits_allowed')) {
     return 'Hits Allowed';
   }
+  if (marketKey.includes('double_double')) return 'Double-Double';
+  if (marketKey.includes('triple_double')) return 'Triple-Double';
   if (
     marketKey.includes('singles') ||
     marketKey.includes('batter_singles') ||
@@ -517,6 +537,9 @@ const NBA_WNBA_BASKETBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   'minutes played': 'player_minutes_ou',
   'plus minus': 'player_plus_minus_ou',
   'plus/minus': 'player_plus_minus_ou',
+  // Over 0.5 is Yes, under 0.5 is No.
+  'double-double': 'player_double_double',
+  'triple-double': 'player_triple_double',
 };
 
 const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
@@ -532,11 +555,14 @@ const COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   interceptions: 'player.interceptions',
 };
 
-// Tackles and Sacks exist as stat_types for NFL only; player_sacks_ou is available
-// for NFL only.
+// player_sacks_ou is available for NFL only. Plain "Tackles" is still read from forms already
+// open, but no longer offered: it doesn't say solo or combined, so it settles by hand.
 const NFL_STAT_TYPE_MARKET_KEYS: Record<string, string> = {
   ...COLLEGE_FOOTBALL_STAT_TYPE_MARKET_KEYS,
   tackles: 'player.tackles',
+  'solo tackles': 'player.solo_tackles',
+  'assisted tackles': 'player.assisted_tackles',
+  'tackles + assists': 'player.tackles_assists',
   sacks: 'player_sacks_ou',
 };
 
@@ -1055,6 +1081,21 @@ export interface OffersStateNotice {
   lastObservedAt: string | null;
 }
 
+/** When a price was seen, in Eastern time like the form's dates. The day is left out when it is today. */
+export function formatObservedAt(isoString: string, now = new Date()): string {
+  const observedAt = new Date(isoString);
+  const time = `${formatTimeInEST(observedAt)} ET`;
+  if (easternDateIso(observedAt) === easternDateIso(now)) return time;
+  const day = observedAt.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+  return `${day}, ${time}`;
+}
+
+/** The status badge while a game's prices have not been read, which is not the same as having none. */
+export function describeUnreadOffers(gameChosen: boolean, failed: boolean): string {
+  if (!gameChosen) return 'Choose a game for live offers';
+  return failed ? 'Offers didn’t load' : 'Loading offers';
+}
+
 /**
  * WORK-2026110705: turn the API's offers freshness state into something the user
  * can see. Stale and empty are different facts and must not collapse into the
@@ -1071,7 +1112,7 @@ export function describeOffersState(state: EventOffersState | null | undefined):
       : null;
   if (state.status === 'stale') {
     const when = lastObservedAt
-      ? new Date(lastObservedAt).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+      ? formatObservedAt(lastObservedAt)
       : 'unknown time';
     return { tone: 'stale', label: `Stale offers — last observed ${when}`, lastObservedAt };
   }

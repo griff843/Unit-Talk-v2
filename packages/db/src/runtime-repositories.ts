@@ -2273,6 +2273,9 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
           (o.sport_key ?? null) === criteria.sportKey &&
           o.provider_event_id === criteria.providerEventId &&
           (o.provider_participant_id ?? null) === criteria.providerParticipantId &&
+          (o.line ?? null) === criteria.line &&
+          o.over_odds !== null &&
+          o.under_odds !== null &&
           (criteria.providerKey ? o.provider_key === criteria.providerKey : true),
       )
       .sort((left, right) =>
@@ -2691,6 +2694,44 @@ function resolveEventUpsertStatus(
   return incomingStatus;
 }
 
+/**
+ * A live reply collected before the one already saved (WORK-2026122844). Its start, name and
+ * details are out of date. A backfill asks again about past games, so it is never refused.
+ */
+function isOlderLiveReply(
+  stored: unknown,
+  incoming: Record<string, unknown>,
+): boolean {
+  const saved = (stored ?? {}) as Record<string, unknown>;
+  return (
+    saved['ingestionMode'] === 'live' &&
+    incoming['ingestionMode'] === 'live' &&
+    saved['providerKey'] === incoming['providerKey'] &&
+    Date.parse(String(incoming['ingestedAt'])) <
+      Date.parse(String(saved['ingestedAt']))
+  );
+}
+
+/**
+ * What an upsert saves over a game's row, or null to leave the row alone. An older live reply
+ * can still report the final, which no later reply takes back.
+ */
+function eventUpdateFor(existing: EventRow, input: EventUpsertInput) {
+  const status = resolveEventUpsertStatus(existing.status, input.status);
+  if (isOlderLiveReply(existing.metadata, input.metadata)) {
+    return status === 'completed' && existing.status !== 'completed'
+      ? { status }
+      : null;
+  }
+  return {
+    sport_id: input.sportId,
+    event_name: input.eventName,
+    event_date: input.eventDate,
+    metadata: toJsonObject(input.metadata),
+    status,
+  };
+}
+
 export class InMemoryEventRepository implements EventRepository {
   private readonly events = new Map<string, EventRow>();
 
@@ -2710,18 +2751,25 @@ export class InMemoryEventRepository implements EventRepository {
       (row) => row.external_id === input.externalId,
     );
     const now = new Date().toISOString();
+    if (existing) {
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      const updated = { ...existing, ...changes, updated_at: now } as EventRow;
+      this.events.set(updated.id, updated);
+      return updated;
+    }
     const record: EventRow = {
-      id: existing?.id ?? crypto.randomUUID(),
+      id: crypto.randomUUID(),
       sport_id: input.sportId,
       event_name: input.eventName,
       event_date: input.eventDate,
       external_id: input.externalId,
-      status: resolveEventUpsertStatus(existing?.status, input.status),
+      status: input.status,
       metadata: JSON.parse(JSON.stringify(input.metadata)) as Record<
         string,
         unknown
       >,
-      created_at: existing?.created_at ?? now,
+      created_at: now,
       updated_at: now,
     };
 
@@ -2773,10 +2821,12 @@ export class InMemoryEventRepository implements EventRepository {
     );
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
     return Array.from(this.events.values()).filter(
-      (row) => row.event_date <= snapshotDate,
+      (row) =>
+        row.event_date <= snapshotDate &&
+        (sinceDate === undefined || row.event_date >= sinceDate),
     );
   }
 }
@@ -6242,7 +6292,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     const rows = deduped.map((offer) =>
       mapProviderOfferInsertToHistoryRow(offer),
     );
-    const currentRows = buildProviderOfferCurrentRows(rows);
+    const builtCurrentRows = buildProviderOfferCurrentRows(rows);
     const historyRows = rows.filter((row) => savedKeys.has(row.idempotency_key));
 
     // WORK-2026121527: the save itself reports how many rows were new. Reading the stored
@@ -6273,6 +6323,7 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       insertedCount += count;
     }
 
+    const currentRows = await this.withoutOlderThanCurrent(builtCurrentRows);
     for (let i = 0; i < currentRows.length; i += UPSERT_CHUNK_SIZE) {
       const chunk = currentRows.slice(i, i + UPSERT_CHUNK_SIZE);
       const { error } = await (fromUntyped(
@@ -6298,6 +6349,51 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       totalProcessed: rows.length,
       historyCount: historyRows.length,
     };
+  }
+
+  /**
+   * Leaves out rows older than the current price they would replace, such as those of a late
+   * reply. It asks only for current prices newer than the batch, so a normal poll gets an empty
+   * answer. This is a check before the write, not a lock: two writers saving the same game at
+   * the same moment can still pass each other. (WORK-2026122845)
+   */
+  private async withoutOlderThanCurrent(
+    rows: ReturnType<typeof buildProviderOfferCurrentRows>,
+  ): Promise<ReturnType<typeof buildProviderOfferCurrentRows>> {
+    const newerThan = new Map<string, number>();
+    for (const providerKey of new Set(rows.map((row) => row.provider_key))) {
+      const own = rows.filter((row) => row.provider_key === providerKey);
+      const oldest = new Date(
+        own.reduce((least, row) => Math.min(least, Date.parse(row.snapshot_at)), Infinity),
+      ).toISOString();
+      const events = [...new Set(own.map((row) => row.provider_event_id))];
+      for (let i = 0; i < events.length; i += 100) {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+            .select('identity_key, snapshot_at')
+            .eq('provider_key', providerKey)
+            .in('provider_event_id', events.slice(i, i + 100))
+            .gt('snapshot_at', oldest)
+            // Newest first, so the snapshot index answers it. By identity_key alone, Postgres
+            // reads the whole table (10 s on production's size).
+            .order('snapshot_at', { ascending: false })
+            .order('identity_key', { ascending: true })
+            .range(from, from + 999) as unknown as Promise<{
+            data: Array<{ identity_key: string; snapshot_at: string }> | null;
+            error: { message: string } | null;
+          }>);
+          if (error) {
+            throw new Error(`Failed to check for newer current offers: ${error.message}`);
+          }
+          const page = data ?? [];
+          for (const row of page) newerThan.set(row.identity_key, Date.parse(row.snapshot_at));
+          if (page.length < 1000) break;
+        }
+      }
+    }
+    return rows.filter(
+      (row) => Date.parse(row.snapshot_at) >= (newerThan.get(row.identity_key) ?? -Infinity),
+    );
   }
 
   async getLatestMergedCycleStatus(
@@ -6647,6 +6743,10 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       .eq('provider_market_key', criteria.providerMarketKey)
       .eq('sport_key', criteria.sportKey)
       .eq('provider_event_id', criteria.providerEventId)
+      // A collection stores every book at one instant, and some quote one side
+      // only. Without both sides there is no fair price to work out.
+      .not('over_odds', 'is', null)
+      .not('under_odds', 'is', null)
       .order('snapshot_at', { ascending: false })
       .limit(1);
 
@@ -6654,6 +6754,11 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
       criteria.providerParticipantId === null
         ? query.is('provider_participant_id', null)
         : query.eq('provider_participant_id', criteria.providerParticipantId);
+
+    query =
+      criteria.line === null
+        ? query.is('line', null)
+        : query.eq('line', criteria.line);
 
     if (criteria.providerKey) {
       query = query.eq('provider_key', criteria.providerKey);
@@ -7827,6 +7932,8 @@ export class DatabaseParticipantRepository implements ParticipantRepository {
   }
 }
 
+const EVENT_WRITE_ATTEMPTS = 5;
+
 export class DatabaseEventRepository implements EventRepository {
   private readonly client: UnitTalkSupabaseClient;
 
@@ -7835,31 +7942,42 @@ export class DatabaseEventRepository implements EventRepository {
   }
 
   async upsertByExternalId(input: EventUpsertInput): Promise<EventRow> {
-    const existing = await this.findByExternalId(input.externalId);
-    if (existing) {
-      const { data, error } = await this.client
+    for (let attempt = 0; attempt < EVENT_WRITE_ATTEMPTS; attempt += 1) {
+      const read = await this.client
         .from('events')
-        .update({
-          sport_id: input.sportId,
-          event_name: input.eventName,
-          event_date: input.eventDate,
-          metadata: toJsonObject(input.metadata),
-          status: resolveEventUpsertStatus(existing.status, input.status),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-        .select()
-        .single();
-
-      if (error || !data) {
+        .select('*,xmin')
+        .eq('external_id', input.externalId)
+        .maybeSingle();
+      if (read.error) {
         throw new Error(
-          `Failed to update event: ${error?.message ?? 'unknown error'}`,
+          `Failed to load event by external_id: ${read.error.message}`,
         );
       }
-
-      return data;
+      if (!read.data) return this.insertEvent(input);
+      const { xmin, ...existing } = read.data as unknown as EventRow & {
+        xmin: string;
+      };
+      const changes = eventUpdateFor(existing, input);
+      if (!changes) return existing;
+      // Saved only over the version that was read, so a write delayed on its way to the
+      // database can't land on top of a newer one.
+      const { data, error } = await this.client
+        .from('events')
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq('id', existing.id)
+        .eq('xmin', xmin)
+        .select();
+      if (error) {
+        throw new Error(`Failed to update event: ${error.message}`);
+      }
+      if (data?.[0]) return data[0];
     }
+    throw new Error(
+      `Failed to update event: ${input.externalId} kept changing during ${EVENT_WRITE_ATTEMPTS} attempts`,
+    );
+  }
 
+  private async insertEvent(input: EventUpsertInput): Promise<EventRow> {
     const { data, error } = await this.client
       .from('events')
       .insert({
@@ -7954,34 +8072,50 @@ export class DatabaseEventRepository implements EventRepository {
   }
 
   async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
-    let query = this.client
-      .from('events')
-      .select('*')
-      .ilike('event_name', eventName.trim());
-    if (within.sportId) query = query.eq('sport_id', within.sportId);
-    if (within.from) query = query.gte('event_date', within.from);
-    if (within.to) query = query.lte('event_date', within.to);
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to list events by name: ${error.message}`);
+    try {
+      // Paged, or a name with more than 1,000 games would silently lose some of them.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .ilike('event_name', eventName.trim());
+        if (within.sportId) query = query.eq('sport_id', within.sportId);
+        if (within.from) query = query.gte('event_date', within.from);
+        if (within.to) query = query.lte('event_date', within.to);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list events by name: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 
-  async listStartedBySnapshot(snapshotAt: string): Promise<EventRow[]> {
+  async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
     const snapshotDate = snapshotAt.slice(0, 10); // YYYY-MM-DD
-    const { data, error } = await this.client
-      .from('events')
-      .select('*')
-      .lte('event_date', snapshotDate);
-
-    if (error) {
-      throw new Error(`Failed to list started events: ${error.message}`);
+    try {
+      // One reply holds at most 1,000 rows and says nothing when it leaves some out.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .lte('event_date', snapshotDate);
+        if (sinceDate !== undefined) query = query.gte('event_date', sinceDate);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list started events: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 }
 
@@ -8398,11 +8532,20 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
   }
 
   async getEventBrowse(eventId: string): Promise<EventBrowseResult | null> {
-    const { data: event, error: eventError } = await this.client
-      .from('events')
-      .select('id,event_name,event_date,status,sport_id,external_id,metadata')
-      .eq('id', eventId)
-      .maybeSingle();
+    const [
+      { data: event, error: eventError },
+      { data: eventParticipants, error: eventParticipantsError },
+    ] = await Promise.all([
+      this.client
+        .from('events')
+        .select('id,event_name,event_date,status,sport_id,external_id,metadata')
+        .eq('id', eventId)
+        .maybeSingle(),
+      this.client
+        .from('event_participants')
+        .select('event_id,participant_id,role')
+        .eq('event_id', eventId),
+    ]);
 
     if (eventError)
       throw new Error(`Failed to load event browse: ${eventError.message}`);
@@ -8410,11 +8553,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       return null;
     }
 
-    const { data: eventParticipants, error: eventParticipantsError } =
-      await this.client
-        .from('event_participants')
-        .select('event_id,participant_id,role')
-        .eq('event_id', eventId);
     if (eventParticipantsError) {
       throw new Error(
         `Failed to load event browse participants: ${eventParticipantsError.message}`,
@@ -8425,11 +8563,11 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const participantIds = Array.from(
       new Set(eventParticipantRows.map((row) => row.participant_id as string)),
     );
-    const participantMap = await this.loadParticipantsMap(participantIds);
-    const teamMap =
-      await this.loadCanonicalTeamsByParticipantIds(participantIds);
-    const currentAssignments =
-      await this.loadCurrentAssignments(participantIds);
+    const [participantMap, teamMap, currentAssignments] = await Promise.all([
+      this.loadParticipantsMap(participantIds),
+      this.loadCanonicalTeamsByParticipantIds(participantIds),
+      this.loadCurrentAssignments(participantIds),
+    ]);
     const teamNameMap = new Map<string, string>(
       Array.from(teamMap.values()).map((team) => [team.id, team.display_name]),
     );
@@ -9097,6 +9235,26 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     );
   }
 
+  private async loadEntityAliases(
+    providerParticipantIds: string[],
+  ): Promise<ProviderEntityAliasRow[]> {
+    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
+    const entityAliasRows: ProviderEntityAliasRow[] = [];
+    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
+      const { data: entityAliases, error: entityAliasesError } =
+        await this.fromUntyped('provider_entity_aliases')
+          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
+          .in('provider_entity_key', chunk);
+      if (entityAliasesError) {
+        throw new Error(
+          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
+        );
+      }
+      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
+    }
+    return entityAliasRows;
+  }
+
   private async loadEventOffers(
     providerEventId: string | null,
     participants: EventParticipantBrowseResult[],
@@ -9130,40 +9288,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const providerMarketKeys = Array.from(
       new Set(offers.map((row) => row.provider_market_key as string)),
     );
-    const { data: marketAliases, error: marketAliasesError } =
-      await this.fromUntyped('provider_market_aliases')
-        .select(
-          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
-        )
-        .in('provider_market_key', providerMarketKeys);
-    if (marketAliasesError) {
-      throw new Error(
-        `Failed to load market aliases: ${marketAliasesError.message}`,
-      );
-    }
-
-    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
-    const marketTypeIds = Array.from(
-      new Set(
-        marketAliasRows
-          .map((row) => row.market_type_id)
-          .filter(
-            (value): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-      ),
-    );
-    const { data: marketTypes, error: marketTypesError } =
-      await this.fromUntyped('market_types')
-        .select('id,display_name')
-        .in('id', marketTypeIds);
-    if (marketTypesError) {
-      throw new Error(
-        `Failed to load market types: ${marketTypesError.message}`,
-      );
-    }
-    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
-
     const providerParticipantIds = Array.from(
       new Set(
         offers
@@ -9171,21 +9295,6 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           .filter((value): value is string => Boolean(value)),
       ),
     );
-    // Every page of an event is read, so its feed ids may not fit one request URL (WORK-2026122507).
-    const entityAliasRows: ProviderEntityAliasRow[] = [];
-    for (const chunk of chunkForUrl(providerParticipantIds, urlListBytes, CURRENT_OFFER_ALIAS_CHUNK)) {
-      const { data: entityAliases, error: entityAliasesError } =
-        await this.fromUntyped('provider_entity_aliases')
-          .select('provider,entity_kind,provider_entity_key,team_id,player_id,participant_id')
-          .in('provider_entity_key', chunk);
-      if (entityAliasesError) {
-        throw new Error(
-          `Failed to load entity aliases: ${entityAliasesError.message}${urlChunkNote(chunk, urlListBytes)}`,
-        );
-      }
-      entityAliasRows.push(...((entityAliases ?? []) as ProviderEntityAliasRow[]));
-    }
-
     const bookAliasKeys = Array.from(
       new Set(
         offers
@@ -9204,10 +9313,39 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: bookAliases, error: bookAliasesError } =
-      await this.fromUntyped('provider_book_aliases')
+    // Each of these reads depends only on the prices, so none waits for another.
+    const [
+      { data: marketAliases, error: marketAliasesError },
+      { data: bookAliases, error: bookAliasesError },
+      entityAliasRows,
+    ] = await Promise.all([
+      this.fromUntyped('provider_market_aliases')
+        .select(
+          'provider,provider_market_key,provider_display_name,market_type_id,sport_id',
+        )
+        .in('provider_market_key', providerMarketKeys),
+      this.fromUntyped('provider_book_aliases')
         .select('provider,provider_book_key,sportsbook_id')
-        .in('provider_book_key', bookAliasKeys);
+        .in('provider_book_key', bookAliasKeys),
+      this.loadEntityAliases(providerParticipantIds),
+    ]);
+    if (marketAliasesError) {
+      throw new Error(
+        `Failed to load market aliases: ${marketAliasesError.message}`,
+      );
+    }
+
+    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
+    const marketTypeIds = Array.from(
+      new Set(
+        marketAliasRows
+          .map((row) => row.market_type_id)
+          .filter(
+            (value): value is string =>
+              typeof value === 'string' && value.length > 0,
+          ),
+      ),
+    );
     if (bookAliasesError) {
       throw new Error(
         `Failed to load book aliases: ${bookAliasesError.message}`,
@@ -9225,10 +9363,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    const { data: sportsbooks, error: sportsbooksError } = await this.client
-      .from('sportsbooks')
-      .select('id,display_name')
-      .in('id', sportsbookIds);
+    const [
+      { data: marketTypes, error: marketTypesError },
+      { data: sportsbooks, error: sportsbooksError },
+    ] = await Promise.all([
+      this.fromUntyped('market_types')
+        .select('id,display_name')
+        .in('id', marketTypeIds),
+      this.client
+        .from('sportsbooks')
+        .select('id,display_name')
+        .in('id', sportsbookIds),
+    ]);
+    if (marketTypesError) {
+      throw new Error(
+        `Failed to load market types: ${marketTypesError.message}`,
+      );
+    }
+    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
     if (sportsbooksError) {
       throw new Error(
         `Failed to load sportsbooks: ${sportsbooksError.message}`,
@@ -9462,15 +9614,50 @@ const CURRENT_OFFER_PAGE_LIMIT = 1000;
 /** One NBA game holds about 1,000 player prices; this bounds a single event's read. */
 const CURRENT_OFFER_MAX_PAGES = 10;
 const CURRENT_OFFER_ALIAS_CHUNK = 100;
+/**
+ * How far a price may fall behind the newest one of its game and kind. A collection gives every
+ * price it saves one time, so a price that falls behind was not in the later replies: the book
+ * withdrew it. A poll takes about 10 minutes. This allows for one poll that skipped the price
+ * and one that is still being saved.
+ */
+const LEFT_BEHIND_MS = 25 * 60 * 1000;
+
+/**
+ * If collection stops, every price ages together and none is dropped here. At peak hours the
+ * ingestor may ask for Pinnacle's game lines alone (UNIT_TALK_INGESTOR_PINNACLE_ONLY_PEAK), and
+ * a consensus price (no book) comes with every reply. A newer one of either says nothing about
+ * the other books, so those are judged only against each other.
+ */
+function withoutLeftBehind(rows: CurrentOfferRow[]): CurrentOfferRow[] {
+  const isInEveryPoll = (row: CurrentOfferRow) =>
+    row.bookmaker_key === 'pinnacle' || row.bookmaker_key === null;
+  let newest = Number.NEGATIVE_INFINITY;
+  let newestOfOthers = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
+    const at = Date.parse(row.snapshot_at);
+    if (at > newest) newest = at;
+    if (!isInEveryPoll(row) && at > newestOfOthers) newestOfOthers = at;
+  }
+  return rows.filter(
+    (row) =>
+      (isInEveryPoll(row) ? newest : newestOfOthers) - Date.parse(row.snapshot_at) <= LEFT_BEHIND_MS,
+  );
+}
 
 /**
  * Every current offer of one event, a page at a time. Pages follow the primary key,
  * so a price refreshed during the read can neither move between pages nor repeat.
+ *
+ * `provider_event_id` has no index, so filtering on it alone reads the whole table for
+ * every page. The key starts with provider and event (buildProviderOfferCurrentIdentityKey),
+ * so a `keyPrefix` finds the same rows through the primary key. Every market key sorts before
+ * `zzz`, in byte order and in the database's collation.
  */
 async function readCurrentEventOfferPages(
   client: UnitTalkSupabaseClient,
   providerEventId: string,
   kind: 'game-level' | 'player-prop',
+  keyPrefix: string | null,
 ): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
   const rows: CurrentOfferRow[] = [];
   let after: string | null = null;
@@ -9481,11 +9668,13 @@ async function readCurrentEventOfferPages(
       .from('provider_offer_current')
       .select('*')
       .eq('provider_event_id', providerEventId);
+    if (keyPrefix !== null) query = query.lt('identity_key', `${keyPrefix}zzz`);
+    if (after !== null) query = query.gt('identity_key', after);
+    else if (keyPrefix !== null) query = query.gte('identity_key', keyPrefix);
     query =
       kind === 'game-level'
         ? query.is('provider_participant_id', null)
         : query.not('provider_participant_id', 'is', null);
-    if (after !== null) query = query.gt('identity_key', after);
     const { data, error } = await query
       .order('identity_key', { ascending: true })
       .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
@@ -9507,10 +9696,16 @@ export async function fetchCurrentEventOffers(
   providerEventId: string,
   recentSince: string,
 ): Promise<{ rows: CurrentOfferRow[]; state: EventOffersState }> {
-  const [gameLevel, playerProps] = await Promise.all([
-    readCurrentEventOfferPages(client, providerEventId, 'game-level'),
-    readCurrentEventOfferPages(client, providerEventId, 'player-prop'),
-  ]);
+  const readBoth = (keyPrefix: string | null) =>
+    Promise.all([
+      readCurrentEventOfferPages(client, providerEventId, 'game-level', keyPrefix),
+      readCurrentEventOfferPages(client, providerEventId, 'player-prop', keyPrefix),
+    ]);
+  let [gameLevel, playerProps] = await readBoth(`sgo:${providerEventId}:`);
+  // An event belongs to one provider. With no SGO price, look for another provider's.
+  if (gameLevel.rows.length === 0 && playerProps.rows.length === 0) {
+    [gameLevel, playerProps] = await readBoth(null);
+  }
 
   // Pages arrive in key order; callers get the newest offers first.
   const byNewest = (left: CurrentOfferRow, right: CurrentOfferRow) =>
@@ -9522,7 +9717,10 @@ export async function fetchCurrentEventOffers(
       .filter((value): value is string => value !== null)
       .sort()
       .at(-1) ?? null;
-  const fresh = all.filter(
+  const fresh = [
+    ...withoutLeftBehind(gameLevel.rows),
+    ...withoutLeftBehind(playerProps.rows),
+  ].filter(
     (row) =>
       typeof row.snapshot_at === 'string' &&
       Date.parse(row.snapshot_at) >= Date.parse(recentSince),
@@ -12025,6 +12223,7 @@ function normalizeSearchText(value: string): string {
  * Every string a team row can honestly be found by. `external_id` carries the
  * city ("MILWAUKEE_BUCKS_NBA") that `display_name` omits, and
  * `metadata.abbreviation` carries the three-letter code an operator may type.
+ * `metadata.institutionName` is a college's full name ("University of Connecticut" for "UConn").
  */
 function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   const values: string[] = [];
@@ -12032,8 +12231,10 @@ function teamSearchHaystacks(row: Record<string, unknown>): string[] {
   if (typeof row.external_id === 'string') values.push(normalizeSearchText(row.external_id));
   const metadata = row.metadata;
   if (typeof metadata === 'object' && metadata !== null) {
-    const abbreviation = (metadata as Record<string, unknown>)['abbreviation'];
-    if (typeof abbreviation === 'string') values.push(normalizeSearchText(abbreviation));
+    for (const key of ['abbreviation', 'institutionName']) {
+      const value = (metadata as Record<string, unknown>)[key];
+      if (typeof value === 'string') values.push(normalizeSearchText(value));
+    }
   }
   return values.filter((value) => value.length > 0);
 }
@@ -12160,6 +12361,7 @@ type UntypedQueryBuilder = PromiseLike<UntypedQueryResult> & {
   ): UntypedQueryBuilder;
   update(values: Record<string, unknown>): UntypedQueryBuilder;
   eq(column: string, value: unknown): UntypedQueryBuilder;
+  gt(column: string, value: unknown): UntypedQueryBuilder;
   gte(column: string, value: unknown): UntypedQueryBuilder;
   lte(column: string, value: unknown): UntypedQueryBuilder;
   lt(column: string, value: unknown): UntypedQueryBuilder;

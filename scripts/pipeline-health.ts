@@ -341,7 +341,7 @@ if (sent.length === 0) {
 
 console.log('\n╔══ AUTHORITY BOUNDARY ═══════════════════════════════════════')
 console.log(`  window: receipts since ${receiptWindowStart} (${RECEIPT_AUTHORITY_WINDOW_DAYS}d) — read ${windowReceipts.length} of ${windowReceiptCount ?? 'unknown'}`)
-console.log(`  governed=${receiptAuthority.governed.length} control=${receiptAuthority.control.length} simulated=${receiptAuthority.simulated.length} unrecognized=${receiptAuthority.unrecognized.length}`)
+console.log(`  governed=${receiptAuthority.governed.length} control=${receiptAuthority.control.length} recap=${receiptAuthority.recap.length} simulated=${receiptAuthority.simulated.length} unrecognized=${receiptAuthority.unrecognized.length}`)
 if (!receiptReadComplete) {
   console.log(`  ⛔ receipt read incomplete — ${receiptReadError ?? receiptCountErr?.message ?? 'row count does not match the exact count'}`)
 } else if (receiptAuthority.unrecognized.length > 0) {
@@ -350,7 +350,7 @@ if (!receiptReadComplete) {
     console.log(`    receipt ${r.id.slice(0,8)} at ${r.recorded_at} target=${receiptLogicalTarget(r) ?? 'NONE'} channel=${r.channel ?? 'NULL'}`)
   }
 } else {
-  console.log('  Every receipt in the window is on a governed or control destination: CLEAN')
+  console.log('  Every receipt in the window is on a known destination: CLEAN')
 }
 
 // ── SLO status ────────────────────────────────────────────────────────────
@@ -439,6 +439,7 @@ if (outputJsonPath) {
     receipt_authority_counts: {
       governed: receiptAuthority.governed.length,
       control: receiptAuthority.control.length,
+      recap: receiptAuthority.recap.length,
       simulated: receiptAuthority.simulated.length,
       unrecognized: receiptAuthority.unrecognized.length,
     },

@@ -74,6 +74,7 @@ export interface RecapSummary {
   totalPicks: number;
   windowDescription: string;
   sampleContext: string;
+  /** The best result, which can be a loss: the recap is filed under this pick. Shown only when it won. */
   topPlay: RecapTopPlay;
   picks: RecapPickLine[];
 }
@@ -1156,9 +1157,10 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
             : undefined,
       },
       {
+        // Only a win is a top play. On a day without one, the results below say it all.
         name: 'Top Play',
         value:
-          summary.topPlay.result === 'void'
+          summary.topPlay.result !== 'win'
             ? undefined
             : [
                 `**${summary.topPlay.selection}** (${summary.topPlay.market})`,

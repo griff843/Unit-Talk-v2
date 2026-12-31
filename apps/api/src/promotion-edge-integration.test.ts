@@ -1052,6 +1052,7 @@ test('computeRealEdge returns provenance with method and providerCoverageState',
     confidence: 0.60,
     marketKey: 'player-points-ou',
     selection: 'Over',
+    line: 24.5,
     submittedOdds: -110,
     providerOffers: repos.providerOffers,
     // UTV2-1898: a fully-resolved scope, so these cases still exercise the
@@ -1089,6 +1090,7 @@ test('computeRealEdge: empty marketKey classifies as no-market-key without attem
     confidence: 0.6,
     marketKey: '',
     selection: 'Over',
+    line: 24.5,
     submittedOdds: -110,
     providerOffers: repos.providerOffers,
     // UTV2-1898: a fully-resolved scope, so these cases still exercise the
@@ -1114,6 +1116,7 @@ test('computeRealEdge: moneyline with empty selection classifies as no-participa
     confidence: 0.6,
     marketKey: 'moneyline',
     selection: '   ',
+    line: 24.5,
     submittedOdds: -110,
     providerOffers: repos.providerOffers,
     // UTV2-1898: a fully-resolved scope, so these cases still exercise the
@@ -1143,6 +1146,7 @@ test('computeRealEdge: a thrown exception classifies as computation-error, not a
     confidence: 0.6,
     marketKey: 'player-points-ou',
     selection: 'Over',
+    line: 24.5,
     submittedOdds: -110,
     providerOffers: throwingProviderOffers,
     scope: {
