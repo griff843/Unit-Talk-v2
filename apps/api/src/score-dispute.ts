@@ -108,8 +108,9 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
       const parlay = findParlayRow(history);
       if (parlay) {
         const { byEvent, readBackTo } = await readLog();
-        const changes = await readParlayChanges(parlay, byEvent, readResults);
-        return (asOf = Infinity) => judge(history, parlay.row, changes, readBackTo, asOf);
+        const changesBefore = await readParlayChanges(parlay, byEvent, readResults);
+        return (asOf = Infinity) =>
+          judge(history, parlay.row, changesBefore(asOf), readBackTo, asOf);
       }
       const graded = findGradedRow(history);
       if (!graded) return () => null;
@@ -285,12 +286,15 @@ function findParlayRow(
  * result, so it is left unknown and a person decides. A change that leaves the leg as it was
  * graded, or that touches a ticket another leg lost anyway, stands for the graded result. It is
  * kept because a person may have corrected the ticket since.
+ *
+ * Whether another leg lost anyway can change with a later record, so it is worked out from the
+ * changes recorded before the time asked about.
  */
 async function readParlayChanges(
   { row, legs }: { row: SettlementRecord; legs: readonly GradedLeg[] },
   byEvent: ReadonlyMap<string, ScoreChange[]>,
   readResults: ResultReader,
-): Promise<DisputingChange[]> {
+): Promise<(asOf: number) => DisputingChange[]> {
   const changed = await Promise.all(
     legs.map(async (leg) => {
       const { graded } = leg;
@@ -311,16 +315,19 @@ async function readParlayChanges(
         .map((entry) => ({ ...entry, asGraded: entry.outcome === leg.outcome }));
     }),
   );
-  const lostAnyway = legs.some(
-    (leg, index) => leg.outcome === 'loss' && changed[index]!.every(({ asGraded }) => asGraded),
-  );
-  return changed
-    .flat()
-    .map(({ change, outcome, asGraded }) =>
+  return (asOf) => {
+    const known = changed.map((entries) =>
+      entries.filter(({ change }) => Date.parse(change.recordedAt) < asOf),
+    );
+    const lostAnyway = legs.some(
+      (leg, index) => leg.outcome === 'loss' && known[index]!.every(({ asGraded }) => asGraded),
+    );
+    return known.flat().map(({ change, outcome, asGraded }) =>
       asGraded || lostAnyway
         ? { ...change, outcome: row.result as GradedOutcome, asGraded: true }
         : { ...change, outcome: outcome === 'loss' ? 'loss' : null },
     );
+  };
 }
 
 type ResultReader = (

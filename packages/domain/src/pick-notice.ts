@@ -45,6 +45,8 @@ export function renderPickNotice(kind: string, body: Record<string, unknown>): P
     return { ok: false, reason: `stake_units is ${stake.status}; no profit or loss can be shown` };
   }
   const was = readSettledPickResult(body['was']);
+  // Only sent when the result stays and the price it was paid at does not.
+  const wasOdds = typeof body['wasOdds'] === 'number' ? body['wasOdds'] : null;
   return {
     ok: true,
     embed: buildRecapEmbedData({
@@ -52,8 +54,11 @@ export function renderPickNotice(kind: string, body: Record<string, unknown>): P
       selection,
       result: kind === 'correction' ? 'correction' : result,
       ...(kind === 'correction'
-        ? { correctedResult: result, ...(was ? { previousResult: DISCORD_FAMILIES[was] } : {}) }
+        ? { correctedResult: result, ...(was
+            ? { previousResult: `${DISCORD_FAMILIES[was]}${wasOdds === null ? '' : ` at ${wasOdds > 0 ? '+' : ''}${wasOdds}`}` }
+            : {}) }
         : {}),
+      ...(wasOdds !== null && typeof body['odds'] === 'number' ? { odds: body['odds'] } : {}),
       stakeUnits: stake.stake_units,
       profitLossUnits: settledProfitLossUnits(
         result, stake.stake_units, typeof body['odds'] === 'number' ? body['odds'] : null),

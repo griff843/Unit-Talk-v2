@@ -96,6 +96,10 @@ test('a correction names both results; a cancelled bet reads as a void', () => {
   const field = (name: string) => rendered.embed.fields.find((f) => f.name === name)?.value;
   assert.deepEqual([field('Previous result'), field('Corrected result')], ['Win', 'Loss']);
   assert.match(field('P/L') ?? '', /-2/);
+  const repriced = renderPickNotice('correction', { ...body, stakeUnits: 2, result: 'win', was: 'win', odds: 300, wasOdds: 600 });
+  assert.ok(repriced.ok);
+  const shown = (name: string) => repriced.embed.fields.find((f) => f.name === name)?.value;
+  assert.deepEqual([shown('Previous result'), shown('Corrected result'), shown('Odds'), shown('P/L')], ['Win at +600', 'Win', '+300', '+6.0u']);
   const cancelled = renderPickNotice('result', { ...body, result: 'cancelled' });
   assert.ok(cancelled.ok && cancelled.embed.title.startsWith('Void'));
 });

@@ -460,6 +460,27 @@ test('a leg that changes does not hold a parlay another leg lost', async (t) => 
   assert.equal(judge(), null);
 });
 
+test('a later correction to one lost leg does not change what an earlier recap could know', async (t) => {
+  const w = await world(t);
+  const { a, b, c } = w.games;
+  const { pickId } = await w.submit([w.over(a, 210), w.over(b, 210), w.over(c, 210)]);
+  await w.post(pickId);
+  await w.total(a, 200);
+  await w.total(b, 200);
+  await w.total(c, 220);
+  await w.grade();
+  for (const [game, when] of [[a, '2026-12-21T05:00:00.000Z'], [b, '2026-12-22T05:00:00.000Z']] as const) {
+    clock(when);
+    await w.repos.runs.startRun({
+      runType: SCORE_CHANGED_RUN_TYPE, actor: 'results-resolver',
+      details: { eventId: game.id, changes: [{ marketKey: 'game_total_ou', participantId: null, stored: 200, reported: 220 }] },
+    });
+  }
+  const judge = await openScoreReview(w.repos).forPick(pickId, await w.repos.settlements.listByPick(pickId));
+  assert.equal(judge(Date.parse('2026-12-21T16:00:00.000Z')), null);
+  assert.equal(judge()?.reason, 'score-disputed');
+});
+
 function byHand(result: 'win' | 'loss') {
   return {
     status: 'settled' as const, result, source: 'operator' as const, confidence: 'confirmed' as const,
