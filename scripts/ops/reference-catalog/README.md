@@ -119,11 +119,14 @@ pull records a stop and sends nothing else. Correct the limits, then set
 
 `.github/workflows/roster-load.yml`, started by hand from main. The owner approved one load of NBA,
 NFL, NHL and MLB on 2026-12-25. A recurring load, or another league, needs its own approval.
-College rosters can be read and planned by this tool, but the workflow and `APPROVED_SPORTS` do not
-include them, so a production import refuses them.
+
+Each run covers one choice of `leagues` (`PRODUCTION_LOADS`): the four together, `NCAAF`, or `NCAAB`.
+The college choices start nothing by themselves: ask the owner before every college read or load, with
+the request count from `estimate`. Load a college league only after its teams are in the catalog, or the
+read is spent on a plan that is held. Import and undo need the same choice as their plan run.
 
 1. `plan` reads every roster and our catalog, writes nothing, and prints the report and plan id.
-2. A person checks the report: all four leagues `complete`, a sensible player count for every team,
+2. A person checks the report: every league it names `complete`, a sensible player count for every team,
    nothing held, and sensible changes. It
    lists every transfer and conflict, and counts new players by team. The more-than-10 transfer hold
    is off here because of that list, so read all of it.

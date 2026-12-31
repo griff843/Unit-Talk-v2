@@ -245,17 +245,6 @@ test('branch discipline still fails mismatched prose issue references', () => {
   assert.deepStrictEqual(result.issue_ids, ['UTV2-1172', 'UTV2-999']);
 });
 
-test('session start state cache writes only to ignored local output', () => {
-  const hook = fs.readFileSync(path.join(ROOT, '.claude', 'hooks', 'session-start.sh'), 'utf8');
-
-  assert.match(hook, /SESSION_STATE_DIR="\$ROOT\/\.out\/ops\/session-state"/);
-  assert.match(hook, /STAMP_FILE="\$SESSION_STATE_DIR\/\.state-stamp"/);
-  assert.match(hook, /STATE_FILE="\$SESSION_STATE_DIR\/SYSTEM_STATE\.md"/);
-  assert.doesNotMatch(hook, /STAMP_FILE="\$ROOT\/\.claude\/\.state-stamp"/);
-  assert.doesNotMatch(hook, /STATE_FILE="\$ROOT\/docs\/06_status\/SYSTEM_STATE\.md"/);
-  assert.match(fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8'), /^\.out\/$/m);
-});
-
 test('governance lane authority covers Claude hook orchestration files', () => {
   const manifest = parseYaml(fs.readFileSync(path.join(ROOT, '.lane', 'lanes', 'governance.yml'), 'utf8')) as {
     allowed_path_globs?: unknown;
@@ -3099,85 +3088,6 @@ test('WORK-2026122201: the repository closes lanes without the retired Linear wo
   ));
 });
 
-// WORK-2026092501: Claude Code hands PreToolUse hooks absolute paths. The Tier C guard
-// must classify those, and its manifest bypass must read the worktree the target lives in.
-const TIER_C_GUARD = path.join(ROOT, '.claude', 'hooks', 'tier-c-path-guard.sh');
-
-function runTierCGuard(filePath: string, cwd: string): number | null {
-  const result = spawnSync('bash', [TIER_C_GUARD], {
-    cwd,
-    input: JSON.stringify({ tool_input: { file_path: filePath } }),
-    encoding: 'utf8',
-  });
-  return result.status;
-}
-
-function makeLaneRepo(manifest: Record<string, unknown> | null): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-c-guard-'));
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
-    assert.strictEqual(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
-  };
-  git('init', '-q', '-b', 'claude/work-2099010101-guard');
-  fs.mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
-  if (manifest) {
-    fs.mkdirSync(path.join(dir, 'docs', '06_status', 'lanes'), { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, 'docs', '06_status', 'lanes', `${String(manifest.issue_id)}.json`),
-      JSON.stringify(manifest),
-    );
-  }
-  // A lane worktree always has a commit; without one HEAD has no branch name to read.
-  git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  return dir;
-}
-
-test('tier-c-path-guard classifies an absolute Tier C path, not only a relative one', () => {
-  const dir = makeLaneRepo(null);
-  try {
-    assert.strictEqual(runTierCGuard(path.join(dir, 'supabase', 'migrations', 'x.sql'), os.tmpdir()), 2);
-    assert.strictEqual(runTierCGuard('supabase/migrations/x.sql', dir), 2);
-    assert.strictEqual(runTierCGuard(path.join(dir, 'apps', 'api', 'src', 'server.ts'), os.tmpdir()), 0);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard allows a path outside any git repository', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-c-guard-norepo-'));
-  try {
-    assert.strictEqual(runTierCGuard(path.join(dir, 'supabase', 'migrations', 'x.sql'), os.tmpdir()), 0);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard honours a WORK lane manifest from the target worktree, and only an open one on its branch', () => {
-  const lane = {
-    issue_id: 'WORK-2099010101',
-    status: 'in_progress',
-    branch: 'claude/work-2099010101-guard',
-    file_scope_lock: ['supabase/migrations/x.sql'],
-  };
-  const cases: Array<[Record<string, unknown>, number]> = [
-    [lane, 0],
-    [{ ...lane, status: 'done' }, 2],
-    [{ ...lane, branch: 'claude/work-2099010101-other' }, 2],
-  ];
-  for (const [manifest, expected] of cases) {
-    const dir = makeLaneRepo(manifest);
-    try {
-      assert.strictEqual(
-        runTierCGuard(path.join(dir, 'supabase', 'migrations', 'x.sql'), os.tmpdir()),
-        expected,
-        `manifest ${JSON.stringify(manifest)} must yield exit ${expected}`,
-      );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
-
 // WORK-2026092706: scripts/ci/seed-staging-fixtures.ts deletes every row of
 // system_runs, distribution_outbox and distribution_receipts in the shared staging
 // database. A job that runs it while another such job is mid-proof deletes that
@@ -3558,22 +3468,20 @@ test('DB tripwire: --assert-healthy names unobserved checks beside a healthy ver
 // ---------------------------------------------------------------------------
 // WORK-2026121101 — the guard hooks fail CLOSED.
 //
-// bash-safety-guard.sh, pre-proof-validator.sh and tier-c-path-guard.sh used to
-// parse their payload with `python3 ... || echo ""` and treat an empty result
+// bash-safety-guard.sh used to
+// parse its payload with `python3 ... || echo ""` and treat an empty result
 // as "allow". On Windows `python3` can be the Microsoft Store alias stub (it is
-// on PATH but exits 49), so every guard allowed every call. These tests run
-// each hook for real (bash, node, git) and check that:
+// on PATH but exits 49), so it allowed every call. These tests run
+// the hook for real (bash, node, git) and check that:
 //   - a normal deny still denies and a normal allow still allows;
 //   - a broken interpreter denies: python3, py and python all stubbed to exit
 //     49, and separately node stubbed to exit 49;
-//   - a malformed payload denies;
-//   - drive-letter paths (C:\..., c:/...) are classified, not waved through.
+//   - a malformed payload denies.
 // ---------------------------------------------------------------------------
 
 const HOOKS_DIR = path.join(ROOT, '.claude', 'hooks');
 // Forward slashes: the hooks locate their helpers with `dirname "${BASH_SOURCE[0]}"`.
 const hookPath = (name: string) => path.join(HOOKS_DIR, name).split(path.sep).join('/');
-const posix = (p: string) => p.split(path.sep).join('/');
 
 const DENY = 2;
 const ALLOW = 0;
@@ -3619,7 +3527,6 @@ function runHook(
 }
 
 const bashPayload = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
-const editPayload = (filePath: string) => JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: filePath } });
 
 function makeRepo(): string {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-repo-')));
@@ -3629,16 +3536,7 @@ function makeRepo(): string {
   };
   git('init', '-q', '-b', 'main');
   git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  fs.mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
   return dir;
-}
-
-function stage(repo: string, rel: string, content: string): void {
-  const file = path.join(repo, ...rel.split('/'));
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-  const r = spawnSync('git', ['add', '--', rel], { cwd: repo, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
 }
 
 // ── bash-safety-guard.sh ────────────────────────────────────────────────────
@@ -3662,212 +3560,7 @@ test('bash-safety-guard: a broken node or a malformed payload denies', () => {
   assert.equal(runHook('bash-safety-guard.sh', JSON.stringify({ tool_name: 'Bash' })).status, DENY);
 });
 
-// ── pre-proof-validator.sh ──────────────────────────────────────────────────
 
-test('pre-proof-validator: normal allow (non-git, and a commit with no proof staged)', () => {
-  assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la')).status, ALLOW);
-  const repo = makeRepo();
-  try {
-    stage(repo, 'notes.txt', 'hello\n');
-    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
-    assert.equal(r.status, ALLOW, r.stderr);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('pre-proof-validator: normal deny (a staged proof file that fails validation)', () => {
-  const repo = makeRepo();
-  try {
-    stage(repo, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
-    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`));
-    assert.equal(r.status, DENY, r.stderr);
-    assert.match(r.stderr, /Verification|too small/);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('pre-proof-validator: python3/py/python stubbed to exit 49 denies a commit', () => {
-  const repo = makeRepo();
-  try {
-    stage(repo, 'notes.txt', 'hello\n');
-    const r = runHook('pre-proof-validator.sh', bashPayload(`git -C ${posix(repo)} commit -m x`), {
-      pathPrefix: PYTHON_STUBS,
-    });
-    assert.equal(r.status, DENY, 'with no working Python the commit cannot be checked, so it must be denied');
-    assert.match(r.stderr, /no working Python 3/);
-    // A command that is not git never needed Python, so it stays allowed.
-    assert.equal(runHook('pre-proof-validator.sh', bashPayload('ls -la'), { pathPrefix: PYTHON_STUBS }).status, ALLOW);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('pre-proof-validator: a broken node or a malformed payload denies', () => {
-  assert.equal(runHook('pre-proof-validator.sh', bashPayload('git commit -m x'), { pathPrefix: NODE_STUB }).status, DENY);
-  assert.equal(runHook('pre-proof-validator.sh', '{not json').status, DENY);
-});
-
-test('pre-proof-validator: a wrapped commit on a drive-colon path is detected (and denied as unresolvable)', () => {
-  // `:` was missing from the wrapper-descent token class, so this was read as
-  // "not a commit" and allowed.
-  const r = runHook('pre-proof-validator.sh', bashPayload('bash -c "git -C C:/guard-test-no-such-dir commit -m x"'));
-  assert.equal(r.status, DENY, r.stderr);
-  assert.match(r.stderr, /cannot safely resolve/);
-});
-
-// ── tier-c-path-guard.sh ────────────────────────────────────────────────────
-
-test('tier-c-path-guard: normal deny and normal allow (relative paths)', () => {
-  const repo = makeRepo();
-  try {
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), { cwd: repo }).status, DENY);
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo }).status, ALLOW);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard: drive-letter paths are classified, not waved through', () => {
-  if (process.platform === 'win32') {
-    const repo = makeRepo();
-    try {
-      const native = path.join(repo, 'supabase', 'migrations', '001_x.sql'); // C:\...\001_x.sql
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(native)).status, DENY, 'backslash drive path');
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(posix(native))).status, DENY, 'forward-slash drive path');
-      const lower = native[0].toLowerCase() + native.slice(1).toLowerCase();
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(lower)).status, DENY, 'lower-case drive path');
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'README.md'))).status, ALLOW);
-      // Non-canonical spellings of Tier C files (review finding B1). Windows
-      // resolves each of these to a Tier C file, so each must deny.
-      const root = posix(repo);
-      for (const variant of [
-        `${root}/./supabase/migrations/001_x.sql`,
-        `${root}/docs/../supabase/migrations/001_x.sql`,
-        `${root}//supabase/migrations/001_x.sql`,
-        `${root}/SUPABASE/Migrations/001_x.sql`,
-        `${root}/PACKAGES/DOMAIN/SRC/x.ts`,
-        `${root}/docs/05_operations/DELEGATION_POLICY.MD`,
-        // Review finding B2: device namespace, root-relative, NTFS streams.
-        `\\\\.\\${native}`,
-        `//./${posix(native)}`,
-        posix(native).slice(2), // /Users/.../supabase/migrations/001_x.sql (no drive)
-        `${root}/apps/api/src/auth.ts::$DATA`,
-        `${root}/packages/db/src/database.types.ts::$DATA`,
-      ]) {
-        assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant)).status, DENY, variant);
-      }
-      // Drive-relative: C:supabase/... is relative to that drive's cwd.
-      const driveRelative = `${native[0]}:supabase/migrations/001_x.sql`;
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(driveRelative), { cwd: repo }).status, DENY);
-    } finally {
-      fs.rmSync(repo, { recursive: true, force: true });
-    }
-  } else {
-    // No C: drive here, so the path has no existing ancestor and cannot be
-    // placed in or out of a repository: deny rather than guess.
-    const r = runHook('tier-c-path-guard.sh', editPayload('C:\\Dev\\repo\\supabase\\migrations\\001_x.sql'));
-    assert.equal(r.status, DENY, r.stderr);
-  }
-});
-
-test('tier-c-path-guard: dot segments and repeated slashes in relative paths are collapsed', () => {
-  const repo = makeRepo();
-  try {
-    for (const variant of [
-      './supabase/migrations/001_x.sql',
-      'x/../supabase/migrations/001_x.sql',
-      'supabase//migrations/001_x.sql',
-      'supabase/./migrations/001_x.sql',
-      'docs/../packages/domain/src/x.ts',
-    ]) {
-      assert.equal(runHook('tier-c-path-guard.sh', editPayload(variant), { cwd: repo }).status, DENY, variant);
-    }
-    // Relative paths resolve against the working directory, including from a
-    // subdirectory (review finding B2).
-    fs.mkdirSync(path.join(repo, 'packages'), { recursive: true });
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload('domain/src/x.ts'), { cwd: path.join(repo, 'packages') }).status,
-      DENY,
-      'relative path from a subdirectory',
-    );
-    // A link into a Tier C directory (a pnpm workspace link) is matched as its target.
-    fs.mkdirSync(path.join(repo, 'packages', 'domain', 'src'), { recursive: true });
-    fs.mkdirSync(path.join(repo, 'node_modules', '@unit-talk'), { recursive: true });
-    fs.symlinkSync(path.join(repo, 'packages', 'domain'), path.join(repo, 'node_modules', '@unit-talk', 'domain'), 'junction');
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload('node_modules/@unit-talk/domain/src/x.ts'), { cwd: repo }).status,
-      DENY,
-      'workspace link into packages/domain',
-    );
-    // Climbing out of the repository lands outside any repository: allowed.
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload('../elsewhere/x.sql'), { cwd: repo }).status, ALLOW);
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload('docs/./notes/../README.md'), { cwd: repo }).status,
-      ALLOW,
-    );
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard: a planted or nested .git cannot hide a Tier C path of the outer repository', () => {
-  const repo = makeRepo();
-  try {
-    // A .git file whose gitdir does not exist: git fails below it (review finding B3).
-    fs.mkdirSync(path.join(repo, 'apps', 'api', 'src'), { recursive: true });
-    fs.writeFileSync(path.join(repo, 'apps', '.git'), 'gitdir: nonexistent-dir\n');
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'apps', 'api', 'src', 'auth.ts'))).status, DENY);
-    fs.writeFileSync(path.join(repo, 'supabase', '.git'), 'gitdir: nonexistent-dir\n');
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload(path.join(repo, 'supabase', 'migrations', '001_x.sql'))).status,
-      DENY,
-    );
-    // A valid nested repository: git reports the inner root, but the path is
-    // still Tier C relative to the outer one.
-    const inner = path.join(repo, 'packages', 'domain');
-    fs.mkdirSync(path.join(inner, 'src'), { recursive: true });
-    assert.equal(spawnSync('git', ['init', '-q'], { cwd: inner }).status, 0);
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(inner, 'src', 'x.ts'))).status, DENY);
-    // Control: an ordinary file in a nested repository (a worktree under the
-    // checkout) is not Tier C relative to either root.
-    const nested = path.join(repo, '.out', 'worktrees', 'w');
-    fs.mkdirSync(path.join(nested, 'docs'), { recursive: true });
-    assert.equal(spawnSync('git', ['init', '-q'], { cwd: nested }).status, 0);
-    assert.equal(runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'docs', 'README.md'))).status, ALLOW);
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload(path.join(nested, 'supabase', 'migrations', '001_x.sql'))).status,
-      DENY,
-      'Tier C relative to the nested repository itself',
-    );
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard: python3/py/python stubbed to exit 49 still denies a Tier C write', () => {
-  const repo = makeRepo();
-  try {
-    const r = runHook('tier-c-path-guard.sh', editPayload('supabase/migrations/001_x.sql'), {
-      cwd: repo,
-      pathPrefix: PYTHON_STUBS,
-    });
-    assert.equal(r.status, DENY, 'without Python the manifest check cannot authorise, so the write is denied');
-    assert.equal(
-      runHook('tier-c-path-guard.sh', editPayload('README.md'), { cwd: repo, pathPrefix: PYTHON_STUBS }).status,
-      ALLOW,
-    );
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('tier-c-path-guard: a broken node or a malformed payload denies', () => {
-  assert.equal(runHook('tier-c-path-guard.sh', editPayload('README.md'), { pathPrefix: NODE_STUB }).status, DENY);
-  assert.equal(runHook('tier-c-path-guard.sh', '{not json').status, DENY);
-  assert.equal(runHook('tier-c-path-guard.sh', JSON.stringify({ tool_input: [] })).status, DENY, 'array tool_input');
-});
 
 test.after(() => {
   fs.rmSync(PYTHON_STUBS, { recursive: true, force: true });
@@ -3890,8 +3583,10 @@ const hookSettings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude', 'sett
 const hookEntries = Object.entries(hookSettings.hooks).flatMap(([event, groups]) =>
   groups.flatMap((group) => group.hooks.map((hook) => ({ event, ...hook }))),
 );
-const GUARDS = ['bash-safety-guard.sh', 'pre-proof-validator.sh', 'tier-c-path-guard.sh', 'agent-os-git-guard.mjs'];
-const HOOK_HELPERS = ['hook-input.mjs', 'resolve-python.sh'];
+const GUARDS = ['bash-safety-guard.sh', 'agent-os-git-guard.mjs'];
+const HOOK_HELPERS = ['hook-input.mjs'];
+// Removed with the lane, tier and proof process they enforced.
+const RETIRED_HOOKS = ['tier-c-path-guard.sh', 'pre-proof-validator.sh', 'session-start.sh', 'post-compact-reinjector.sh'];
 const hookScripts = [...new Set(hookEntries.flatMap(({ command }) => command.match(/[\w-]+\.(?:sh|mjs)/gu) ?? []))].sort();
 const hookEntry = (name: string) => {
   const found = hookEntries.filter((entry) => entry.command.includes(name));
@@ -3971,15 +3666,7 @@ test('hooks: each guard gives the same answer from any folder', () => {
     assert.equal(added.status, 0, added.stderr);
     const cases: Record<string, { deny: string; allow: string }> = {
       'bash-safety-guard.sh': { deny: bashPayload('git reset --hard HEAD'), allow: bashPayload('ls -la') },
-      'pre-proof-validator.sh': {
-        deny: bashPayload('git -C /hook-test-no-such-folder commit -m x'),
-        allow: bashPayload('ls -la'),
-      },
       'agent-os-git-guard.mjs': { deny: bashPayload('git push --force origin topic'), allow: bashPayload('git status') },
-      'tier-c-path-guard.sh': {
-        deny: editPayload(path.join(project, 'supabase', 'migrations', 'x.sql')),
-        allow: editPayload(path.join(project, 'README.md')),
-      },
     };
     for (const cwd of [project, subfolder, worktree, unrelated]) {
       for (const name of GUARDS) {
@@ -3996,16 +3683,10 @@ test('hooks: each guard gives the same answer from any folder', () => {
   });
 });
 
-test('hooks: the proof and push guards check the repository of the current folder, not the project', () => {
+test('hooks: the push guard checks the repository of the current folder, not the project', () => {
   withFolders(({ project }) => {
     const other = makeRepo();
     try {
-      const proof = hookEntry('pre-proof-validator.sh').command;
-      const commit = bashPayload('git commit -m x');
-      stage(other, 'docs/06_status/proof/WORK-2099010101/verification.md', 'too small\n');
-      assert.equal(runConfigured(proof, { project, cwd: other, payload: commit }).status, DENY, 'bad proof in the current folder');
-      assert.equal(runConfigured(proof, { project, cwd: project, payload: commit }).status, ALLOW, 'the project itself has none');
-
       const push = hookEntry('agent-os-git-guard.mjs').command;
       const checkout = spawnSync('git', ['checkout', '-q', '-b', 'topic'], { cwd: other, encoding: 'utf8' });
       assert.equal(checkout.status, 0, checkout.stderr);
@@ -4082,7 +3763,7 @@ test('hooks: a guard that cannot run refuses the call, names itself and says wha
       }
       // A missing helper is named too, not only the guard's own script.
       fs.rmSync(path.join(project, '.claude', 'hooks', 'hook-input.mjs'));
-      const helper = runConfigured(hookEntry('tier-c-path-guard.sh').command, { project, cwd: unrelated });
+      const helper = runConfigured(hookEntry('bash-safety-guard.sh').command, { project, cwd: unrelated });
       assert.equal(helper.status, DENY);
       assert.match(helper.stderr, /\.claude\/hooks\/hook-input\.mjs is missing/);
     } finally {
@@ -4094,7 +3775,7 @@ test('hooks: a guard that cannot run refuses the call, names itself and says wha
 test('hooks: the printed restore command brings back one file and leaves other unsaved edits alone', () => {
   withFolders(({ project, unrelated }) => {
     const missing = path.join(project, '.claude', 'hooks', 'bash-safety-guard.sh');
-    const edited = path.join(project, '.claude', 'hooks', 'tier-c-path-guard.sh');
+    const edited = path.join(project, '.claude', 'hooks', 'suggest-test-group.sh');
     const before = fs.readFileSync(missing, 'utf8');
     fs.rmSync(missing);
     fs.appendFileSync(edited, '# unsaved edit\n');
@@ -4114,6 +3795,17 @@ test('hooks: the printed restore command brings back one file and leaves other u
     }
     assert.equal(runConfigured(command, { project, cwd: unrelated, payload: bashPayload('ls') }).status, ALLOW);
   });
+});
+
+test('hooks: the retired process hooks are gone, and Claude asks before changing its own guards', () => {
+  for (const name of RETIRED_HOOKS) {
+    assert.equal(fs.existsSync(path.join(HOOKS_DIR, name)), false, `${name} still exists`);
+    assert.ok(!hookScripts.includes(name), `${name} is still registered`);
+  }
+  const { ask = [] } = (hookSettings as { permissions?: { ask?: string[] } }).permissions ?? {};
+  for (const rule of ['Edit(/.claude/settings.json)', 'Edit(/.claude/hooks/**)']) {
+    assert.ok(ask.includes(rule), `${rule} must stay in the ask list`);
+  }
 });
 
 test('WORK-2026122291: every registered hook script exists, and the Linear reminder is gone', () => {
@@ -4164,48 +3856,6 @@ test('WORK-2026122291: active commands and agents do not claim that auto-close r
   }
 });
 
-test('hooks: a failing reminder never blocks', () => {
-  withFolders(({ project, unrelated }) => {
-    for (const name of ['session-start.sh', 'post-compact-reinjector.sh']) {
-      const { command } = hookEntry(name);
-      const script = path.join(project, '.claude', 'hooks', name);
-      fs.writeFileSync(script, 'exit 2\n');
-      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} ending with 2`);
-      fs.rmSync(script);
-      assert.equal(runConfigured(command, { project, cwd: unrelated }).status, 0, `${name} missing`);
-      assert.equal(runConfigured(command, { project: null, cwd: unrelated }).status, 0, `${name} without a project folder`);
-    }
-  });
-});
-
-test('hooks: the two state reminders read the project from an unrelated folder', () => {
-  withFolders(({ project, unrelated }) => {
-    const write = (rel: string, content: string) => {
-      const file = path.join(project, ...rel.split('/'));
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, content);
-    };
-    write('docs/05_operations/STANDING_GUARDRAILS.md', '[2099-01-01] a guardrail with "quotes" — test\n');
-    write(
-      'docs/06_status/lanes/WORK-2099010101.json',
-      JSON.stringify({ issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-x' }),
-    );
-    const message = (name: string) => {
-      // python3 is a stub that fails, as it can be on Windows: the reminders must not need it.
-      const r = runConfigured(hookEntry(name).command, {
-        project, cwd: unrelated, path: envWithPathPrefix(PYTHON_STUBS)['PATH'],
-      });
-      assert.equal(r.status, 0, r.stderr);
-      return (JSON.parse(r.stdout) as { systemMessage: string }).systemMessage;
-    };
-    assert.match(message('post-compact-reinjector.sh'), /Active lanes: \[IN_PROGRESS\] WORK-2099010101/);
-    assert.match(message('session-start.sh'), /1 active lane\(s\).*a guardrail with "quotes"/);
-    // The second prompt takes the short path, which prints only the guardrails.
-    assert.match(message('session-start.sh'), /^\[guardrails\] \[2099-01-01\] a guardrail/);
-    assert.equal(fs.existsSync(path.join(unrelated, '.out')), false, 'nothing is written in the unrelated folder');
-  });
-});
-
 test('bash-safety-guard: other spellings of a hard reset and a forced recursive delete are refused', () => {
   const guard = (command: string) => runHook('bash-safety-guard.sh', bashPayload(command));
   for (const command of [
@@ -4231,22 +3881,5 @@ test('bash-safety-guard: other spellings of a hard reset and a forced recursive 
     'git reset; echo --hard',
   ]) {
     assert.equal(guard(command).status, ALLOW, command);
-  }
-});
-
-test('tier-c-path-guard: the hooks and their settings need a lane that lists them', () => {
-  const files = ['.claude/settings.json', '.claude/hooks/bash-safety-guard.sh', '.claude/hooks/new-hook.sh'];
-  const lane = { issue_id: 'WORK-2099010101', status: 'in_progress', branch: 'claude/work-2099010101-guard' };
-  const bare = makeLaneRepo({ ...lane, file_scope_lock: ['README.md'] });
-  const listed = makeLaneRepo({ ...lane, file_scope_lock: files });
-  try {
-    for (const dir of [bare, listed]) fs.mkdirSync(path.join(dir, '.claude', 'hooks'), { recursive: true });
-    for (const file of files) {
-      assert.equal(runTierCGuard(path.join(bare, file), os.tmpdir()), DENY, `${file} without a lane`);
-      assert.equal(runTierCGuard(path.join(listed, file), os.tmpdir()), ALLOW, `${file} listed by the lane`);
-    }
-    assert.equal(runTierCGuard(path.join(bare, '.claude', 'commands', 'x.md'), os.tmpdir()), ALLOW);
-  } finally {
-    for (const dir of [bare, listed]) fs.rmSync(dir, { recursive: true, force: true });
   }
 });

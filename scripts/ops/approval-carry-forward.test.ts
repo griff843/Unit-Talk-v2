@@ -158,7 +158,7 @@ for (const path of [
   '.github/workflows/merge-gate.yml',
   'CODEOWNERS',
   '.lane/lanes/governance.yml',
-  '.claude/hooks/session-start.sh',
+  '.claude/hooks/bash-safety-guard.sh',
   'scripts/ops/lane-close.ts',
 ]) {
   test(`C3 denies ${path}, which changes mission, security or approval policy`, () => {

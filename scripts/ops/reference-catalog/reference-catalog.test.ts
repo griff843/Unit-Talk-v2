@@ -8,8 +8,8 @@ import { SGO_TEAM_IDS } from '../../../apps/ingestor/src/sgo-team-ids.js';
 import { createTempWorkspace } from '../temp-workspace.js';
 import { estimateLeague, estimatePull } from './estimate.js';
 import { ANY_ROSTER, baselineOf, player, startFakeSgo, team, type FakeSgoData } from './fixtures.js';
-import { BULK_TRANSFER_LIMIT, planReferenceCatalog as planCatalog, projectPlan, type PlanOptions } from './planner.js';
-import { APPROVED_SPORTS, checkProductionPlan } from './production.js';
+import { BULK_TRANSFER_LIMIT, planReferenceCatalog as planCatalog, projectPlan, type CatalogPlan, type PlanOptions } from './planner.js';
+import { checkProductionPlan as checkPlan } from './production.js';
 import { renderReport } from './report.js';
 import { checkIsolatedEnvironment, loadSnapshot } from './sgo-reference-source.js';
 import { ROSTER_RULES, type CatalogBaseline, type ProviderPlayer, type ProviderSnapshot, type ProviderTeam } from './types.js';
@@ -25,6 +25,9 @@ const LIMITS = {
   UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH: '100000',
 };
 const KEY = 'fake-trial-key-value';
+const FOUR = 'NBA,NFL,NHL,MLB';
+const APPROVED_SPORTS = FOUR.split(',');
+const checkProductionPlan = (plan: CatalogPlan) => checkPlan(plan, FOUR);
 
 const tempDir = () => createTempWorkspace('reference-catalog-');
 
@@ -352,7 +355,8 @@ test('college players link to our schools through the reviewed SGO ids, never th
     const [one, two] = ids as [[string, string], [string, string]];
     const swapped = planCatalog(baseline, snapshot, { approvedTeamMap: { [one[0]]: two[1], [two[0]]: one[1] } });
     assert.equal(swapped.planId, plan.planId, 'an operator map cannot override the reviewed list');
-    assert.throws(() => checkProductionPlan(plan), new RegExp(`${sport} is not approved for production`));
+    checkPlan(plan, sport);
+    assert.throws(() => checkProductionPlan(plan), new RegExp(`${sport} is not in this load`));
   }
 });
 
@@ -361,6 +365,7 @@ test('a college league waits while its teams are not in our catalog, or one list
   const none = planCatalog(baselineOf([]), snapshotOf(basketball.teams, basketball.players));
   assert.equal(none.changes.length, 0);
   assert.match(none.held[0]?.reason ?? '', /^NCAAB: .*\(0 teams, expected 365\)/);
+  assert.throws(() => checkPlan(none, 'NCAAB'), /NCAAB: 0 teams, expected 365/);
   const most = planCatalog(baselineOf(basketball.catalog.slice(1)), snapshotOf(basketball.teams, basketball.players));
   assert.equal(most.changes.length, 0);
   assert.match(most.held[0]?.reason ?? '', /364 teams, expected 365/);
