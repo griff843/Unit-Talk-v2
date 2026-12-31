@@ -146,6 +146,7 @@ test('a write that fails part way leaves the catalog as it was', { skip }, async
         baseline: JSON.parse(fs.readFileSync(path.join(dir, 'plan.baseline.json'), 'utf8')) as Parameters<typeof importPlan>[0]['baseline'],
         plan, expectedPlanId: plan.planId, participants: crashing, journalDir: path.join(dir, 'journal'),
         rollback: () => { throw new Error('process died'); },
+        playedSince: async () => new Set(),
       }),
       /could not be undone/,
     );
@@ -198,8 +199,16 @@ test('an import finishes while a collector keeps writing older teams, and finish
     const report = async (name: string) => {
       const result = await refresh.import(name);
       assert.equal(result.code, 0, result.output);
-      return JSON.parse(result.output) as { written: number; alreadyApplied: number; skipped: Array<{ externalId: string }>; overwritten: string[] };
+      return JSON.parse(result.output) as { written: number; alreadyApplied: number; skipped: Array<{ externalId: string; reason: string }>; overwritten: string[] };
     };
+    // Another transfer played for its stored team last week. An older game counts for nothing.
+    const [played, longAgo] = transfers.slice(2, 4) as [(typeof created)[number], (typeof created)[number]];
+    const day = (daysBack: number) => new Date(Date.parse(plan.observedAt) - daysBack * 86_400_000).toISOString().slice(0, 10);
+    for (const [input, date] of [[played, day(7)], [longAgo, day(40)]] as const) {
+      db.psql(`WITH e AS (INSERT INTO public.events (sport_id, event_name, event_date) VALUES ('${input.sport}', 'busy test', '${date}') RETURNING id)
+        INSERT INTO public.event_participants (event_id, participant_id, role) SELECT e.id, p.id, 'competitor' FROM e, public.participants p WHERE p.external_id = '${input.externalId}';`);
+    }
+    games.push(seen(played, teamBefore.get(played.externalId)));
     const named = new Set(games.map((game) => game.externalId));
     let first: Awaited<ReturnType<typeof report>>;
     try {
@@ -210,6 +219,7 @@ test('an import finishes while a collector keeps writing older teams, and finish
     }
     assert.ok(rounds > 5, `the collector wrote ${rounds} times during the import`);
     const others = [...first.skipped.map((entry) => entry.externalId), ...first.overwritten];
+    assert.match(first.skipped.find((entry) => entry.externalId === played.externalId)?.reason ?? '', /recent game/);
     assert.ok(others.length > 0 && others.every((id) => named.has(id)), JSON.stringify(others));
     const check = () => {
       const now = new Map(db.exportBaseline().participants.map((row) => [row.external_id, row.metadata ?? {}]));
@@ -231,6 +241,7 @@ test('an import finishes while a collector keeps writing older teams, and finish
     assert.ok(second.skipped.every((entry) => named.has(entry.externalId)));
     check();
   } finally {
+    db.psql("DELETE FROM public.events WHERE event_name = 'busy test';");
     await refresh.close();
   }
 });

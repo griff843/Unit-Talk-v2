@@ -35,6 +35,7 @@ function setup(unread: string[] = []) {
     importPlan({
       baseline, plan, expectedPlanId: plan.planId, participants, journalDir, now: NOW,
       rollback: (journal) => { undone.push(journal); return { restored: 0, removed: 0, kept: [] }; },
+      playedSince: async () => new Set(),
       ...extra,
     });
   const meta = async (id: string) => (await participants.findByExternalId(id))?.metadata as Record<string, unknown>;
@@ -163,6 +164,17 @@ test('after an undone import that left its new players, the same plan finishes w
   assert.deepEqual([again.written, again.alreadyApplied, again.skipped], [1, 1, []]);
   const journal = JSON.parse(fs.readFileSync(again.journal as string, 'utf8')) as Journal;
   assert.deepEqual(journal.rows.map((entry) => [entry.externalId, entry.id, entry.before?.team_external_id ?? null]), [['MOVER_1_NBA', s.mover.id, HAWKS], ['NEW_1_NBA', null, null]]);
+});
+
+test('a recent game outranks the roster, so that player keeps the stored team and is reported', async () => {
+  const s = setup();
+  const asked: unknown[] = [];
+  const result = await s.run({ playedSince: async (ids, since) => { asked.push([ids, since]); return new Set(ids); } });
+  assert.deepEqual(asked, [[[s.mover.id], '2026-12-10']], 'only players whose team would change, from 14 days before the roster read');
+  assert.equal(result.written, 1);
+  assert.match(result.skipped[0]?.reason ?? '', /a recent game has this player on the stored team/);
+  assert.equal((await s.meta('MOVER_1_NBA')).team_external_id, HAWKS);
+  await assert.rejects(setup().run({ playedSince: () => Promise.reject(new Error('could not read recent games')) }), /could not read recent games/);
 });
 
 test('a new injury report since the plan is not a change', async () => {

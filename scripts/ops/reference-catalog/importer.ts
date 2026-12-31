@@ -16,6 +16,13 @@ export const MAX_DATA_AGE_HOURS = 24;
 export const MAX_SKIPPED = 50;
 const CREATED_SINCE = 'it was created by something else';
 const CHANGED_SINCE = 'its team or details changed';
+/**
+ * SGO's rosters can lag weeks behind a trade: on 2026-12-31 they still named the old team of players
+ * who had moved in December and played for the new one. So a recent game outranks them.
+ */
+const PLAYED_RECENTLY = 'a recent game has this player on the stored team, so a person decides';
+/** How far before the roster read a game counts as recent. Games already scheduled count too. */
+export const RECENT_GAME_DAYS = 14;
 const SINCE: ReadonlySet<string> = new Set([CREATED_SINCE, CHANGED_SINCE]);
 const MAY_DIFFER: ReadonlySet<string> = new Set(['pending', ...SINCE]);
 const WRITE_ATTEMPTS = 3;
@@ -58,6 +65,8 @@ export interface ImportOptions {
   expectedPlanId: string;
   participants: Participants;
   rollback: (journal: Journal) => RollbackResult | Promise<RollbackResult>;
+  /** Which of these participants are in a game on or after `since`. */
+  playedSince: (participantIds: string[], since: string) => Promise<ReadonlySet<string>>;
   journalDir: string;
   now?: Date;
 }
@@ -85,13 +94,18 @@ export async function importPlan(options: ImportOptions): Promise<ImportResult> 
   const stored = await load(participants, inputs);
   const planned = new Map(options.baseline.participants.map((row) => [row.id, row]));
   const problems = await unknownTeams(participants, inputs);
+  const moving = plan.changes.filter((change) => change.kind === 'transfer').flatMap((change) => change.participantId ?? []);
+  const since = new Date(Date.parse(plan.observedAt) - RECENT_GAME_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const inGames = await options.playedSince(moving, since);
   const pending: PlannedChange[] = [];
   const applied: string[] = [];
   const skipped: ImportResult['skipped'] = [];
   for (const change of plan.changes) {
     const row = stored.get(change.input.externalId) ?? null;
     const reason = stateOf(change, row, change.participantId ? planned.get(change.participantId) : undefined);
-    if (reason === 'pending') pending.push(change);
+    if (reason === 'pending' && change.kind === 'transfer' && inGames.has(change.participantId ?? '')) {
+      skipped.push({ externalId: change.input.externalId, reason: PLAYED_RECENTLY });
+    } else if (reason === 'pending') pending.push(change);
     else if (reason === 'applied') applied.push(change.input.externalId);
     else if (SINCE.has(reason)) skipped.push({ externalId: change.input.externalId, reason });
     else problems.push(`${change.input.externalId}: ${reason}`);
