@@ -599,3 +599,22 @@ export function buildServicePresentation(
     ],
   });
 }
+
+const GAME_MARKET_LABELS: Readonly<Record<string, string>> = {
+  moneyline: 'moneyline',
+  spread: 'spread',
+  total_ou: 'game total',
+  team_total_ou: 'team total',
+};
+/**
+ * The saved market name in words, never the internal one. A prop on part of a game keeps its own
+ * words, so it is never shown as a whole-game bet.
+ */
+export function marketLabel(market: string): string {
+  const key = market.trim().toLowerCase();
+  const game = GAME_MARKET_LABELS[key.replace(/^game_(?!total$)/u, '')];
+  if (game) return game;
+  const prop = /^player[._]/u.test(key) || /-all-game-ou$/u.test(key);
+  if (prop && !/\d|half|quarter|period|inning|first|last/u.test(key)) return 'player prop';
+  return key.replace(/[._-]ou$/u, '').replace(/[._-]+/gu, ' ').trim() || 'bet';
+}

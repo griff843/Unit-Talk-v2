@@ -1,3 +1,4 @@
+import { marketLabel } from '@unit-talk/domain';
 import {
   memberTextPages,
   createMemberEmbed,
@@ -90,23 +91,36 @@ export function buildResultsEmbeds(
   );
 }
 
+// The mark carries win or loss by shape as well as colour. Other results also keep their word.
+const RESULT_MARKS: Readonly<Record<string, string>> = {
+  win: '✅',
+  loss: '❌',
+  push: '➖ PUSH',
+  void: '⚪ VOID',
+  cancelled: '⚪ VOID',
+};
+
+/** Mark and units come first, so a column of them can be read at a glance. */
 function formatSettlementLine(
   settlement: RecentSettlement,
   pick: QueriedPick | null,
 ) {
-  const selection = pick?.selection ?? 'Settled pick';
-  const market = pick?.market;
-  const profitLossUnits = computeProfitLossUnits(
+  const mark =
+    RESULT_MARKS[settlement.result ?? ''] ??
+    `⏳ ${resultLabel(settlement.result) ?? settlement.status.toUpperCase().replaceAll('_', ' ')}`;
+  const units = computeProfitLossUnits(
     settlement.result,
     pick && { ...pick, odds: readSettledOdds(settlement.payload, pick.odds) },
   );
+  const market = pick ? marketLabel(pick.market) : '';
 
   return [
-    `[${resultLabel(settlement.result) ?? settlement.status.toUpperCase()}]`,
+    mark,
+    units === null ? '' : `\`${formatUnits(units)}\``,
+    `**${pick?.selection ?? 'Settled pick'}**`,
+    // A prop's selection already names its stat.
+    market && market !== 'player prop' ? `· ${market}` : '',
     formatCorrection(settlement),
-    `**${selection}**`,
-    market ? `(${market})` : '',
-    profitLossUnits != null ? `- ${formatUnits(profitLossUnits)}` : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -120,7 +134,7 @@ function resultLabel(result: string | null | undefined) {
 function formatCorrection(settlement: RecentSettlement) {
   if (!settlement.corrected) return '';
   const previous = resultLabel(settlement.previous_result);
-  return previous ? `Corrected, was ${previous}:` : 'Corrected:';
+  return previous ? `(corrected, was ${previous})` : '(corrected)';
 }
 
 function computeProfitLossUnits(
@@ -162,16 +176,10 @@ function computeProfitLossUnits(
     : stake * (100 / Math.abs(pick.odds));
 }
 
-function formatUnits(value: number | null) {
-  if (value === null) {
-    return 'P/L n/a';
-  }
-
+/** Always two decimals, so the figures line up. */
+function formatUnits(value: number) {
   const rounded = Math.round(value * 100) / 100;
-  const normalized = Number.isInteger(rounded)
-    ? rounded.toFixed(1)
-    : rounded.toString();
-  return `${rounded >= 0 ? '+' : ''}${normalized}u`;
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}u`;
 }
 
 function paginate<T>(items: T[], pageSize: number) {

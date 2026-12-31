@@ -759,7 +759,36 @@ test('/results command joins recent settlements to settled picks and shows P/L',
     description?: string;
   };
   assert.equal(embed.title, 'Recent Results');
-  assert.match(embed.description ?? '', /\[WIN\].*Knicks ML.*\+1\.5u/);
+  assert.match(embed.description ?? '', /^✅ `\+1\.50u` \*\*Knicks ML\*\*/);
+});
+
+test('/results leads with a mark and the units, and never shows an internal market name', () => {
+  const picks = [
+    makeQueriedPick({ id: 'prop', selection: 'Devin Booker Points O 29.5', market: 'player_points_ou', odds: -105, stake_units: 4 }),
+    makeQueriedPick({ id: 'side', selection: 'Heat', market: 'moneyline', odds: -425, stake_units: 3 }),
+    makeQueriedPick({ id: 'total', selection: 'O 217.5', market: 'game_total_ou', odds: -110, stake_units: 1 }),
+  ];
+  const text = buildResultsEmbeds(
+    [
+      makeRecentSettlement({ id: 's1', pick_id: 'prop', result: 'win' }),
+      makeRecentSettlement({ id: 's2', pick_id: 'side', result: 'loss' }),
+      makeRecentSettlement({ id: 's3', pick_id: 'total', result: 'push' }),
+      { ...makeRecentSettlement({ id: 's4', pick_id: 'side', status: 'manual_review' }), result: null },
+      // A parlay with a void leg is paid at its settled price, not the ticket's.
+      makeRecentSettlement({ id: 's5', pick_id: 'side', payload: { settledOdds: 200 } }),
+    ],
+    picks,
+  )[0]!.toJSON().description;
+  assert.equal(
+    text,
+    [
+      '✅ `+3.81u` **Devin Booker Points O 29.5**',
+      '❌ `-3.00u` **Heat** · moneyline',
+      '➖ PUSH `0.00u` **O 217.5** · game total',
+      '⏳ MANUAL REVIEW **Heat** · moneyline',
+      '✅ `+6.00u` **Heat** · moneyline',
+    ].join('\n'),
+  );
 });
 
 test('buildResultsEmbeds paginates after 10 settlements', () => {
@@ -3231,8 +3260,8 @@ test('/results labels a corrected result and names the one it replaced', () => {
       [makeQueriedPick()],
     ).map((embed) => embed.toJSON()),
   );
-  assert.match(text, /\[LOSS\] Corrected, was WIN: \*\*Knicks\*\*/);
-  assert.match(text, /\[VOID\] \*\*Knicks\*\* \(NBA - Moneyline\) - \+0\.0u/);
+  assert.match(text, /❌ `-1\.00u` \*\*Knicks\*\* · [^(]+ \(corrected, was WIN\)/);
+  assert.match(text, /⚪ VOID `0\.00u` \*\*Knicks\*\*/);
 });
 
 test('/recap labels corrections and voids, and shows no profit figure it was not given', () => {
