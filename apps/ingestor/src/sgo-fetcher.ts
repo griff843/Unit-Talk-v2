@@ -1,3 +1,4 @@
+import type { BookTimeMemory } from './book-time-memory.js';
 import type { SGOPairedProp } from './sgo-normalizer.js';
 import {
   buildSgoOddsRequestUrl,
@@ -59,6 +60,8 @@ export interface SGOFetchOptions {
    * are read, and `rawPayloads` and `rawBodies` come back empty. (WORK-2026121527)
    */
   onRawPage?: SGORawPageSink;
+  /** Refuses a book's price when the book itself dates it earlier than one already seen. */
+  bookTimes?: BookTimeMemory;
 }
 
 export type SGORawPageSink = (payload: unknown, rawBody: string) => Promise<void>;
@@ -102,7 +105,26 @@ export interface SgoLineDrops {
   bySource: Record<string, SgoLineDropCount>;
   /** Team-total markets skipped: they have no market key of their own yet. */
   teamTotals: number;
+  /**
+   * Prices skipped per book because the book dated them earlier than one already seen.
+   * Absent when there were none.
+   */
+  olderByBook?: Record<string, number>;
+  /** A few of them. A line that changed here may be a real move, not an older price. */
+  olderSamples?: SgoOlderPriceSample[];
 }
+
+export interface SgoOlderPriceSample {
+  book: string;
+  /** SGO's id for the side whose time went back. */
+  oddId: string;
+  keptTime: string;
+  keptLine: number | null;
+  skippedTime: string;
+  skippedLine: number | null;
+}
+
+const OLDER_SAMPLE_LIMIT = 3;
 
 export function createEmptyLineDrops(): SgoLineDrops {
   return { bySource: {}, teamTotals: 0 };
@@ -116,6 +138,12 @@ export function mergeLineDrops(a: SgoLineDrops, b: SgoLineDrops): SgoLineDrops {
       target.prices += count.prices;
       target.missingLine += count.missingLine;
       target.mismatchedSpread += count.mismatchedSpread;
+    }
+    for (const [book, count] of Object.entries(drops.olderByBook ?? {})) {
+      merged.olderByBook = { ...merged.olderByBook, [book]: (merged.olderByBook?.[book] ?? 0) + count };
+    }
+    if (drops.olderSamples) {
+      merged.olderSamples = [...(merged.olderSamples ?? []), ...drops.olderSamples].slice(0, OLDER_SAMPLE_LIMIT);
     }
   }
   return merged;
@@ -358,7 +386,13 @@ export async function fetchAndPairSGOProps(
     await mapCooperatively(
       rawEvents,
       (event) => {
-        const paired = pairEventOdds(event, options.snapshotAt, lineDrops, options.historical ?? false);
+        const paired = pairEventOdds(
+          event,
+          options.snapshotAt,
+          lineDrops,
+          options.historical ?? false,
+          options.bookTimes,
+        );
         const resolved = extractResolvedEvent(event, paired);
         if (resolved) events.push(resolved);
         for (const prop of paired) pairedProps.push(prop);
@@ -1070,11 +1104,62 @@ function dropMismatchedSpreads(
   return [...props.values()].filter((prop) => !rejected.has(prop));
 }
 
+/** One book's two-sided price: the over and under of one market. */
+function bookPriceKey(marketKey: string, participantId: string | null, bookId: string): string {
+  return JSON.stringify([marketKey, participantId, bookId]);
+}
+
+/**
+ * The book prices whose own time went back since an earlier reply. When one side did, the
+ * whole price is skipped: the two sides are from different moments, and a one-sided price
+ * gives no edge and no closing value. A withdrawn side is not saved anyway, so it can't
+ * take the other side with it.
+ */
+function findOlderBookPrices(
+  rows: FlatSGOOddsRow[],
+  bookTimes: BookTimeMemory | undefined,
+  poll: string,
+  lineDrops: SgoLineDrops | undefined,
+): Set<string> {
+  const older = new Set<string>();
+  if (!bookTimes) return older;
+  for (const row of rows) {
+    const marketKey = normalizeSgoProviderMarketKey(row.marketKey, {
+      statEntityId: row.providerParticipantId,
+    });
+    if (marketKey === null || isTeamTotalMarketKey(row.marketKey)) continue;
+    for (const bookId of PRIORITY_BOOKMAKERS) {
+      const bookData = row.byBookmaker?.[bookId];
+      if (!isRecord(bookData)) continue;
+      const line = firstNumber(bookData.spread, bookData.overUnder);
+      // Times are kept per side, under SGO's own id for it.
+      const newer = bookTimes.newerThan(
+        row.providerEventId,
+        JSON.stringify([row.marketKey, row.providerParticipantId, bookId]),
+        { bookTime: bookData.lastUpdatedAt, line, poll },
+      );
+      if (!newer || bookData.available === false) continue;
+      older.add(bookPriceKey(marketKey, row.providerParticipantId, bookId));
+      if (!lineDrops || (lineDrops.olderSamples?.length ?? 0) >= OLDER_SAMPLE_LIMIT) continue;
+      (lineDrops.olderSamples ??= []).push({
+        book: bookId,
+        oddId: row.marketKey,
+        keptTime: new Date(newer.time).toISOString(),
+        keptLine: newer.line,
+        skippedTime: String(bookData.lastUpdatedAt),
+        skippedLine: line,
+      });
+    }
+  }
+  return older;
+}
+
 function pairEventOdds(
   event: Record<string, unknown>,
   snapshotAt: string,
   lineDrops?: SgoLineDrops,
   historical = false,
+  bookTimes?: BookTimeMemory,
 ) {
   const providerEventId = firstString(event.eventID, event.eventId, event.id);
   if (!providerEventId) {
@@ -1085,6 +1170,8 @@ function pairEventOdds(
     firstString(event.leagueID, event.leagueId, event.sportKey) ?? null;
   const rows: FlatSGOOddsRow[] = [];
   collectOddsRows(event.odds, providerEventId, sportKey, rows);
+
+  const older = historical ? new Set<string>() : findOlderBookPrices(rows, bookTimes, snapshotAt, lineDrops);
 
   // Top-level paired props (consensus SGO odds)
   const grouped = new Map<string, SGOPairedProp>();
@@ -1151,8 +1238,15 @@ function pairEventOdds(
         // `available: false`. Saving it would stamp it with this poll's time and make
         // it look fresh. Its open and close prices stay valid. A historical fetch reads
         // finished games, where every price is withdrawn. (WORK-2026122712)
-        const bookOdds =
+        let bookOdds =
           !historical && bookData.available === false ? null : firstNumber(bookData.odds as unknown);
+        if (bookOdds !== null && older.has(bookPriceKey(baseMarketKey, row.providerParticipantId, bookId))) {
+          bookOdds = null;
+          if (lineDrops) {
+            const counts = (lineDrops.olderByBook ??= {});
+            counts[bookId] = (counts[bookId] ?? 0) + 1;
+          }
+        }
         // This book's own line. Never the consensus line: the price was not
         // offered at it. No line of its own means no row.
         const bookLine =
