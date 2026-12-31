@@ -63,15 +63,11 @@ export function playerTeamAfter(
   };
 }
 
+/** What is known from games and from the roster import together. The newer of the two dates counts. */
 function readKnowledge(stored: Record<string, unknown>, team: string): TeamKnowledge {
   const saved = record(stored['game_team']);
-  if (saved && saved['team'] === team) {
-    return {
-      team,
-      since: time(saved['since']),
-      left: Array.isArray(saved['left']) ? saved['left'].filter((entry): entry is string => typeof entry === 'string') : [],
-    };
-  }
+  const game = saved?.['team'] === team ? saved : null;
+  const gameLeft = Array.isArray(game?.['left']) ? game['left'].filter((entry): entry is string => typeof entry === 'string') : [];
   // The roster import notes the teams it moved a player from. If the newest of them is the
   // stored team, the feed has moved the player back since, and the note says nothing.
   const history = record(stored['reference_catalog'])?.['previous_teams'];
@@ -81,8 +77,14 @@ function readKnowledge(stored: Record<string, unknown>, team: string): TeamKnowl
     return from ? [{ from, at: time(move?.['replaced_at']) }] : [];
   });
   const latest = moves.at(-1);
-  if (!latest || latest.from === team) return { team, since: null, left: [] };
-  return { team, since: latest.at, left: [...new Set(moves.map((move) => move.from))].filter((from) => from !== team) };
+  const roster = latest && latest.from !== team ? { since: latest.at, left: moves.map((move) => move.from) } : { since: null, left: [] };
+  const gameSince = time(game?.['since']);
+  const rosterIsNewer = roster.since !== null && (gameSince === null || Date.parse(roster.since) > Date.parse(gameSince));
+  return {
+    team,
+    since: rosterIsNewer ? roster.since : gameSince,
+    left: [...new Set([...gameLeft, ...roster.left])].filter((from) => from !== team),
+  };
 }
 
 function record(value: unknown): Record<string, unknown> | null {

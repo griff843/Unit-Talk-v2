@@ -754,6 +754,18 @@ test('a team set by the roster import holds against listings of the team it repl
   const overwritten = { ...imported, team_external_id: COMMANDERS };
   assert.deepEqual((await playerAfter(overwritten, [{ on: '10', team: SAINTS, seen: '05' }])).teams, [SAINTS]);
 
+  // The import moved this player away and back after the last game played, so it knows best.
+  const returned = {
+    team_external_id: SAINTS,
+    game_team: { team: SAINTS, since: '2027-01-01T00:00:00.000Z', left: [] },
+    reference_catalog: { previous_teams: [{ team_external_id: SAINTS, replaced_at: '2027-01-02T00:00:00.000Z' }, { team_external_id: COMMANDERS, replaced_at: '2027-01-08T00:00:00.000Z' }] },
+  };
+  assert.deepEqual((await playerAfter(returned, [
+    { on: '05', team: COMMANDERS, seen: '09', played: true },
+    { on: '12', team: COMMANDERS, seen: '09' },
+    { on: '12', team: COMMANDERS, seen: '13', played: true },
+  ])).teams, [SAINTS, SAINTS, COMMANDERS]);
+
   // Notes about a team that is no longer the stored one are not used.
   const stale = { ...imported, game_team: { team: COMMANDERS, since: '2027-01-20T00:00:00.000Z', left: [CARDINALS] } };
   assert.deepEqual((await playerAfter(stale, [{ on: '10', team: CARDINALS, seen: '05' }])).teams, [CARDINALS]);
