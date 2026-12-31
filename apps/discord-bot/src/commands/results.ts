@@ -4,6 +4,7 @@ import {
   replyWithPrivateError,
   replyWithPages,
 } from '../embeds/presentation.js';
+import { readSettledOdds } from '@unit-talk/contracts';
 import {
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
@@ -95,7 +96,10 @@ function formatSettlementLine(
 ) {
   const selection = pick?.selection ?? 'Settled pick';
   const market = pick?.market;
-  const profitLossUnits = computeProfitLossUnits(settlement.result, pick);
+  const profitLossUnits = computeProfitLossUnits(
+    settlement.result,
+    pick && { ...pick, odds: readSettledOdds(settlement.payload, pick.odds) },
+  );
 
   return [
     `[${resultLabel(settlement.result) ?? settlement.status.toUpperCase()}]`,

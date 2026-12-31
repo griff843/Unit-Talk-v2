@@ -10,6 +10,7 @@ import type {
   EventOfferBrowseResult,
   MatchupBrowseResult,
   ReferenceDataAvailability,
+  SubmitPickPayload,
   SubmitPickResult,
 } from '@/lib/api-client';
 import {
@@ -98,10 +99,11 @@ import { isQaAuthBypassEnabled } from '@/lib/auth-config';
 import { deriveMatchupTeamChoices, isMissingQaIdentity, type MatchupTeamChoice } from '@/lib/team-choice';
 import {
   addLeg,
-  isMultiLegSlip,
+  buildParlayPayload,
   legRefusalMessages,
   moveLeg,
-  multiLegSubmissionRefusal,
+  parlayOdds,
+  parlayProblem,
   removeLeg,
   revalidateSlip,
   summarizeSlip,
@@ -126,7 +128,7 @@ import {
 import { BetSlipPanel } from './BetSlipPanel';
 import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
-import { SuccessReceipt } from './SuccessReceipt';
+import { ParlayReceipt, SuccessReceipt, type SubmittedParlay } from './SuccessReceipt';
 
 export { buildParticipantSearchUrl, normalizeParticipantSearchResults };
 
@@ -941,6 +943,8 @@ export function BetForm({
   // retroactively change what the operator already put on the slip.
   const [slipLegs, setSlipLegs] = useState<readonly SlipLeg[]>([]);
   const [slipRefusal, setSlipRefusal] = useState<string | null>(null);
+  const [sportsbookOdds, setSportsbookOdds] = useState<number | string | undefined>(undefined);
+  const [submittedParlay, setSubmittedParlay] = useState<SubmittedParlay | null>(null);
 
   const marketSectionRef = useRef<HTMLElement>(null);
 
@@ -985,10 +989,7 @@ export function BetForm({
   }, [limitScope, form]);
 
   const legSummaries = useMemo(() => summarizeSlip(slipLegs), [slipLegs]);
-  // Why a multi-leg slip cannot be submitted today, or null when it can. Held
-  // as a value rather than a thrown error so the panel renders the reason
-  // instead of the absence of a button.
-  const multiLegRefusal = multiLegSubmissionRefusal(slipLegs);
+  const slipProblem = parlayProblem(slipLegs, sportsbookOdds);
   // Refusals about legs already on the slip, keyed by leg id. Derived rather
   // than stored so a removal or a reorder cannot leave a message pointing at a
   // leg that is no longer in that position — or no longer there at all.
@@ -998,7 +999,7 @@ export function BetForm({
   );
 
   function handleAddLeg() {
-    const result = addLeg(slipLegs, form.getValues(), () => crypto.randomUUID());
+    const result = addLeg(slipLegs, form.getValues(), buildLegPayload, () => crypto.randomUUID());
     if (!result.ok) {
       // `result.legs` is the unchanged list: a refusal never discards the legs
       // the operator has already committed.
@@ -1008,11 +1009,14 @@ export function BetForm({
     }
     setSlipLegs(result.legs);
     setSlipRefusal(null);
+    setSportsbookOdds(undefined);
   }
 
   function handleRemoveLeg(id: string) {
     setSlipLegs((current) => removeLeg(current, id));
     setSlipRefusal(null);
+    // The sportsbook's price was for the legs as they were.
+    setSportsbookOdds(undefined);
   }
 
   function handleMoveLeg(id: string, direction: 'up' | 'down') {
@@ -2359,40 +2363,22 @@ export function BetForm({
     });
   }
 
-  async function onSubmit(values: BetFormValues) {
-    if (isMultiLegSlip(slipLegs)) {
-      toast({
-        title: 'Multi-leg tickets cannot be submitted yet',
-        description: multiLegSubmissionRefusal(slipLegs) ?? '',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (missingQaIdentity) {
-      toast({ title: 'Test capper required', description: 'This local QA preview has no test capper. Saving is disabled until an explicit test identity is available.', variant: 'destructive' });
-      return;
-    }
-    if (!catalog) {
-      return;
-    }
-
+  /** Why this pick can't be sent, found before sending rather than after the API refuses it. */
+  function findPickProblem(values: BetFormValues): { title: string; description: string } | null {
     if (identityMode === 'structured-fallback' && (!awayParticipantId || !homeParticipantId)) {
-      toast({
+      return {
         title: `Select both ${sideNoun}s`,
         description: `Choose both ${sideNoun}s from the search results. If neither ${sideNoun} is found, you can enter both manually.`,
-        variant: 'destructive',
-      });
-      return;
+      };
     }
     if (awayParticipantId && awayParticipantId === homeParticipantId) {
-      toast({ title: 'Invalid matchup', description: 'Event sides must be different.', variant: 'destructive' });
-      return;
+      return { title: 'Invalid matchup', description: 'Event sides must be different.' };
     }
 
     // UTV2-1786: refuse the payload shapes the API's Smart Form contract
     // rejects, before submitting rather than after a 400. Each rule is stated
     // once, in `evaluateSubmissionGuards`, next to the server rule it mirrors.
-    const guardFailure = evaluateSubmissionGuards({
+    return evaluateSubmissionGuards({
       sportId: values.sport,
       identityMode,
       awayParticipantName: values.awayParticipantName,
@@ -2407,60 +2393,119 @@ export function BetForm({
       playerSearchResolution,
       distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
     });
-    if (guardFailure) {
-      toast({
-        title: guardFailure.title,
-        description: guardFailure.description,
-        variant: 'destructive',
-      });
-      return;
-    }
+  }
 
-    const submissionGuard = submissionGuardRef.current;
-    if (!submissionGuard) return;
-    const admission = submissionGuard.acquire();
-    if (admission !== 'acquired') {
+  function buildPickPayload(values: BetFormValues, loadedCatalog: CatalogData): SubmitPickPayload {
+    const submittedSportsbook = values.sportsbook ?? '';
+    const normalizedSubmittedSportsbook = submittedSportsbook.trim().toLocaleLowerCase();
+    const selectedOfferMatchesSubmittedBook = selectedOffer
+      ? normalizedSubmittedSportsbook.length === 0 ||
+        normalizedSubmittedSportsbook === (selectedOffer.offer.sportsbookId ?? '').toLocaleLowerCase() ||
+        normalizedSubmittedSportsbook === (selectedOffer.offer.sportsbookName ?? '').toLocaleLowerCase()
+      : false;
+    const resolvedSportsbookId = selectedOfferMatchesSubmittedBook
+      ? (selectedOffer?.offer.sportsbookId ?? resolveSportsbookId(loadedCatalog, values.sportsbook))
+      : resolveSportsbookId(loadedCatalog, values.sportsbook);
+    const resolvedEventId = identityMode === 'canonical' ? (selectedMatchup?.eventId ?? null) : null;
+
+    return buildSubmissionPayload(values, {
+      submissionMode: selectedOffer ? 'live-offer' : 'manual',
+      eventId: resolvedEventId,
+      leagueId: eventBrowse?.leagueId ?? selectedMatchup?.leagueId ?? null,
+      teamId: selectedTeamId,
+      playerId: selectedPlayerId,
+      pickedSideIsPlayer: onePersonSides && identityMode !== 'manual',
+      canonicalMarketTypeId: selectedOffer ? resolveOfferMarketTypeId(selectedOffer.offer) : null,
+      sportsbookId: resolvedSportsbookId,
+      manualOverrideFields:
+        values.sportsbook && !resolvedSportsbookId
+          ? ['sportsbook']
+          : [],
+      selectedOffer: selectedOffer ? buildOfferQuote(selectedOffer.offer, selectedOffer.side) : null,
+      distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
+      participantResolution: buildParticipantResolution(values),
+      playerProvenance: manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null,
+    });
+  }
+
+  /** What a parlay leg sends. It throws with the reason when the pick can't be a leg. */
+  function buildLegPayload(values: BetFormValues): SubmitPickPayload {
+    if (!catalog) throw new Error('The form is still loading. Try again in a moment.');
+    const problem = findPickProblem(values);
+    if (problem) throw new Error(`${problem.title}. ${problem.description}`);
+    if (identityMode === 'manual' || manualPlayerActive) {
+      throw new Error(
+        'A game or player entered by hand is settled by hand, so it can only be sent as a single pick.',
+      );
+    }
+    return buildPickPayload(values, catalog);
+  }
+
+  function refuseMissingQaIdentity(): boolean {
+    if (missingQaIdentity) {
+      toast({ title: 'Test capper required', description: 'This local QA preview has no test capper. Saving is disabled until an explicit test identity is available.', variant: 'destructive' });
+    }
+    return missingQaIdentity;
+  }
+
+  /** One submission at a time. Returns false when one is already on its way. */
+  function beginSubmission(): boolean {
+    if (submissionGuardRef.current?.acquire() !== 'acquired') {
       toast({
         title: 'Saving your pick',
         description: 'Please wait for the current submission to finish.',
       });
-      return;
+      return false;
     }
     setIsSubmitting(true);
-    try {
-      const submittedSportsbook = values.sportsbook ?? '';
-      const normalizedSubmittedSportsbook = submittedSportsbook.trim().toLocaleLowerCase();
-      const selectedOfferMatchesSubmittedBook = selectedOffer
-        ? normalizedSubmittedSportsbook.length === 0 ||
-          normalizedSubmittedSportsbook === (selectedOffer.offer.sportsbookId ?? '').toLocaleLowerCase() ||
-          normalizedSubmittedSportsbook === (selectedOffer.offer.sportsbookName ?? '').toLocaleLowerCase()
-        : false;
-      const resolvedSportsbookId = selectedOfferMatchesSubmittedBook
-        ? (selectedOffer?.offer.sportsbookId ?? resolveSportsbookId(catalog, values.sportsbook))
-        : resolveSportsbookId(catalog, values.sportsbook);
-      const resolvedEventId = identityMode === 'canonical' ? (selectedMatchup?.eventId ?? null) : null;
+    return true;
+  }
 
+  function endSubmission() {
+    submissionGuardRef.current?.release();
+    setIsSubmitting(false);
+  }
+
+  /** Sends the slip. The form gives only the units, Track Only and the capper. */
+  async function submitParlay() {
+    if (refuseMissingQaIdentity()) return;
+    const odds = parlayOdds(slipLegs, sportsbookOdds);
+    if (slipProblem || odds === null) {
+      toast({ title: 'Parlay not submitted', description: slipProblem ?? '', variant: 'destructive' });
+      return;
+    }
+    if (!beginSubmission()) return;
+    try {
+      const { units, trackOnly, capper } = form.getValues();
+      const terms = { units, trackOnly, sportsbookOdds, capper: effectiveCapper?.capperId ?? capper };
+      const result = await submitPick(buildParlayPayload(slipLegs, terms));
+      dismiss();
+      setSubmittedParlay({ legs: legSummaries, odds, units, capper: terms.capper });
+      setSuccessResult(result);
+    } catch (err) {
+      toast({
+        title: 'Submission failed',
+        description: describeSubmitFailure(err, {}),
+        variant: 'destructive',
+      });
+    } finally {
+      endSubmission();
+    }
+  }
+
+  async function onSubmit(values: BetFormValues) {
+    if (refuseMissingQaIdentity() || !catalog) return;
+    const problem = findPickProblem(values);
+    if (problem) {
+      toast({ ...problem, variant: 'destructive' });
+      return;
+    }
+    if (!beginSubmission()) return;
+    try {
       // Disabled identity controls are omitted by react-hook-form. Preserve the
       // displayed capper claim; the API still authenticates and pins identity.
       const submissionValues = { ...values, capper: effectiveCapper?.capperId ?? values.capper };
-      const payload = buildSubmissionPayload(submissionValues, {
-        submissionMode: selectedOffer ? 'live-offer' : 'manual',
-        eventId: resolvedEventId,
-        leagueId: eventBrowse?.leagueId ?? selectedMatchup?.leagueId ?? null,
-        teamId: selectedTeamId,
-        playerId: selectedPlayerId,
-        pickedSideIsPlayer: onePersonSides && identityMode !== 'manual',
-        canonicalMarketTypeId: selectedOffer ? resolveOfferMarketTypeId(selectedOffer.offer) : null,
-        sportsbookId: resolvedSportsbookId,
-        manualOverrideFields:
-          values.sportsbook && !resolvedSportsbookId
-            ? ['sportsbook']
-            : [],
-        selectedOffer: selectedOffer ? buildOfferQuote(selectedOffer.offer, selectedOffer.side) : null,
-        distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
-        participantResolution: buildParticipantResolution(values),
-        playerProvenance: manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null,
-      });
+      const payload = buildPickPayload(submissionValues, catalog);
       const result = await submitPick(payload);
       dismiss();
       setSubmittedValues(submissionValues);
@@ -2483,9 +2528,27 @@ export function BetForm({
       }
     } finally {
       manualPlayerConfirmationRef.current = null;
-      submissionGuard.release();
-      setIsSubmitting(false);
+      endSubmission();
     }
+  }
+
+  if (successResult && submittedParlay) {
+    return (
+      <main className="receipt-shell min-h-screen flex items-center justify-center p-6">
+        <ParlayReceipt
+          result={successResult}
+          parlay={submittedParlay}
+          onSubmitAnother={() => {
+            setSuccessResult(null);
+            setSubmittedParlay(null);
+            setSlipLegs([]);
+            form.setValue('units', 1.0);
+            form.setValue('trackOnly', true);
+            setSportsbookOdds(undefined);
+          }}
+        />
+      </main>
+    );
   }
 
   if (successResult && submittedValues) {
@@ -4920,7 +4983,7 @@ export function BetForm({
                     Add leg to slip
                   </Button>
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    Review multiple legs together. Multi-leg submission is not available yet.
+                    For a parlay, add each leg. One price and one stake cover the whole slip.
                   </p>
                 </div>
               </section>}
@@ -4953,13 +5016,19 @@ export function BetForm({
             submissionBlocked={missingQaIdentity}
             values={watchedValues}
             isSubmitting={isSubmitting}
-            onSubmit={() => void form.handleSubmit(onSubmit, onInvalid)()}
+            onSubmit={() => void (slipLegs.length > 0 ? submitParlay() : form.handleSubmit(onSubmit, onInvalid)())}
             legs={legSummaries}
             onRemoveLeg={handleRemoveLeg}
             onMoveLeg={handleMoveLeg}
             slipRefusal={slipRefusal}
             legRefusals={legRefusals}
-            multiLegRefusal={multiLegRefusal}
+            parlay={slipLegs.length === 0 ? null : {
+              odds: parlayOdds(slipLegs, sportsbookOdds),
+              units: watchedValues.units,
+              problem: slipProblem,
+              sportsbookOdds,
+              onSportsbookOddsChange: setSportsbookOdds,
+            }}
             manualPlayerName={manualPlayerActive ? watchedValues.playerName?.trim() || null : null}
           />
         </aside>

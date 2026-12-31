@@ -177,10 +177,10 @@ test('validation reports every error rather than the first', () => {
   });
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => e.includes('stakeUnits')));
-  assert.ok(result.errors.some((e) => e.includes('leg 0: id is required')));
-  assert.ok(result.errors.some((e) => e.includes('leg 0: odds is not a valid American price')));
-  assert.ok(result.errors.some((e) => e.includes('leg 1: eventName is required')));
-  assert.ok(result.errors.some((e) => e.includes('leg 1: line must be a finite number')));
+  assert.ok(result.errors.some((e) => e.includes('leg 1: id is required')));
+  assert.ok(result.errors.some((e) => e.includes('leg 1: odds is not a valid American price')));
+  assert.ok(result.errors.some((e) => e.includes('leg 2: eventName is required')));
+  assert.ok(result.errors.some((e) => e.includes('leg 2: line must be a finite number')));
   assert.ok(result.errors.length >= 5, `expected every error, got ${result.errors.length}`);
 });
 

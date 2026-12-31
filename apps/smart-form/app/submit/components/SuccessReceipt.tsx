@@ -3,6 +3,7 @@
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import type { SubmitPickResult } from '@/lib/api-client';
+import type { LegSummary } from '@/lib/bet-slip';
 import type { BetFormValues } from '@/lib/form-schema';
 import { resolveDeliveryDisposition } from '@/lib/delivery-disposition';
 import { buildSelectionString, MANUAL_PLAYER_PROVENANCE } from '@/lib/form-utils';
@@ -35,25 +36,21 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function SuccessReceipt({
-  result,
-  submittedValues,
-  onSubmitAnother,
-  playerProvenance = null,
-  rejectedCandidateCount = 0,
-}: SuccessReceiptProps) {
-  const v = submittedValues;
+function formatOdds(odds: number): string {
+  return odds > 0 ? `+${odds}` : String(odds);
+}
+
+/** What both receipts share: the server's outcome, the pick's id and the way back to the form. */
+function Receipt({ result, onSubmitAnother, children }: {
+  result: SubmitPickResult;
+  onSubmitAnother: () => void;
+  children: React.ReactNode;
+}) {
   // UTV2-1925: read from `result` -- what the SERVER determined -- never from
   // `v.trackOnly`, which is a client form value that defaults to true and knows
   // nothing about what happened. The old line stated "no member delivery" to a
   // capper whose submission was entering the approval-for-delivery path.
   const disposition = resolveDeliveryDisposition(result);
-  const selection = buildSelectionString(v);
-  const marketLabel = getMarketTypeLabel(v.marketType);
-  const oddsDisplay = v.odds > 0 ? `+${v.odds}` : String(v.odds);
-  const goodDownTo = resolveGoodDownTo(v);
-  const unitsDisplay = `${v.units}u`;
-
   return (
     <div className="bet-slip-panel rounded-2xl p-6 sm:p-8 max-w-md w-full mx-auto space-y-6">
       <div className="space-y-1">
@@ -66,6 +63,70 @@ export function SuccessReceipt({
 
       <Separator className="bg-border/50" />
 
+      {children}
+
+      <Separator className="bg-border/50" />
+
+      <div className="space-y-2.5">
+        <Row label="Pick ID" value={result.pickId} />
+        <Row label="Status" value={result.lifecycleState} />
+      </div>
+
+      <Separator className="bg-border/50" />
+
+      <Button
+        onClick={onSubmitAnother}
+        variant="outline"
+        className="w-full border-border hover:bg-card"
+      >
+        Submit Another Pick
+      </Button>
+    </div>
+  );
+}
+
+export interface SubmittedParlay {
+  legs: readonly LegSummary[];
+  odds: number;
+  units: number;
+  capper?: string | undefined;
+}
+
+export function ParlayReceipt({ result, parlay, onSubmitAnother }: {
+  result: SubmitPickResult;
+  parlay: SubmittedParlay;
+  onSubmitAnother: () => void;
+}) {
+  return (
+    <Receipt result={result} onSubmitAnother={onSubmitAnother}>
+      <div className="space-y-2.5" data-testid="parlay-receipt">
+        {parlay.capper && <Row label="Capper" value={parlay.capper} />}
+        {parlay.legs.map((leg, index) => (
+          <Row key={leg.id} label={`Leg ${index + 1}`} value={`${leg.selection} (${formatOdds(leg.odds)})`} />
+        ))}
+        <Row label="Parlay odds" value={formatOdds(parlay.odds)} />
+        <Row label="Units" value={`${parlay.units}u`} />
+      </div>
+    </Receipt>
+  );
+}
+
+export function SuccessReceipt({
+  result,
+  submittedValues,
+  onSubmitAnother,
+  playerProvenance = null,
+  rejectedCandidateCount = 0,
+}: SuccessReceiptProps) {
+  const v = submittedValues;
+  const selection = buildSelectionString(v);
+  const marketLabel = getMarketTypeLabel(v.marketType);
+  const oddsDisplay = formatOdds(v.odds);
+  const goodDownTo = resolveGoodDownTo(v);
+  const unitsDisplay = `${v.units}u`;
+
+  return (
+    <Receipt result={result} onSubmitAnother={onSubmitAnother}>
       <div className="space-y-2.5">
         {v.capper && <Row label="Capper" value={v.capper} />}
         <Row label="Sport" value={v.sport.toUpperCase()} />
@@ -93,23 +154,6 @@ export function SuccessReceipt({
         <Row label="Conviction" value={`${v.capperConviction}/10`} />
         <Row label="Date" value={v.gameDate} />
       </div>
-
-      <Separator className="bg-border/50" />
-
-      <div className="space-y-2.5">
-        <Row label="Pick ID" value={result.pickId} />
-        <Row label="Status" value={result.lifecycleState} />
-      </div>
-
-      <Separator className="bg-border/50" />
-
-      <Button
-        onClick={onSubmitAnother}
-        variant="outline"
-        className="w-full border-border hover:bg-card"
-      >
-        Submit Another Pick
-      </Button>
-    </div>
+    </Receipt>
   );
 }

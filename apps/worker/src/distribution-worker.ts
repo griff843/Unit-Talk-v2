@@ -13,6 +13,7 @@ import {
   isHumanDeliveryTarget,
   parseGovernedTargetFromDeliveryTarget,
   readDispatchLedger,
+  readParlayLegDisplay,
   type DispatchOutcome,
   type TargetRegistryEntry,
 } from '@unit-talk/contracts';
@@ -71,9 +72,12 @@ function isLedgerGovernedTarget(target: string): boolean {
 
 function isSyntheticEvent(metadata: Record<string, unknown> | null | undefined): boolean {
   if (!metadata) return false;
-  const eventName = typeof metadata['eventName'] === 'string' ? metadata['eventName'] : '';
-  if (!eventName) return false; // missing eventName is not conclusively synthetic
-  return SYNTHETIC_EVENT_PATTERNS.some((pattern) => pattern.test(eventName));
+  // A parlay names its games on its legs. A missing name is not conclusively synthetic.
+  const eventNames = [
+    metadata['eventName'],
+    ...readParlayLegDisplay(metadata).map((leg) => leg.eventName),
+  ].filter((name): name is string => typeof name === 'string' && name !== '');
+  return eventNames.some((name) => SYNTHETIC_EVENT_PATTERNS.some((pattern) => pattern.test(name)));
 }
 
 export interface WorkerProcessIdleResult {

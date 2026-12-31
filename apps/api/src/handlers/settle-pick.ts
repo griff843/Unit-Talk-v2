@@ -64,6 +64,10 @@ function coerceSettlementRequest(body: unknown): SettlementRequest {
     notes: readOptionalString(payload.notes),
     reviewReason: readOptionalString(payload.reviewReason),
     settledBy: readString(payload.settledBy),
+    // A price that isn't a number is kept as one that validation refuses.
+    ...(payload.settledOdds === undefined
+      ? {}
+      : { settledOdds: typeof payload.settledOdds === 'number' ? payload.settledOdds : Number.NaN }),
     operatorGradingContext: coerceOperatorGradingContext(payload.operatorGradingContext),
   };
 }

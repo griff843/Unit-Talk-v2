@@ -1,39 +1,35 @@
 /**
- * Multi-leg bet slip state (UTV2-1915).
+ * The multi-leg bet slip (UTV2-1915) and the parlay it is sent as.
  *
- * This module owns the *shape* of a multi-leg slip and nothing else. It is
- * deliberately pure — no React, no I/O — so every rule below is unit-testable
- * without a browser.
+ * Pure on purpose: no React and no I/O, so every rule below is testable without a browser.
  *
- * What this module deliberately does NOT do, and why:
- *
- *  - **No pricing.** A parlay's combined price is defined once, in
- *    `@unit-talk/contracts` (`priceParlay` / `priceSettledParlay`, UTV2-1906).
- *    Recomputing it here would put a second copy of the rule in the UI, and a
- *    second copy is how the displayed price and the persisted price drift.
- *    `assertNoCombinedPrice` below exists so that drift is a test failure
- *    rather than a discovery.
- *  - **No duplicate-market-identity refusal.** Whether two legs collide is
- *    ticket identity (`deriveParlayTicketIdentity`), which is contract and API
- *    territory. This module keeps both legs and renders whatever refusal the
- *    server returns; it never silently dedupes, because a silent dedupe is a
- *    leg the operator believes they placed and did not.
- *  - **No submission.** There is no multi-leg ticket endpoint yet
- *    (UTV2-1912's API third). A slip carrying more than one leg is therefore
- *    explicitly unsubmittable, which is fail-closed rather than optimistic.
+ *  - The combined price comes from `priceParlay` in `@unit-talk/contracts`, which the API uses
+ *    too. Never work it out here, or the price shown and the price saved can differ.
+ *  - The API decides whether two legs collide. This module keeps both and never drops one,
+ *    because a dropped leg is one the capper believes was placed.
  */
 
+import {
+  isValidAmericanOdds,
+  PARLAY_MARKET_KEY,
+  PARLAY_MAX_LEGS,
+  PARLAY_MIN_LEGS,
+  priceParlay,
+} from '@unit-talk/contracts/ticket';
+import type { SubmitPickPayload } from './api-client';
 import { betFormSchema, type BetFormValues } from './form-schema';
 import { buildSelectionString } from './form-utils';
 import { getMarketTypeLabel, type MarketTypeId } from './market-types';
 
 /** Ticket-level ceiling. Beyond this the slip is refused rather than truncated. */
-export const MAX_SLIP_LEGS = 12;
+export const MAX_SLIP_LEGS = PARLAY_MAX_LEGS;
 
 export interface SlipLeg {
   /** Stable within a session; used as a React key and as the remove/move handle. */
   readonly id: string;
   readonly values: BetFormValues;
+  /** What this leg would send as a single pick, fixed when it was added. */
+  readonly payload: SubmitPickPayload;
 }
 
 export interface LegSummary {
@@ -43,7 +39,6 @@ export interface LegSummary {
   readonly eventName: string;
   readonly selection: string;
   readonly odds: number;
-  readonly units: number;
   readonly sportsbook: string | null;
 }
 
@@ -73,6 +68,11 @@ export type SlipRefusal =
       readonly code: 'leg_incomplete';
       readonly scope: RefusalScope;
       readonly fields: readonly string[];
+      readonly message: string;
+    }
+  | {
+      readonly code: 'leg_refused';
+      readonly scope: RefusalScope;
       readonly message: string;
     }
   | { readonly code: 'slip_full'; readonly scope: RefusalScope; readonly message: string };
@@ -135,6 +135,8 @@ export function describeIncompleteLeg(values: Partial<BetFormValues>): readonly 
 export function addLeg(
   legs: readonly SlipLeg[],
   values: Partial<BetFormValues>,
+  /** Builds what the leg sends. It throws, with a message for the capper, to refuse the leg. */
+  toPayload: (values: BetFormValues) => SubmitPickPayload,
   makeId: () => string,
 ): AddLegResult {
   if (legs.length >= MAX_SLIP_LEGS) {
@@ -169,7 +171,15 @@ export function addLeg(
     };
   }
 
-  const added: SlipLeg = { id: makeId(), values: parsed.data };
+  let payload: SubmitPickPayload;
+  try {
+    payload = toPayload(parsed.data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'This leg cannot be added.';
+    return { ok: false, legs, refusal: { code: 'leg_refused', scope: { kind: 'draft' }, message } };
+  }
+
+  const added: SlipLeg = { id: makeId(), values: parsed.data, payload };
   return { ok: true, legs: [...legs, added], added };
 }
 
@@ -210,7 +220,6 @@ export function summarizeLeg(leg: SlipLeg): LegSummary {
     eventName: values.eventName,
     selection: buildSelectionString(values),
     odds: values.odds,
-    units: values.units,
     sportsbook: values.sportsbook?.trim() ? values.sportsbook : null,
   };
 }
@@ -219,37 +228,73 @@ export function summarizeSlip(legs: readonly SlipLeg[]): readonly LegSummary[] {
   return legs.map(summarizeLeg);
 }
 
-/** A slip is a multi-leg ticket once it carries more than one leg. */
-export function isMultiLegSlip(legs: readonly SlipLeg[]): boolean {
-  return legs.length > 1;
+/** What applies to the whole parlay rather than to a leg. */
+export interface ParlayTerms {
+  units: number;
+  trackOnly: boolean;
+  capper?: string | undefined;
+  /** The combined price the sportsbook shows, as typed. Blank means work it out from the legs. */
+  sportsbookOdds?: number | string | undefined;
 }
 
-/**
- * Why a multi-leg slip cannot be submitted today. Returned as a value rather
- * than thrown so the UI renders the reason instead of the absence of a button.
- */
-export function multiLegSubmissionRefusal(legs: readonly SlipLeg[]): string | null {
-  if (!isMultiLegSlip(legs)) return null;
-  return (
-    'Multi-leg tickets cannot be submitted yet. This slip can be built and reviewed; ' +
-    'ticket submission arrives with the parlay ticket API. Remove legs until one remains to submit a single pick.'
-  );
-}
-
-/**
- * Control for the "the UI never prices a parlay" rule. Returns every key on a
- * summary whose name suggests a combined price. The test asserts it is empty;
- * adding a `combinedOdds` field to `LegSummary` turns that assertion red.
- */
-export function findCombinedPriceKeys(summaries: readonly LegSummary[]): readonly string[] {
-  const suspicious = /combined|parlay|total(?:odds|price)|payout|decimal/i;
-  const keys = new Set<string>();
-  for (const summary of summaries) {
-    for (const key of Object.keys(summary)) {
-      if (suspicious.test(key)) keys.add(key);
-    }
+/** The parlay's price, or null while it can't be known. */
+export function parlayOdds(legs: readonly SlipLeg[], sportsbookOdds: ParlayTerms['sportsbookOdds']): number | null {
+  if (sportsbookOdds !== undefined && sportsbookOdds !== '') {
+    const typed = Number(sportsbookOdds);
+    return isValidAmericanOdds(typed) ? typed : null;
   }
-  return [...keys];
+  if (legs.length < PARLAY_MIN_LEGS || hasSameGameLegs(legs)) return null;
+  return priceParlay(
+    legs.map(({ id, payload, values }) => ({
+      id, market: payload.market, selection: payload.selection, eventName: values.eventName, odds: values.odds,
+    })),
+    1,
+  ).americanOdds;
+}
+
+/** Legs on one game are priced together by the sportsbook, so their prices can't be multiplied. */
+export function hasSameGameLegs(legs: readonly SlipLeg[]): boolean {
+  const games = legs.map(({ payload, values }) =>
+    String(payload.metadata?.['eventId'] ?? [values.sport, values.eventName, values.gameDate].join('|').toLowerCase()),
+  );
+  return new Set(games).size < games.length;
+}
+
+/** Why the slip can't be sent as it is, or null when it can. An empty slip is a single pick. */
+export function parlayProblem(
+  legs: readonly SlipLeg[],
+  sportsbookOdds: ParlayTerms['sportsbookOdds'],
+): string | null {
+  if (legs.length === 0) return null;
+  if (legs.length < PARLAY_MIN_LEGS) {
+    return 'Add another leg to make a parlay, or remove this one to send a single pick.';
+  }
+  if (parlayOdds(legs, sportsbookOdds) !== null) return null;
+  return sportsbookOdds === undefined || sportsbookOdds === ''
+    ? 'Two legs are on the same game. Enter the combined odds your sportsbook shows.'
+    : 'Combined odds must be a whole number, such as +264 or -105.';
+}
+
+/** The whole slip as one submission. Call it only when `parlayProblem` finds nothing. */
+export function buildParlayPayload(legs: readonly SlipLeg[], terms: ParlayTerms): SubmitPickPayload {
+  const books = new Set(legs.map((leg) => leg.values.sportsbook?.trim() ?? ''));
+  const { sportsbook, sportsbookId } = legs[0]?.payload.metadata ?? {};
+  const typed = terms.sportsbookOdds;
+  return {
+    source: 'smart-form',
+    submittedBy: terms.capper,
+    market: PARLAY_MARKET_KEY,
+    selection: `${legs.length}-leg parlay`,
+    ...(typed === undefined || typed === '' ? {} : { odds: Number(typed) }),
+    stakeUnits: terms.units,
+    metadata: {
+      ticketType: 'parlay',
+      distributionMode: terms.trackOnly ? 'track-only' : 'delivery-eligible',
+      capper: terms.capper,
+      ...(books.size === 1 ? { sportsbook, sportsbookId } : {}),
+    },
+    legs: legs.map((leg) => leg.payload),
+  };
 }
 
 /**

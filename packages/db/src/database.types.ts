@@ -1798,6 +1798,64 @@ export type Database = {
           },
         ]
       }
+      pick_legs: {
+        Row: {
+          created_at: string
+          id: string
+          line: number | null
+          market: string
+          metadata: Json
+          odds: number
+          pick_id: string
+          position: number
+          selection: string
+        }
+        Insert: {
+          created_at?: string
+          id: string
+          line?: number | null
+          market: string
+          metadata?: Json
+          odds: number
+          pick_id: string
+          position: number
+          selection: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          line?: number | null
+          market?: string
+          metadata?: Json
+          odds?: number
+          pick_id?: string
+          position?: number
+          selection?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pick_legs_pick_id_fkey"
+            columns: ["pick_id"]
+            isOneToOne: false
+            referencedRelation: "picks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pick_legs_pick_id_fkey"
+            columns: ["pick_id"]
+            isOneToOne: false
+            referencedRelation: "picks_current_state"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pick_legs_pick_id_fkey"
+            columns: ["pick_id"]
+            isOneToOne: false
+            referencedRelation: "v_governed_pick_performance"
+            referencedColumns: ["pick_id"]
+          },
+        ]
+      }
       pick_lifecycle: {
         Row: {
           created_at: string
@@ -4216,6 +4274,17 @@ export type Database = {
           p_pick_id: string
         }
         Returns: boolean
+      }
+      process_parlay_submission_atomic: {
+        Args: {
+          p_event: Json
+          p_idempotency_key: string
+          p_legs: Json
+          p_lifecycle_event: Json
+          p_pick: Json
+          p_submission: Json
+        }
+        Returns: Json
       }
       process_submission_atomic: {
         Args: {

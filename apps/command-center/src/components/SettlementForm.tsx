@@ -71,6 +71,9 @@ export function SettlementForm({
   const [awayScore, setAwayScore] = useState('');
   const [homeScore, setHomeScore] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
+  const [paidOdds, setPaidOdds] = useState('');
+  const asksPaidOdds = market === 'parlay' && selected === 'win';
+  const paidOddsValid = !asksPaidOdds || paidOdds.trim() === '' || /^[+-]?[1-9]\d{2,}$/.test(paidOdds.trim());
 
   const hasSupportedMarketContext =
     supportsSettlementScoreMarket(market) && Boolean(selection?.trim());
@@ -100,6 +103,7 @@ export function SettlementForm({
     resultSourceUrl.trim() !== '' &&
     observedAt.trim() !== '' &&
     scoreReady &&
+    paidOddsValid &&
     canSubmitSettlementScoreCheck(selected, scoreCheck, overrideReason);
 
   function handleSelect(value: ResultType) {
@@ -129,6 +133,7 @@ export function SettlementForm({
       resultSourceUrl,
       observedAt,
       confidence,
+      ...(asksPaidOdds && paidOdds.trim() !== '' ? { settledOdds: Number(paidOdds) } : {}),
       notes: [notes.trim(), scoreMismatch ? `Score-check override: ${overrideReason.trim()}` : '']
         .filter(Boolean)
         .join(' • '),
@@ -257,6 +262,21 @@ export function SettlementForm({
                 </label>
               )}
             </div>
+          )}
+          {asksPaidOdds && (
+            <label className="flex flex-col gap-1 text-xs text-gray-400" htmlFor="settle-paid-odds">
+              Odds paid, only if a leg pushed or was void
+              <input
+                id="settle-paid-odds"
+                className="cc-input"
+                value={paidOdds}
+                onChange={(e) => setPaidOdds(e.target.value)}
+                disabled={isPending}
+                placeholder={odds != null ? `Leave empty for ${odds > 0 ? '+' : ''}${odds}` : 'Example: +264'}
+                autoComplete="off"
+              />
+              {!paidOddsValid && <span className="text-amber-300">Enter American odds, such as +264 or -120.</span>}
+            </label>
           )}
           <p className="text-xs text-gray-500">
             Required. The API refuses a manual settlement of an evidence-plane pick that does not say

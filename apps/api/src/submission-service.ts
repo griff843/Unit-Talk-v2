@@ -771,7 +771,7 @@ export async function processShadowSubmission(
   };
 }
 
-async function resolveNormalizedPickIdentityMetadata(
+export async function resolveNormalizedPickIdentityMetadata(
   payload: SubmissionPayload,
   metadata: Record<string, unknown>,
   repositories: {
@@ -979,7 +979,7 @@ async function resolveParticipantIdentityContext(
  * no event matching the given name. Skipped when the events repository is empty
  * (cold start before first ingest, or InMemory tests without seeded events).
  */
-async function checkEventExistenceGate(eventName: string, events: EventRepository): Promise<void> {
+export async function checkEventExistenceGate(eventName: string, events: EventRepository): Promise<void> {
   const upcoming = await events.listUpcoming(undefined, 90);
   if (upcoming.length === 0) {
     return;
@@ -995,7 +995,7 @@ async function checkEventExistenceGate(eventName: string, events: EventRepositor
 }
 
 /** Artwork fields are server-derived only; a caller can never set them. */
-function stripCallerArtwork(metadata: Record<string, unknown>): Record<string, unknown> {
+export function stripCallerArtwork(metadata: Record<string, unknown>): Record<string, unknown> {
   const { thumbnailUrl: _thumbnailUrl, thumbnailVerified: _thumbnailVerified, ...rest } = metadata;
   return rest;
 }
@@ -1020,7 +1020,7 @@ function readMetadataString(metadata: Record<string, unknown>, key: string): str
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
-async function processSubmissionDuplicate(
+export async function processSubmissionDuplicate(
   existingPick: PickRecord,
   payload: SubmissionPayload,
 ): Promise<SubmissionProcessingResult> {

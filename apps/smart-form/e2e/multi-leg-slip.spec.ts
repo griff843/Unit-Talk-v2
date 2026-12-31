@@ -7,13 +7,8 @@ import { expect, test, type Page } from '@playwright/test';
 // so nothing here can be mistaken for live odds, a real game, or a persisted
 // pick. The harness follows offline-offer-slip.spec.ts.
 //
-// What this proves, and why each assertion is here rather than in the unit
-// suite: the unit suite (test/bet-slip.test.ts) owns the slip's rules; this
-// spec owns the claim that an operator can actually reach them — that adding,
-// removing and reordering legs happen in the browser, that a refused leg does
-// not discard the legs already in the slip, and, decisively, that a multi-leg
-// slip issues NO submission request. The last one cannot be proven by a unit
-// test at all: it is an assertion about the network.
+// The unit suite (test/bet-slip.test.ts) owns the slip's rules. This spec owns the claim that a
+// capper can reach them in a browser: add, reorder and remove legs, and send exactly one parlay.
 test.use({ serviceWorkers: 'block' });
 
 const fixture = {
@@ -22,7 +17,13 @@ const fixture = {
   eventDate: '2026-09-15',
 } as const;
 
-type Submission = { source: string; market: string; odds: number };
+type Submission = {
+  market: string;
+  odds?: number;
+  stakeUnits: number;
+  metadata: Record<string, unknown>;
+  legs?: Array<{ selection: string; odds: number; eventName: string }>;
+};
 
 async function installOfflineFixture(page: Page) {
   const submitted: Submission[] = [];
@@ -88,12 +89,15 @@ async function installOfflineFixture(page: Page) {
         },
       });
     }
+    if (url.pathname === '/api/reference-data/search/teams') {
+      const query = (url.searchParams.get('q') ?? '').toLowerCase();
+      return fulfill({
+        data: TEAMS.filter((name) => query && name.toLowerCase().includes(query)).map((name) => ({
+          participantId: `fixture-${name}`, displayName: name, participantType: 'team',
+        })),
+      });
+    }
     if (url.pathname.startsWith('/api/reference-data/')) {
-      // Team and player search answer 200-with-nothing rather than an error.
-      // That is what puts the form on its honest manual-entry path, which is
-      // the path the contained pilot actually uses: NFL has 32 team rows and
-      // zero players, and NCAAF nothing at all, so canonical resolution is
-      // absent rather than broken.
       return fulfill({ data: [] });
     }
     if (url.pathname.startsWith('/api/')) {
@@ -104,178 +108,118 @@ async function installOfflineFixture(page: Page) {
   return { submitted, denied };
 }
 
-const AWAY = 'Fixture Away Football';
-const HOME = 'Fixture Home Football';
+const TEAMS = ['Fixture Ants', 'Fixture Bees', 'Fixture Cats', 'Fixture Dogs'];
 
-/**
- * Reach the manual NFL moneyline form with both sides entered.
- *
- * The manual path is the one the contained pilot actually uses: with no
- * canonical NFL team rows reachable, team search resolves nothing and the form
- * offers "No teams found? Enter both manually". Driving that path rather than
- * the live-offer browse keeps this spec independent of reference-data coverage.
- */
-async function openManualMoneyline(page: Page) {
+/** An NFL moneyline form with a conviction and one unit chosen. */
+async function openMoneyline(page: Page) {
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
   await page.getByLabel('Date', { exact: true }).fill(fixture.eventDate);
   await page.getByRole('button', { name: /ML\s*Moneyline/i }).first().click();
-  await page.getByLabel('Away Team').fill(AWAY);
-  await page.getByLabel('Home Team').fill(HOME);
-  await page.getByRole('button', { name: /Enter both manually/i }).click();
-  await expect(page.getByLabel('Matchup')).toHaveValue(`${AWAY} @ ${HOME}`);
-  await page.getByRole('button', { name: '7', exact: true }).click();
-  await page.getByRole('button', { name: '1u', exact: true }).click();
+}
+
+async function chooseGame(page: Page, away: string, home: string) {
+  await page.getByLabel('Away Team').fill(away);
+  await page.getByRole('button', { name: new RegExp(`${away}\\s+team`, 'i') }).first().click();
+  await page.getByLabel('Home Team').fill(home);
+  await page.getByRole('button', { name: new RegExp(`${home}\\s+team`, 'i') }).first().click();
 }
 
 /** Fill the one leg the form is currently editing. */
 async function fillLeg(page: Page, team: string, odds: string) {
   await page.getByRole('group', { name: 'Team to Win' }).getByRole('button', { name: team, exact: true }).click();
   await page.getByLabel('Odds', { exact: true }).fill(odds);
+  await page.getByRole('button', { name: '7', exact: true }).click();
 }
 
-test('an operator builds, reorders and trims a multi-leg slip, and it never submits', async ({ page }) => {
-  const { submitted, denied } = await installOfflineFixture(page);
-  await openManualMoneyline(page);
+const submit = (page: Page) => page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
-  const addLeg = page.getByTestId('add-leg-button');
-  const legs = page.getByTestId('slip-leg');
-
-  // A slip starts empty and the single-pick path is untouched.
-  await expect(legs).toHaveCount(0);
-
-  await fillLeg(page, 'Fixture Away Football', '-110');
-  await addLeg.click();
-  await expect(legs).toHaveCount(1);
-  await expect(legs.first()).toContainText('Fixture Away Football');
-
-  // A refused leg must not discard the leg already in the slip. Clearing the
-  // odds makes the candidate incomplete; the refusal names the field.
-  await page.getByLabel('Odds', { exact: true }).fill('');
-  await addLeg.click();
-  await expect(page.getByTestId('slip-refusal')).toContainText('Odds');
-  await expect(legs).toHaveCount(1);
-
-  await fillLeg(page, 'Fixture Home Football', '+135');
-  await addLeg.click();
-  await expect(legs).toHaveCount(2);
-  await expect(legs.nth(0)).toContainText('Fixture Away Football');
-  await expect(legs.nth(1)).toContainText('Fixture Home Football');
-
-  // Reorder: the second leg moves to the front and nothing else changes.
-  await legs.nth(1).getByRole('button', { name: 'Move leg 2 up' }).click();
-  await expect(legs.nth(0)).toContainText('Fixture Home Football');
-  await expect(legs.nth(1)).toContainText('Fixture Away Football');
-  await expect(legs).toHaveCount(2);
-
-  // Two legs make this a multi-leg ticket, which has no submission path yet.
-  // The reason is rendered rather than the button silently disappearing.
-  await expect(page.getByTestId('multi-leg-refusal')).toContainText('cannot be submitted yet');
-  await page.getByTestId('smart-form-submit-button').first().click();
-  await expect(page.getByTestId('multi-leg-refusal')).toBeVisible();
-  expect(submitted, 'a multi-leg slip must not reach the submission endpoint').toEqual([]);
-
-  // Removing a leg returns the slip to a submittable single pick.
-  await legs.nth(0).getByRole('button', { name: 'Remove leg 1' }).click();
-  await expect(legs).toHaveCount(1);
-  await expect(page.getByTestId('multi-leg-refusal')).toHaveCount(0);
-
-  expect(denied, 'No nonlocal request should be attempted').toEqual([]);
-});
-
-test('the slip never displays a combined parlay price', async ({ page }) => {
-  // Pricing a parlay is @unit-talk/contracts' job (priceParlay, UTV2-1906).
-  // If the UI ever grows its own copy of that rule, the displayed price and the
-  // persisted price can disagree; this assertion is what makes that a failure
-  // rather than a discovery.
-  const { denied } = await installOfflineFixture(page);
-  await openManualMoneyline(page);
-
-  await fillLeg(page, 'Fixture Away Football', '-110');
-  await page.getByTestId('add-leg-button').click();
-  await fillLeg(page, 'Fixture Home Football', '+135');
-  await page.getByTestId('add-leg-button').click();
-  await expect(page.getByTestId('slip-leg')).toHaveCount(2);
-
-  const slip = page.getByTestId('slip-legs');
-  await expect(slip).not.toContainText(/combined/i);
-  await expect(slip).not.toContainText(/parlay odds/i);
-  await expect(slip).not.toContainText(/total payout/i);
-  expect(denied).toEqual([]);
-});
-
-// UTV2-1916 — a refusal is rendered where it belongs, in a slip big enough for
-// "where" to matter.
-//
-// UTV2-1915 rendered every refusal into one region above the leg list. With one
-// leg that is unambiguous; with three it is not, and nothing in the value said
-// which row a message meant. The refusal now carries a scope — draft, leg, or
-// slip — and the panel renders a leg-scoped one inside its own <li>, associated
-// by `aria-describedby` rather than by proximity.
-//
-// What this test can and cannot reach, stated plainly rather than worked
-// around: the *negative* half is operator-reachable today and is asserted here
-// at both widths — a refusal that names no leg must not appear at any row. The
-// *positive* half has no operator-reachable producer yet, because `addLeg`
-// refuses to admit a leg that fails validation, so no committed leg can be
-// incomplete. Weakening that guard to manufacture one would delete the
-// guarantee UTV2-1915 exists for. The producer arrives with the parlay ticket
-// API (UTV2-1912's API third), which returns per-leg refusals the server
-// derived; `legRefusalMessages` is the channel it renders through, and the unit
-// suite proves the keying. That gap is recorded in the proof bundle, not hidden.
 for (const viewport of [
   { name: 'desktop', width: 1440, height: 1000 },
   { name: 'mobile', width: 390, height: 844 },
 ] as const) {
-  test(`a refusal that names no leg is not attributed to a row (${viewport.name})`, async ({ page }) => {
+  test(`a capper builds a parlay and sends it once (${viewport.name})`, async ({ page }) => {
     const { submitted, denied } = await installOfflineFixture(page);
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await openManualMoneyline(page);
-
+    await openMoneyline(page);
     const addLeg = page.getByTestId('add-leg-button');
     const legs = page.getByTestId('slip-leg');
+    const terms = page.getByTestId('parlay-terms');
 
-    await fillLeg(page, 'Fixture Away Football', '-110');
+    await chooseGame(page, 'Fixture Ants', 'Fixture Bees');
+    await fillLeg(page, 'Fixture Ants', '-110');
     await addLeg.click();
-    await fillLeg(page, 'Fixture Home Football', '+135');
-    await addLeg.click();
-    await fillLeg(page, 'Fixture Away Football', '-125');
-    await addLeg.click();
-    await expect(legs).toHaveCount(3);
+    await expect(legs).toHaveCount(1);
 
-    // Every committed leg validated on entry, so no row carries a refusal.
-    await expect(page.getByTestId('slip-leg-refusal')).toHaveCount(0);
-    for (let i = 0; i < 3; i += 1) {
-      await expect(legs.nth(i)).not.toHaveAttribute('aria-describedby', /.+/);
-    }
+    // One leg is not a parlay, and sending it as the single in the form would surprise the capper.
+    await expect(page.getByTestId('parlay-problem')).toContainText('Add another leg');
+    await submit(page);
+    expect(submitted).toEqual([]);
 
-    // Now refuse the *candidate* leg. It is draft-scoped: it never entered the
-    // slip, so there is no row that holds it. Before UTV2-1916 this message and
-    // a leg-scoped one were indistinguishable to the operator.
+    // A refused leg names its field, blames no row, and keeps the legs already there.
     await page.getByLabel('Odds', { exact: true }).fill('');
     await addLeg.click();
     await expect(page.getByTestId('slip-refusal')).toContainText('Odds');
-    await expect(legs).toHaveCount(3);
-    await expect(
-      page.getByTestId('slip-leg-refusal'),
-      'a refusal that names no leg must not be rendered at a row',
-    ).toHaveCount(0);
-    for (let i = 0; i < 3; i += 1) {
-      await expect(legs.nth(i)).not.toHaveAttribute('aria-describedby', /.+/);
+    await expect(page.getByTestId('slip-leg-refusal')).toHaveCount(0);
+    await expect(legs).toHaveCount(1);
+
+    await chooseGame(page, 'Fixture Cats', 'Fixture Dogs');
+    await fillLeg(page, 'Fixture Dogs', '+150');
+    await addLeg.click();
+    await expect(legs).toHaveCount(2);
+    await expect(terms).toContainText('+377');
+    await expect(page.getByTestId('parlay-problem')).toHaveCount(0);
+
+    await legs.nth(1).getByRole('button', { name: 'Move leg 2 up' }).click();
+    await expect(legs.nth(0)).toContainText('Fixture Dogs');
+    if (process.env.SLIP_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.SLIP_SCREENSHOTS}/slip-${viewport.name}.png`, fullPage: true });
     }
 
-    // The three-leg slip still refuses submission and still reaches nothing.
-    await expect(page.getByTestId('multi-leg-refusal')).toContainText('cannot be submitted yet');
-    // Two submit controls carry this id — the desktop panel button (`hidden
-    // lg:flex`) and the mobile sticky bar (`lg:hidden`) — and exactly one is
-    // visible at a given width. `.first()` picks by DOM order, not by what the
-    // operator can actually reach, so at 390px it selects the hidden desktop
-    // one and the click never happens. Select the visible control instead, so
-    // this assertion exercises the button the operator would press at each
-    // width rather than whichever happens to come first in the markup.
-    await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
-    expect(submitted, 'a multi-leg slip must not reach the submission endpoint').toEqual([]);
+    await submit(page);
+    await expect(page.getByTestId('parlay-receipt')).toContainText('+377');
+    expect(submitted).toHaveLength(1);
+    const [parlay] = submitted;
+    expect([parlay!.market, parlay!.stakeUnits, parlay!.odds]).toEqual(['parlay', 1, undefined]);
+    expect(parlay!.metadata).toMatchObject({ ticketType: 'parlay', distributionMode: 'track-only' });
+    expect(parlay!.legs?.map((leg) => [leg.eventName, leg.odds])).toEqual([
+      ['Fixture Cats @ Fixture Dogs', 150],
+      ['Fixture Ants @ Fixture Bees', -110],
+    ]);
 
+    await page.getByRole('button', { name: 'Submit Another Pick' }).click();
+    await expect(legs).toHaveCount(0);
     expect(denied, 'No nonlocal request should be attempted').toEqual([]);
   });
 }
+
+test('two legs on one game need the sportsbook price', async ({ page }) => {
+  const { submitted, denied } = await installOfflineFixture(page);
+  await openMoneyline(page);
+  await chooseGame(page, 'Fixture Ants', 'Fixture Bees');
+  await fillLeg(page, 'Fixture Ants', '-110');
+  await page.getByTestId('add-leg-button').click();
+  await fillLeg(page, 'Fixture Ants', '-125');
+  await page.getByTestId('add-leg-button').click();
+  await expect(page.getByTestId('parlay-problem')).toContainText('same game');
+  await submit(page);
+  expect(submitted).toEqual([]);
+
+  await page.getByTestId('parlay-terms').getByRole('textbox').fill('+250');
+  await submit(page);
+  await expect(page.getByTestId('parlay-receipt')).toContainText('+250');
+  expect(submitted.map((sent) => sent.odds)).toEqual([250]);
+  expect(denied).toEqual([]);
+});
+
+test('a game entered by hand cannot be a leg', async ({ page }) => {
+  await installOfflineFixture(page);
+  await openMoneyline(page);
+  await page.getByLabel('Away Team').fill('Unlisted One');
+  await page.getByLabel('Home Team').fill('Unlisted Two');
+  await page.getByRole('button', { name: /Enter both manually/i }).click();
+  await fillLeg(page, 'Unlisted One', '-110');
+  await page.getByTestId('add-leg-button').click();
+  await expect(page.getByTestId('slip-refusal')).toContainText('settled by hand');
+  await expect(page.getByTestId('slip-leg')).toHaveCount(0);
+});

@@ -6,6 +6,7 @@
  * which picks they put in doubt. A pick in doubt is left out of every record and recap until
  * a person settles it again by hand, with the same result or another one. Nothing here writes.
  */
+import { readSettledOdds } from '@unit-talk/contracts';
 import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
 import { readOutcomeAtValue, type GradedOutcome } from './graded-outcome.js';
 
@@ -38,6 +39,8 @@ export interface ScoreChange {
 export interface DisputingChange extends ScoreChange {
   /** The pick's result at the reported value. Null when it cannot be worked out. */
   outcome: GradedOutcome | null;
+  /** On a parlay: the ticket ends as it was graded, at the price it was graded at. */
+  asGraded?: boolean;
 }
 
 export interface ScoreDispute {
@@ -102,6 +105,16 @@ export function openScoreReview(repositories: ScoreReviewRepositories): ScoreRev
 
   return {
     async forPick(pickOrId, history) {
+      const parlay = findParlayRow(history);
+      if (parlay) {
+        const { byEvent, readBackTo } = await readLog();
+        const ticket =
+          typeof pickOrId === 'string' ? await repositories.picks?.findPickById(pickOrId) : pickOrId;
+        const ticketOdds = ticket?.odds ?? null;
+        const changes = await readParlayChanges(parlay, byEvent, readResults);
+        return (asOf = Infinity) =>
+          judge(history, parlay.row, changes, readBackTo, asOf, ticketOdds);
+      }
       const graded = findGradedRow(history);
       if (!graded) return () => null;
       const { byEvent, readBackTo } = await readLog();
@@ -161,7 +174,16 @@ function judge(
   changes: readonly DisputingChange[],
   readBackTo: number,
   asOf: number,
+  /** What a settlement that names no other price was paid at. */
+  ticketOdds: number | null = null,
 ): ScoreDispute | null {
+  // A change that agrees with the grading contradicts a person who has since settled the
+  // pick another way, or at another price.
+  const contradicts = (change: DisputingChange, current: SettlementRecord) =>
+    change.outcome !== current.result ||
+    (change.asGraded === true &&
+      readSettledOdds(current.payload, ticketOdds) !==
+        readSettledOdds(gradedRow.payload, ticketOdds));
   const settled = history
     .filter((row) => row.status === 'settled' && Date.parse(row.created_at) < asOf)
     .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
@@ -183,7 +205,7 @@ function judge(
   const open = changes.filter((change) => {
     const recordedAt = Date.parse(change.recordedAt);
     return (
-      recordedAt >= reviewedAt && recordedAt < asOf && change.outcome !== current.result
+      recordedAt >= reviewedAt && recordedAt < asOf && contradicts(change, current)
     );
   });
   if (open.length > 0) {
@@ -223,6 +245,110 @@ function findGradedRow(
     };
   }
   return null;
+}
+
+interface GradedLeg {
+  outcome: string;
+  bet: { selection: string; line: number | null };
+  /** Absent for a leg that was still open when another leg lost the ticket. */
+  graded: GradedRow | null;
+}
+
+/** The automatic settlement of a parlay and what each leg was graded on. */
+function findParlayRow(
+  history: readonly SettlementRecord[],
+): { row: SettlementRecord; legs: GradedLeg[] } | null {
+  for (const row of history) {
+    if (row.source !== 'grading' || row.status !== 'settled') continue;
+    const context = asRecord(asRecord(row.payload)['gradingContext']);
+    if (context['ticketType'] !== 'parlay' || !Array.isArray(context['legs'])) continue;
+    return {
+      row,
+      legs: (context['legs'] as unknown[]).map((value) => {
+        const leg = asRecord(value);
+        const { eventId, gameResultId, outcome, selection, line } = leg;
+        const marketKey = leg['marketKey'] ?? leg['voidReason'];
+        return {
+          outcome: String(outcome),
+          bet: { selection: String(selection), line: typeof line === 'number' ? line : null },
+          graded:
+            typeof eventId === 'string' && typeof marketKey === 'string'
+              ? {
+                  eventId,
+                  marketKey,
+                  gameResultId: typeof gameResultId === 'string' ? gameResultId : null,
+                }
+              : null,
+        };
+      }),
+    };
+  }
+  return null;
+}
+
+/**
+ * The changes that touch a leg, each with the ticket's result once it was recorded. That result
+ * comes from every leg as the records up to then had it: one lost leg loses the ticket, and a
+ * ticket whose legs all stand as graded has the graded result. Anything else can move the price
+ * as well as the result, so it is left unknown and a person decides.
+ *
+ * Once a record has moved one leg, a change that only confirms another leg, which never moved, is
+ * left out: it says nothing about the leg in doubt, and that leg's own record still counts. With
+ * no such record, a person's correction rests on something that was never recorded, and a change
+ * that confirms the grading asks again.
+ */
+async function readParlayChanges(
+  { row, legs }: { row: SettlementRecord; legs: readonly GradedLeg[] },
+  byEvent: ReadonlyMap<string, ScoreChange[]>,
+  readResults: ResultReader,
+): Promise<DisputingChange[]> {
+  const changed = await Promise.all(
+    legs.map(async (leg, index) => {
+      const { graded } = leg;
+      const sameMarket = graded
+        ? (byEvent.get(graded.eventId) ?? []).filter((change) => change.marketKey === graded.marketKey)
+        : [];
+      if (!graded || sameMarket.length === 0) return [];
+      const participant = await readGradedParticipant(graded, readResults);
+      return sameMarket
+        .filter((change) => participant === undefined || change.participantId === participant)
+        .map((change) => ({
+          index,
+          change,
+          at: Date.parse(change.recordedAt),
+          outcome:
+            leg.outcome === 'void'
+              ? null
+              : readOutcomeAtValue(leg.bet, change.marketKey, change.reported),
+        }));
+    }),
+  );
+  const entries = changed.flat();
+  const current: (string | null)[] = legs.map((leg) => leg.outcome);
+  const disputing: DisputingChange[] = [];
+  const movedLegs = new Set<number>();
+  // Legs that changed at the same moment are read together.
+  for (const at of [...new Set(entries.map((entry) => entry.at))].sort((x, y) => x - y)) {
+    const together = entries.filter((entry) => entry.at === at);
+    for (const { index, outcome } of together) {
+      if (outcome !== legs[index]!.outcome) movedLegs.add(index);
+    }
+    if (movedLegs.size > 0 && together.every(({ index }) => !movedLegs.has(index))) continue;
+    for (const { index } of together) {
+      const outcomes = new Set(
+        together.filter((entry) => entry.index === index).map((entry) => entry.outcome),
+      );
+      current[index] = outcomes.size === 1 ? [...outcomes][0]! : null;
+    }
+    const asGraded = legs.every((leg, index) => current[index] === leg.outcome);
+    const outcome = asGraded
+      ? (row.result as GradedOutcome)
+      : current.includes('loss')
+        ? 'loss'
+        : null;
+    disputing.push(...together.map(({ change }) => ({ ...change, outcome, asGraded })));
+  }
+  return disputing;
 }
 
 type ResultReader = (

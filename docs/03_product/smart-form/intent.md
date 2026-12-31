@@ -191,6 +191,19 @@ criteria 1 and 13). Payout is computed from American odds and units (`calcPayout
 Conviction (1–10, required) is entered here and mapped to submission `confidence` — see §6.2 for the
 contradiction this resolves.
 
+**Parlays** (rules agreed by Griff, 2026-12-31). The slip takes 2 to 12 legs and is sent as one pick:
+
+- The combined odds are worked out from the legs, or the capper types the sportsbook's price. With two
+  legs on one game the typed price is required, because a sportsbook prices those together.
+- One stake, 1 to 5 units, covers the whole parlay.
+- A leg that pushes or is void drops out and the parlay pays on the rest. If every leg drops out, it is a
+  push. If what is left is on one game, a person enters what the sportsbook paid.
+- An official parlay may only hold legs in sports open for official picks. Any other can be Track Only.
+- A bet that is settled by hand, such as one with a game or player typed in, can't be a leg.
+
+The price has one definition, `priceParlay` in `@unit-talk/contracts/ticket`. The legs are rows in
+`pick_legs`, and only the API writes them.
+
 ### 3.7 Submit
 
 `POST /api/submissions`, source pinned to `smart-form`, body capped at 64KB. Client-side guards

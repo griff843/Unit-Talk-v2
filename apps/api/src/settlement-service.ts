@@ -1,7 +1,10 @@
 import {
   createLifecycleEvent,
+  isParlayTicket,
   isTrackOnlyPickMetadata,
+  readSettledOdds,
   validateSettlementRequest,
+  type ParlayLegOutcome,
   type OperatorGradingContext,
   type PickLifecycleState,
   type SettlementRequest,
@@ -101,6 +104,16 @@ export async function recordPickSettlement(
     throw new ApiError(404, 'PICK_NOT_FOUND', `Pick not found: ${pickId}`);
   }
 
+  if (isParlayTicket(pick.metadata)) {
+    request = await keepSettledOdds(pick.id, request, repositories.settlements);
+  } else if (request.settledOdds !== undefined) {
+    throw new ApiError(
+      400,
+      'INVALID_SETTLEMENT_REQUEST',
+      'settledOdds is only for a parlay with a pushed or void leg',
+    );
+  }
+
   if (request.status === 'manual_review') {
     return recordManualReview(pick, request, repositories);
   }
@@ -151,6 +164,21 @@ export async function recordPickSettlement(
   );
 }
 
+/** A person who confirms a win without naming a price keeps the price it was settled at. */
+async function keepSettledOdds(
+  pickId: string,
+  request: SettlementRequest,
+  settlements: SettlementRepository,
+): Promise<SettlementRequest> {
+  if (request.result !== 'win' || request.settledOdds !== undefined) return request;
+  const newestFirst = [...(await settlements.listByPick(pickId))].sort((left, right) =>
+    right.created_at.localeCompare(left.created_at),
+  );
+  const settledOdds =
+    newestFirst.map((row) => readSettledOdds(row.payload, null)).find((odds) => odds !== null) ?? null;
+  return settledOdds === null ? request : { ...request, settledOdds };
+}
+
 export type AutomaticSettlementResult = 'win' | 'loss' | 'push' | 'void';
 
 export interface GradingContext {
@@ -169,8 +197,46 @@ export interface VoidContext {
   gameResultId?: string;
 }
 
+/** How one leg stood when its ticket was settled. `pending` can only stand next to a lost leg. */
+export interface ParlayLegContext {
+  [detail: string]: unknown;
+  legId: string;
+  position: number;
+  selection: string;
+  odds: number;
+  outcome: ParlayLegOutcome;
+}
+
+/** What a parlay was settled on: every leg, and the price if a leg dropped out. */
+export interface ParlayContext {
+  [detail: string]: unknown;
+  ticketType: 'parlay';
+  legs: ParlayLegContext[];
+  /** Set when a leg pushed or was void: the price of the legs that were left. */
+  settledOdds?: number;
+}
+
+export type AutomaticContext = GradingContext | VoidContext | ParlayContext;
+
+function isParlayContext(context: AutomaticContext): context is ParlayContext {
+  return context['ticketType'] === 'parlay';
+}
+
+/** A parlay's price has no single market to compare with, so it has no closing-line value. */
+const PARLAY_CLV_PAYLOAD = {
+  clvStatus: 'not_applicable',
+  clvUnavailableReason: 'parlay',
+  clvSkipReason: 'A parlay has no closing line of its own',
+};
+
+/** Saved next to the result, and read with `readSettledOdds` by everything that works out units. */
+function settledOddsPayload(odds: number | undefined): { settledOdds?: number } {
+  return odds === undefined ? {} : { settledOdds: odds };
+}
+
 /** The stored fact an automatic settlement rests on. */
-function automaticEvidenceRef(context: GradingContext | VoidContext): string {
+function automaticEvidenceRef(context: AutomaticContext): string {
+  if (isParlayContext(context)) return `parlay-legs:${context.legs.length}`;
   return context.gameResultId ? `game-result:${context.gameResultId}` : `event:${context.eventId}`;
 }
 
@@ -184,7 +250,7 @@ const VOID_CLV_PAYLOAD = {
 export async function recordGradedSettlement(
   pickId: string,
   result: AutomaticSettlementResult,
-  gradingContext: GradingContext | VoidContext,
+  gradingContext: AutomaticContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -217,7 +283,7 @@ export async function recordGradedSettlement(
   // says the closing-line value is unavailable and why.
   let clvOutcome: CLVComputationOutcome | null = null;
   let clvLookupError: string | null = null;
-  if (result !== 'void') {
+  if (result !== 'void' && !isParlayContext(gradingContext)) {
     try {
       const clvContext = await buildCLVContextFromGradingEvent(
         gradingContext.eventId,
@@ -243,12 +309,15 @@ export async function recordGradedSettlement(
     correction: false,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
+    ...settledOddsPayload(isParlayContext(gradingContext) ? gradingContext.settledOdds : undefined),
     clv: clv ?? null,
     ...(clvOutcome
       ? buildClvDiagnosticPayload(clvOutcome)
       : result === 'void'
         ? VOID_CLV_PAYLOAD
-        : {
+        : isParlayContext(gradingContext)
+          ? PARLAY_CLV_PAYLOAD
+          : {
             clvStatus: 'lookup_failed',
             clvUnavailableReason: 'lookup_failed',
             clvSkipReason: `Closing-line lookup failed: ${clvLookupError ?? 'unknown error'}`,
@@ -262,7 +331,9 @@ export async function recordGradedSettlement(
   }
 
   const profitLossUnits =
-    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
+    result === 'void'
+      ? 0
+      : computeProfitLossUnits(result, readSettledOdds(payload, pick.odds), pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -487,7 +558,7 @@ export function isEvidencePlanePick(
 export async function recordEvidenceSettlement(
   pickId: string,
   result: AutomaticSettlementResult,
-  gradingContext: GradingContext | VoidContext,
+  gradingContext: AutomaticContext,
   repositories: {
     picks: PickRepository;
     settlements: SettlementRepository;
@@ -513,7 +584,7 @@ export async function recordEvidenceSettlement(
   }
 
   let clvOutcome: CLVComputationOutcome | null = null;
-  if (result !== 'void') {
+  if (result !== 'void' && !isParlayContext(gradingContext)) {
     const clvContext = await buildCLVContextFromGradingEvent(
       gradingContext.eventId,
       pick,
@@ -532,8 +603,9 @@ export async function recordEvidenceSettlement(
     evidencePlane: true,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
+    ...settledOddsPayload(isParlayContext(gradingContext) ? gradingContext.settledOdds : undefined),
     clv,
-    ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : VOID_CLV_PAYLOAD),
+    ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : isParlayContext(gradingContext) ? PARLAY_CLV_PAYLOAD : VOID_CLV_PAYLOAD),
   };
 
   if (clv) {
@@ -543,7 +615,9 @@ export async function recordEvidenceSettlement(
   }
 
   const profitLossUnits =
-    result === 'void' ? 0 : computeProfitLossUnits(result, pick.odds, pick.stake_units);
+    result === 'void'
+      ? 0
+      : computeProfitLossUnits(result, readSettledOdds(payload, pick.odds), pick.stake_units);
   if (profitLossUnits !== null) {
     payload['profitLossUnits'] = profitLossUnits;
   }
@@ -713,6 +787,7 @@ async function recordOperatorEvidenceSettlement(
       : {}),
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
+    ...settledOddsPayload(request.settledOdds),
     // Not "CLV was zero" — CLV was not computable. An evidence-plane pick has no
     // resolved event, so there is no scope in which a closing line exists.
     clv: null,
@@ -720,7 +795,11 @@ async function recordOperatorEvidenceSettlement(
   };
 
   if (result === 'win' || result === 'loss' || result === 'push') {
-    const profitLossUnits = computeProfitLossUnits(result, pick.odds, pick.stake_units);
+    const profitLossUnits = computeProfitLossUnits(
+      result,
+      request.settledOdds ?? pick.odds,
+      pick.stake_units,
+    );
     if (profitLossUnits !== null) {
       payload['profitLossUnits'] = profitLossUnits;
     }
@@ -924,7 +1003,7 @@ async function recordInitialSettlement(
 
   // CLV computation (fail-open) — same logic as recordGradedSettlement
   let clvOutcome: CLVComputationOutcome | null = null;
-  if (repositories.providerOffers && repositories.participants && repositories.events && repositories.eventParticipants) {
+  if (!isParlayTicket(pick.metadata) && repositories.providerOffers && repositories.participants && repositories.events && repositories.eventParticipants) {
     try {
       clvOutcome = await computeCLVOutcome(pick, {
         providerOffers: repositories.providerOffers,
@@ -943,7 +1022,7 @@ async function recordInitialSettlement(
   // P/L computation from result and pick odds/stake
   const profitLossUnits = computeProfitLossUnits(
     request.result ?? null,
-    pick.odds,
+    request.settledOdds ?? pick.odds,
     pick.stake_units,
   );
 
@@ -953,6 +1032,7 @@ async function recordInitialSettlement(
     ...reviewed,
     ...buildPickProvenancePayload(pick),
     ...buildStakeIntegrityPayload(pick.stake_units),
+    ...settledOddsPayload(request.settledOdds),
     clv: clv ?? null,
     ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : {}),
     ...(clv ? {
@@ -1132,7 +1212,7 @@ async function recordSettlementCorrection(
 
   // CLV computation on correction (fail-open)
   let clvOutcome: CLVComputationOutcome | null = null;
-  if (repositories.providerOffers && repositories.participants && repositories.events && repositories.eventParticipants) {
+  if (!isParlayTicket(pick.metadata) && repositories.providerOffers && repositories.participants && repositories.events && repositories.eventParticipants) {
     try {
       clvOutcome = await computeCLVOutcome(pick, {
         providerOffers: repositories.providerOffers,
@@ -1150,7 +1230,7 @@ async function recordSettlementCorrection(
 
   const profitLossUnits = computeProfitLossUnits(
     request.result ?? null,
-    pick.odds,
+    request.settledOdds ?? pick.odds,
     pick.stake_units,
   );
 
@@ -1173,6 +1253,7 @@ async function recordSettlementCorrection(
       priorSettlementRecordId: latest.id,
       ...buildPickProvenancePayload(pick),
       ...buildStakeIntegrityPayload(pick.stake_units),
+      ...settledOddsPayload(request.settledOdds),
       clv: clv ?? null,
       ...(clvOutcome ? buildClvDiagnosticPayload(clvOutcome) : {}),
       ...(clv ? {

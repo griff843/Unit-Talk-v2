@@ -784,3 +784,18 @@ test('WORK-2026110302: an unverified thumbnail is dropped while the Discord mess
   assert.equal(body.embeds.length, 1);
   assert.equal(body.embeds[0]!['thumbnail'], undefined);
 });
+
+test('a parlay is posted with its legs, and a single pick has none', () => {
+  const outbox = createOutboxRecord('discord:official-picks');
+  const payload = outbox.payload as Record<string, unknown>;
+  const fields = (metadata: Record<string, unknown>) =>
+    buildDiscordMessagePayload({ ...outbox, payload: { ...payload, metadata } as typeof outbox.payload })
+      .embeds[0]!.fields.filter((field) => field.name === 'Legs');
+  const legs = [
+    { selection: 'Lakers ML', eventName: 'Suns @ Lakers', odds: 150 },
+    { selection: 'Over 220', eventName: 'Heat @ Knicks', odds: -110 },
+  ];
+  const [shown] = fields({ ticketType: 'parlay', legs });
+  assert.ok(shown?.value.includes('Lakers ML') && shown.value.includes('Heat @ Knicks'));
+  assert.deepEqual(fields({ ticketType: 'single', legs }), []);
+});

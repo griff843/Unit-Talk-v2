@@ -1,7 +1,11 @@
 import {
   humanCapperDeliveryAuthorizationKey,
+  isParlayTicket,
   isValidPickUnits,
+  PARLAY_MAX_LEGS,
+  PARLAY_MIN_LEGS,
   PICK_UNITS_RULE,
+  type SubmissionLeg,
   type SubmissionPayload,
 } from '@unit-talk/contracts';
 import {
@@ -179,6 +183,8 @@ function coerceSubmissionPayload(
   // WORK-2026092802 TRACK_ONLY_INTENT_GUARD_END
   // UTV2-1672 CAPPER_TRACK_ONLY_PIN_GUARD_END
 
+  const legs = coerceLegs(payload.legs, metadata);
+
   // UTV2-1672 SMART_FORM_HTTP_CONTRACT_GUARD_START
   // `smart-form` is also a legacy plain source label used by in-process
   // service callers, so smart-form-validation.ts keys its canonical contract on
@@ -197,7 +203,8 @@ function coerceSubmissionPayload(
         'Smart Form submissions must declare metadata.distributionMode.',
       );
     }
-    if (metadata['participantResolution'] === undefined) {
+    // Each leg of a parlay carries its own, checked in parlay-submission-service.ts.
+    if (legs === undefined && metadata['participantResolution'] === undefined) {
       throw new ApiError(
         400,
         'SMART_FORM_CONTRACT_REQUIRED',
@@ -229,7 +236,32 @@ function coerceSubmissionPayload(
     confidence: readOptionalNumber(payload.confidence),
     eventName: readOptionalString(payload.eventName),
     metadata: buildSubmissionMetadata(metadata, traceContext),
+    ...(legs ? { legs } : {}),
   };
+}
+
+/** The legs of a parlay, or undefined for every other pick. A half-described parlay is refused. */
+function coerceLegs(
+  value: unknown,
+  metadata: Record<string, unknown>,
+): SubmissionLeg[] | undefined {
+  const isParlay = isParlayTicket(metadata);
+  if (value === undefined && !isParlay) return undefined;
+  if (!isParlay || !Array.isArray(value) || value.length > PARLAY_MAX_LEGS || !value.every(isRecord)) {
+    throw new ApiError(
+      400,
+      'INVALID_SUBMISSION',
+      `A parlay needs ticketType "parlay" and a list of ${PARLAY_MIN_LEGS} to ${PARLAY_MAX_LEGS} legs.`,
+    );
+  }
+  return value.map((leg: Record<string, unknown>) => ({
+    market: readString(leg.market),
+    selection: readString(leg.selection),
+    line: readOptionalNumber(leg.line),
+    odds: readOptionalNumber(leg.odds),
+    eventName: readOptionalString(leg.eventName),
+    metadata: isRecord(leg.metadata) ? { ...leg.metadata } : {},
+  }));
 }
 
 function buildSubmissionMetadata(

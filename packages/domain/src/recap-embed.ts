@@ -2,6 +2,7 @@ import {
   buildResultPresentation,
   type PresentationEmbed,
   type PresentationField,
+  type PresentationLeg,
   type SettledPresentationState,
 } from './discord-presentation.js';
 
@@ -21,6 +22,8 @@ export interface RecapEmbedInput {
   settledAt?: string | null | undefined;
   previousResult?: string | null | undefined;
   correctedResult?: 'win' | 'loss' | 'push' | 'void' | null | undefined;
+  /** The legs of a parlay with how each ended. */
+  legs?: readonly PresentationLeg[] | undefined;
 }
 export type RecapEmbedField = PresentationField;
 export type RecapEmbedData = PresentationEmbed;
