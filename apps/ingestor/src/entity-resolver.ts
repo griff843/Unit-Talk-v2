@@ -346,10 +346,11 @@ function teamSighting(
 }
 
 /**
- * True when a finished game proves another team for someone than the stored one. Its stats can
- * arrive after its results were saved.
+ * True when a finished game someone played in is newer than what is stored about their team: it
+ * moves them, or confirms the stored team at a later date. Its stats can arrive after its results
+ * were saved. Once saved, the same game is no longer newer, so this is true at most once.
  */
-export function provesAnotherTeam(
+export function hasNewTeamEvidence(
   event: SGOResolvedEvent,
   playedIds: ReadonlySet<string>,
   storedMetadata: (playerId: string) => Record<string, unknown> | null,
@@ -357,7 +358,7 @@ export function provesAnotherTeam(
   return event.players.some((player) => {
     const stored = playedIds.has(player.playerId) ? storedMetadata(player.playerId) : null;
     const sighting = stored && teamSighting(event, player, playedIds, event.startsAt ?? '');
-    return Boolean(sighting?.played && 'team_external_id' in playerTeamAfter(stored, sighting));
+    return Boolean(sighting?.played && Object.keys(playerTeamAfter(stored, sighting)).length > 0);
   });
 }
 

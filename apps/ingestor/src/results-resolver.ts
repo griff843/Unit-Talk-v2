@@ -4,7 +4,7 @@ import type {
   GradeResultRecord,
   IngestorRepositoryBundle,
 } from '@unit-talk/db';
-import { mapSGOStatus, provesAnotherTeam, readOnePersonSideIds } from './entity-resolver.js';
+import { mapSGOStatus, hasNewTeamEvidence, readOnePersonSideIds } from './entity-resolver.js';
 import { isOnePersonSideSport } from './sgo-leagues.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
@@ -1305,12 +1305,12 @@ export async function resolveAndInsertResults(
           if (event?.status === 'completed') {
             const plan = await planGame(eventResult, event);
             await loadParticipants(playedIds);
-            const teamIsOutdated = provesAnotherTeam(
+            const hasTeamNews = hasNewTeamEvidence(
               eventResult.resolvedEvent,
               playedIds,
               (playerId) => participantByProviderId.get(playerId)?.metadata ?? null,
             );
-            if (!plan.unresolved && plan.missing.length === 0 && !teamIsOutdated) {
+            if (!plan.unresolved && plan.missing.length === 0 && !hasTeamNews) {
               ready = { event, plan };
             }
           }
@@ -1327,8 +1327,12 @@ export async function resolveAndInsertResults(
       } else {
         options.signal?.throwIfAborted();
         await options.resolveEntities(eventResult.resolvedEvent, playedIds);
-        // Teams and players may exist now that did not before.
+        // Teams and players may exist now that did not before, and this game's players may have
+        // moved, so a later game of this batch must read them again.
         sideParticipantsByEventId.clear();
+        for (const { playerId } of eventResult.resolvedEvent.players) {
+          participantByProviderId.delete(playerId);
+        }
         for (const [id, participant] of participantByProviderId) {
           if (participant === null) participantByProviderId.delete(id);
         }

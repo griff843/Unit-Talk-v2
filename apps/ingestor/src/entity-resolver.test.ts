@@ -780,6 +780,7 @@ test('a finished game read from the feed moves only the players it shows playing
     repositories.participants.upsertByExternalId({ externalId, displayName: externalId, participantType, sport: 'NFL', league: 'NFL', metadata });
   await save(SAINTS, 'team', {});
   await save(CARDINALS, 'team', {});
+  await save(COMMANDERS, 'team', {});
   const left = { team_external_id: COMMANDERS, game_team: { team: COMMANDERS, since: '2026-12-20T18:00:00.000Z', left: [SAINTS] } };
   await save(PLAYER, 'player', left);
   await save('SAT_OUT_1_NFL', 'player', left);
@@ -803,12 +804,12 @@ test('a finished game read from the feed moves only the players it shows playing
   let upserts = 0;
   const upsertMany = repositories.participants.upsertManyByExternalId.bind(repositories.participants);
   repositories.participants.upsertManyByExternalId = async (inputs) => { upserts += 1; return upsertMany(inputs); };
-  const poll = (reply: object) => ingestLeague('NFL', 'test-key', repositories, {
+  const poll = (...replies: object[]) => ingestLeague('NFL', 'test-key', repositories, {
     snapshotAt: '2026-12-28T08:00:00.000Z',
     sleep: async () => undefined,
     logger: { warn() {}, info() {} },
     fetchImpl: (async (url: string | URL | Request) =>
-      new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? [reply] : [] }), { status: 200 })) as typeof fetch,
+      new Response(JSON.stringify({ success: true, data: new URL(String(url)).searchParams.get('finalized') === 'true' ? replies : [] }), { status: 200 })) as typeof fetch,
   });
   await poll(finished);
   const teamOf = async (id: string) => ((await repositories.participants.findByExternalId(id))?.metadata as Record<string, unknown>)['team_external_id'];
@@ -824,4 +825,27 @@ test('a finished game read from the feed moves only the players it shows playing
   assert.equal(await teamOf('SAT_OUT_1_NFL'), SAINTS);
   await poll(lateStat);
   assert.equal(upserts, 2, 'and only once');
+
+  // A late stat that confirms the stored team is saved too: it outdates anything older.
+  const game = (eventID: string, day: string, played: string[], home = SAINTS) => ({
+    ...finished,
+    eventID,
+    status: { ...finished.status, startsAt: `2026-12-${day}T21:05:00.000Z` },
+    teams: { ...finished.teams, home: { teamID: home, names: { long: home } } },
+    players: Object.fromEntries(Object.keys(finished.players).map((playerID) => [playerID, { playerID, teamID: home, name: playerID }])),
+    results: { game: Object.fromEntries(played.map((id) => [id, { defense_sacks: 1 }])) },
+    odds: Object.fromEntries(Object.entries(finished.odds).filter(([oddID]) => oddID.startsWith('points-'))),
+  });
+  const notesOf = async (id: string) => ((await repositories.participants.findByExternalId(id))?.metadata as Record<string, unknown>)['game_team'];
+  await poll(game('newer', '29', []));
+  await poll(game('newer', '29', ['SAT_OUT_1_NFL']));
+  assert.deepEqual(await notesOf('SAT_OUT_1_NFL'), { team: SAINTS, since: '2026-12-29T21:05:00.000Z', left: [COMMANDERS] });
+  assert.equal(upserts, 4);
+
+  // One reply holds an older game for another team, then the newer game with a late stat.
+  await poll(game('older', '28', [PLAYER], COMMANDERS), game('newer', '29', ['SAT_OUT_1_NFL', PLAYER]));
+  assert.equal(await teamOf(PLAYER), SAINTS, 'the newest game decides');
+  assert.equal(await teamOf('SAT_OUT_1_NFL'), SAINTS);
+  await poll(game('older', '28', [PLAYER], COMMANDERS), game('newer', '29', ['SAT_OUT_1_NFL', PLAYER]));
+  assert.equal(upserts, 6, 'and neither game is saved again');
 });
