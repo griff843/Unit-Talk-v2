@@ -8072,20 +8072,27 @@ export class DatabaseEventRepository implements EventRepository {
   }
 
   async listByName(eventName: string, within: EventNameBounds = {}): Promise<EventRow[]> {
-    let query = this.client
-      .from('events')
-      .select('*')
-      .ilike('event_name', eventName.trim());
-    if (within.sportId) query = query.eq('sport_id', within.sportId);
-    if (within.from) query = query.gte('event_date', within.from);
-    if (within.to) query = query.lte('event_date', within.to);
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to list events by name: ${error.message}`);
+    try {
+      // Paged, or a name with more than 1,000 games would silently lose some of them.
+      return await readAllOrderedPages<EventRow>((from, to, cursor) => {
+        let query = this.client
+          .from('events')
+          .select('*')
+          .ilike('event_name', eventName.trim());
+        if (within.sportId) query = query.eq('sport_id', within.sportId);
+        if (within.from) query = query.gte('event_date', within.from);
+        if (within.to) query = query.lte('event_date', within.to);
+        if (cursor) query = applyOrderedPageCursor(query, cursor);
+        return query
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, to - from);
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to list events by name: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-
-    return data ?? [];
   }
 
   async listStartedBySnapshot(snapshotAt: string, sinceDate?: string): Promise<EventRow[]> {
