@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createInMemoryRepositoryBundle, DatabaseEventRepository, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
 import { LINE_UPDATE_BOOKS } from '@unit-talk/domain';
-import { runPickLineUpdates } from './pick-line-updates.js';
+import { newPickLineMemory, runPickLineUpdates, type PickLineMemory } from './pick-line-updates.js';
 
 const NOW = new Date('2026-12-17T23:00:00.000Z');
 const STARTS = '2026-12-18T00:00:00.000Z';
@@ -42,8 +42,8 @@ export async function game(startsAt: string | null = STARTS) {
     if (delivered) sent.add(id);
     return id;
   };
-  const offers = (market: string, line: number | null, over = -110, under = -110, player: string | null = null, at = '2026-12-17T22:58:00.000Z', providerKey = 'sgo') =>
-    base.providerOffers.upsertBatch(['pinnacle', 'draftkings', 'fanduel'].map((bookmakerKey) => ({
+  const offers = (market: string, line: number | null, over: number | null = -110, under = -110, player: string | null = null, at = '2026-12-17T22:58:00.000Z', providerKey = 'sgo', books = ['pinnacle', 'draftkings', 'fanduel']) =>
+    base.providerOffers.upsertBatch(books.map((bookmakerKey) => ({
       providerKey, providerEventId: 'nyk-was', providerMarketKey: market, providerParticipantId: player, sportKey: 'NBA',
       line, overOdds: over, underOdds: under, devigMode: 'PAIRED' as const, isOpening: false, isClosing: false,
       snapshotAt: at, idempotencyKey: `${providerKey}:${market}:${player}:${bookmakerKey}:${line}:${at}`, bookmakerKey })));
@@ -60,7 +60,7 @@ export async function game(startsAt: string | null = STARTS) {
       return true;
     } },
   } as unknown as Parameters<typeof runPickLineUpdates>[0];
-  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW, hedges = false, seen?: Map<string, string>) => runPickLineUpdates(repositories, { now, hedges, ...(seen ? { seen } : {}) }) };
+  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW, hedges = false, memory?: PickLineMemory) => runPickLineUpdates(repositories, { now, hedges, ...(memory ? { memory } : {}) }) };
 }
 
 test('each side of a spread, a moneyline and a total is read from its own side', async () => {
@@ -115,9 +115,9 @@ test('the capper\'s "Good down to" decides when it is too late, and the default 
 test('an update waits for a second, newer price that says the same', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
-  const seen = new Map<string, string>();
+  const memory = newPickLineMemory();
   const at = (minute: string) => `2026-12-17T22:${minute}:00.000Z`;
-  const pass = async () => (await g.run(NOW, false, seen)).saved;
+  const pass = async () => (await g.run(NOW, false, memory)).saved;
   await g.offers('points-all-game-ou', 224.5, -110, -110, null, at('50'));
   assert.equal(await pass(), 0, 'first reading');
   assert.equal(await pass(), 0, 'the same price again is not a second reading');
@@ -125,9 +125,24 @@ test('an update waits for a second, newer price that says the same', async () =>
   assert.equal(await pass(), 0, 'it came back');
   await g.offers('points-all-game-ou', 224.5, -110, -110, null, at('54'));
   assert.equal(await pass(), 0, 'so it starts again');
+  await g.offers('points-all-game-ou', 224.5, null, -110, null, at('55'), 'sgo', ['bet365']);
+  assert.equal(await pass(), 0, 'a newer price for the other side only is not a second reading');
   await g.offers('points-all-game-ou', 224.5, -110, -110, null, at('56'));
   assert.equal(await pass(), 1);
   assert.deepEqual([...g.saved.keys()], [`${id}:line:better`]);
+  assert.match(g.saved.get(`${id}:line:better`)!.text, /\nSeveral books moved together\. That can mean respected money or news\. We can't tell which\.$/);
+});
+
+test('no reason is given when the readings are too far apart to show books moving together', async () => {
+  const g = await game();
+  const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  for (const [line, minute] of [[220.5, '40'], [217.5, '53'], [217.5, '58']] as const) {
+    const at = `2026-12-17T22:${minute}:00.000Z`;
+    await g.offers('points-all-game-ou', line, -110, -110, null, at);
+    await g.run(new Date(Date.parse(at) + 30_000), false, memory);
+  }
+  assert.match(g.saved.get(`${id}:line:worse`)!.text, /We don't know why it moved, so check the latest news/);
 });
 
 test('a hedge is silent unless switched on, and then is said once in place of the line update', async () => {

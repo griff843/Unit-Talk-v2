@@ -154,7 +154,7 @@ export interface PickQuote {
   line: number | null;
   odds: number;
 }
-export type BookQuote = PickQuote & { bookmakerKey: string };
+export type BookQuote = PickQuote & { bookmakerKey: string; observedAt: string };
 
 /** The newest usable price from each book. A row with no book is an average nobody can bet. */
 export function currentQuotes(position: PublishedPickPosition, offers: readonly CurrentBookOffer[], now: Date): BookQuote[] {
@@ -169,7 +169,7 @@ export function currentQuotes(position: PublishedPickPosition, offers: readonly 
     if (position.marketType !== 'moneyline' && (line === null || !Number.isFinite(line))) continue;
     if (line !== null && position.marketType === 'spread' && position.side === 'under') line = 0 - line;
     const seen = byBook.get(offer.bookmakerKey);
-    if (!seen || at > seen.at) byBook.set(offer.bookmakerKey, { quote: { line, odds, bookmakerKey: offer.bookmakerKey }, at });
+    if (!seen || at > seen.at) byBook.set(offer.bookmakerKey, { quote: { line, odds, bookmakerKey: offer.bookmakerKey, observedAt: offer.observedAt! }, at });
   }
   return [...byBook.values()].map((entry) => entry.quote);
 }

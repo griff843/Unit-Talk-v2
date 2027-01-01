@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type CurrentBookOffer, type PublishedPickPosition } from './pick-line-update.js';
-import { evaluatePickPlayable, pickPlayableText } from './pick-playable-update.js';
+import { booksMovedTogether, evaluatePickPlayable, pickPlayableText } from './pick-playable-update.js';
 
 const now = new Date('2026-12-29T22:00:00Z');
 const offer = (book: string, line: number | null, over = -110, under = -110, minutes = 1): CurrentBookOffer => ({
@@ -99,4 +99,17 @@ test('the texts say what it costs and never promise a result', () => {
   });
   const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
   assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nThe number this pick was made for is gone\./);
+});
+
+test('books moved together only when three or more made the same real move', () => {
+  const over = pick('player_prop', 'over', 13.5);
+  const at = (...lines: Array<[string, number, number?]>) => lines.map(([bookmakerKey, line, odds = -110]) => ({ bookmakerKey, line, odds, observedAt: now.toISOString() }));
+  const before = at(['pinnacle', 13.5], ['draftkings', 13.5], ['fanduel', 13.5], ['bet365', 13.5]);
+  const together = (after: ReturnType<typeof at>, direction: 'late' | 'turned' = 'late', from = before) => booksMovedTogether(over, from, after, direction, points);
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 13.5, -130])), true);
+  assert.equal(together(at(['bet365', 12.5], ['draftkings', 12.5], ['fanduel', 12.5]), 'turned'), true);
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 13.5])), false, 'two books');
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 12.5])), false, 'one went the other way');
+  assert.equal(together(at(['pinnacle', 14.5, 120], ['draftkings', 14.5, 120], ['fanduel', 14.5, 120])), false, 'the price paid for the line');
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['bovada', 14.5])), false, 'a book with no earlier price');
 });

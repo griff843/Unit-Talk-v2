@@ -118,12 +118,48 @@ function fairChance(position: PublishedPickPosition, offers: readonly CurrentBoo
   return chances.length === 0 ? null : chances[Math.floor(chances.length / 2)]!;
 }
 
+/** A book's own move counts from this size, and this many books must make it between two readings. */
+const TOGETHER_STEP = 0.03;
+const TOGETHER_BOOKS = 3;
+/** Two readings further apart than this can't show that books moved together. */
+export const TOGETHER_WITHIN_MS = 12 * 60_000;
+
+/**
+ * Did several books make the same move between two readings? On stored NBA prices the other books
+ * followed a lone book about 19 times in 100 and three together about 36, whether or not Pinnacle
+ * was one of them. It can mean respected money or news. Nothing here can tell which.
+ */
+export function booksMovedTogether(
+  position: PublishedPickPosition,
+  before: readonly BookQuote[],
+  after: readonly BookQuote[],
+  direction: 'late' | 'turned',
+  market?: PickMarket,
+): boolean {
+  const sign = direction === 'late' ? 1 : -1;
+  const moved = after.filter((quote) => {
+    const was = before.find((found) => found.bookmakerKey === quote.bookmakerKey);
+    if (!was) return false;
+    const price = chanceOf(quote.odds) - chanceOf(was.odds);
+    if (quote.line === was.line) return sign * price >= TOGETHER_STEP;
+    const [from, to] = [lineCost(position, was.line, market), lineCost(position, quote.line, market)];
+    // Not measured: the line's direction is all there is.
+    if (from === null || to === null) return sign * (harderBy(position, quote.line!) - harderBy(position, was.line!)) > 0;
+    return sign * (to - from + price) >= TOGETHER_STEP;
+  });
+  return moved.length >= TOGETHER_BOOKS;
+}
+
+/** The only reason a line update ever gives. It never says "sharp money": that is not measured. */
+export const BOOKS_TOGETHER_TEXT = "Several books moved together. That can mean respected money or news. We can't tell which";
+
 const inHundred = (chance: number) => Math.max(1, Math.round(chance * 100));
 
 /** What members read. It gives the numbers behind the warning and claims no result. */
 export function pickPlayableText(
   selection: string,
   update: Exclude<PickPlayableUpdate, { state: 'none' }>,
+  together = false,
 ): { title: string; text: string } {
   const checked = update.books === 1 ? `Only ${update.book} has this line, now ${update.now}.` : null;
   if (update.state === 'late') {
@@ -132,7 +168,7 @@ export function pickPlayableText(
       text: `Posted at ${update.posted}. ${checked ?? `The best of ${update.books} books is now ${update.now} (${update.book}).`}\n${
         update.change === null ? 'The number this pick was made for is gone.'
           : `That costs about ${inHundred(update.change)} wins in 100, too much for this pick.`
-      } If you already have the posted number, you have the better bet.`,
+      } If you already have the posted number, you have the better bet.${together ? `\n${BOOKS_TOGETHER_TEXT}.` : ''}`,
     };
   }
   return {
@@ -140,6 +176,6 @@ export function pickPlayableText(
     text: `Posted at ${update.posted}. ${checked ?? `All ${update.books} books now offer an easier bet, such as ${update.now} (${update.book}).`}\n${
       update.fair === null ? 'The market no longer agrees with the posted number.'
         : `The market now gives the posted bet about ${inHundred(update.fair)} wins in 100. It needs ${inHundred(update.needed)}.`
-    } We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.`,
+    } ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.`,
   };
 }
