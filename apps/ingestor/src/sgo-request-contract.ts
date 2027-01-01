@@ -5,6 +5,12 @@ const DEFAULT_RESULTS_LOOKBACK_HOURS = 48;
 /** Forward window for the default game-line fetch (all markets). */
 const GAME_LINE_STARTS_BEFORE_DAYS = 7;
 /**
+ * College basketball is read one day ahead. On 2027-01-01 SGO listed 185 games: 12 of the 13 that
+ * day had prices from 10 or more books, and 1 of the 137 the next day did. Every listed game costs
+ * an object and a save each round, and a whole week of them may not fit in a round.
+ */
+const SHORT_GAME_LINE_WINDOW_HOURS: ReadonlyMap<string, number> = new Map([['NCAAB', 24]]);
+/**
  * Forward window for the dedicated player-prop fetch (oddID-wildcard). This fetch
  * is high-volume on a full slate (e.g. MLB) because PLAYER_ID wildcards expand to
  * every player on every event; a 7-day window multiplies that across an entire
@@ -201,11 +207,16 @@ export function buildSgoOddsRequestUrl(options: SGOOddsRequestOptions): URL {
   // A caller-supplied startsBefore always wins; historical fetches keep 7 days.
   const isLivePlayerPropFetch =
     !options.historical && Boolean(options.playerPropOddIdPatterns?.length);
+  const windowHours = options.historical
+    ? undefined
+    : isLivePlayerPropFetch
+      ? PLAYER_PROP_STARTS_BEFORE_HOURS
+      : SHORT_GAME_LINE_WINDOW_HOURS.get(options.league);
   url.searchParams.set(
     'startsBefore',
     options.startsBefore ??
-      (isLivePlayerPropFetch
-        ? addHoursToIso(options.snapshotAt, PLAYER_PROP_STARTS_BEFORE_HOURS)
+      (windowHours
+        ? addHoursToIso(options.snapshotAt, windowHours)
         : addDaysToIso(options.snapshotAt, GAME_LINE_STARTS_BEFORE_DAYS)),
   );
 

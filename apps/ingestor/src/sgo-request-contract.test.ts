@@ -565,3 +565,13 @@ test('an NHL game goes from three priced markets on its Eastern date to a final 
     ['game_moneyline_win 0', 'game_moneyline_win 1', 'game_spread_margin -2', 'game_spread_margin 2', 'game_total_ou 6'],
   );
 });
+
+test('college basketball is read one day ahead, and every other league seven', () => {
+  const ends = (league: string, more: object = {}) =>
+    buildSgoOddsRequestUrl({ apiKey: 'k', league, snapshotAt: '2027-01-01T14:00:00.000Z', ...more })
+      .searchParams.get('startsBefore');
+  assert.equal(ends('NCAAB'), '2027-01-02T14:00:00.000Z');
+  for (const league of ['NBA', 'NFL', 'NHL', 'MLB', 'NCAAF', 'UFC']) assert.equal(ends(league), '2027-01-08T14:00:00.000Z', league);
+  assert.equal(ends('NCAAB', { historical: true }), '2027-01-08T14:00:00.000Z');
+  assert.equal(ends('NCAAB', { startsBefore: '2027-01-03T00:00:00.000Z' }), '2027-01-03T00:00:00.000Z');
+});
