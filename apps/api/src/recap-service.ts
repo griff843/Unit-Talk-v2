@@ -741,7 +741,9 @@ export async function postRecapSummary(
       // Drawing takes a while. What is posted is what holds now: a result or a
       // stop that changed meanwhile is in the text, and the cards are dropped.
       ({ detail, exclusions } = await read(before.window));
-      if (detail && JSON.stringify(detail.summary) === JSON.stringify(before)) art = drawn.art;
+      const same = detail && JSON.stringify(detail.summary) === JSON.stringify(before);
+      // The switch is read last, so turning it off holds up to the post itself.
+      if (same && drawn.art && (await recapCardsReleased(repositories))) art = drawn.art;
     }
   }
   const summary = detail?.summary ?? null;
@@ -806,10 +808,22 @@ async function drawRecapArt(
     return !row || row.status === 'pending';
   };
   if (!(await recapCardsReleased(repositories)) || !(await unsent())) return { tried: false, art: null };
+  // One limit for waiting its turn and drawing, so recaps that come together don't add up.
+  const deadline = performance.now() + (recapCardsTestHooks.limits?.makeMs ?? RECAP_CARDS_MAKE_MS);
   const turn = recapCardsQueue.then(async () => {
+    const makeMs = deadline - performance.now();
+    if (makeMs <= 0) {
+      console.log(JSON.stringify({ service: 'recap-cards', event: 'recap-cards.skipped', period, reason: 'no-turn' }));
+      return null;
+    }
     recapCardStepLoads += 1;
     const { drawRecapCards } = await import('./recap-card-step.js');
-    return drawRecapCards({ detail, repositories, ...recapCardsTestHooks });
+    return drawRecapCards({
+      detail,
+      repositories,
+      ...recapCardsTestHooks,
+      limits: { ...recapCardsTestHooks.limits, makeMs },
+    });
   });
   recapCardsQueue = turn.then(
     () => undefined,
@@ -837,6 +851,8 @@ export async function recapCardsReleased(
   }
 }
 
+/** The longest a recap waits for its cards: its turn, every read and every drawing together. */
+export const RECAP_CARDS_MAKE_MS = 45_000;
 let recapCardsQueue: Promise<void> = Promise.resolve();
 /** How often the card step was loaded. For tests: it stays 0 while the switch is off. */
 export let recapCardStepLoads = 0;

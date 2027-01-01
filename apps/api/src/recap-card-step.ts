@@ -29,6 +29,7 @@ import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.j
 import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
 import { resolvePickArtwork, type PickArtworkOptions } from './pick-asset-resolver.js';
 import {
+  RECAP_CARDS_MAKE_MS,
   recapCardsReleased,
   type RecapDetail,
   type RecapDetailRow,
@@ -41,7 +42,7 @@ const RIGHTS = 'owner-accepted';
 export const MAX_RECAP_PNG_BYTES = 800 * 1024;
 export const RECAP_CARD_LIMITS = {
   /** Every read and every drawing, together. The longest a recap waits. */
-  makeMs: 45_000,
+  makeMs: RECAP_CARDS_MAKE_MS,
   /** One player's photo, and all of a recap's photos together. Past either, the row shows the team logo. */
   photoMs: 1_500,
   photosMs: 12_000,

@@ -470,6 +470,47 @@ test('recap cards: the switch killed while drawing means text', async () => {
   assert.equal(skipped(lines), 'switch-off');
 });
 
+test('recap cards: the switch killed while the recap is read again means text', async () => {
+  const repositories = world(december16());
+  const { settlements } = repositories;
+  const listRecent = settlements.listRecent.bind(settlements);
+  let reads = 0;
+  settlements.listRecent = async (...args) => ((reads += 1), listRecent(...args));
+  repositories.killSwitch!.isKilled = async (target) => target === RECAP_CARDS_CONTROL && reads > 1;
+  const { sent, lines } = await post(repositories);
+  assert.deepEqual(sent.map((s) => s.kind), ['text']);
+  assert.ok(lines.some((line) => line['event'] === 'recap-cards.drawn'), 'the cards were ready');
+});
+
+test('recap cards: recaps that come together wait one limit, not one each', async () => {
+  const fakes = [discord(), discord(), discord()];
+  const reading = new Set<number>();
+  // A read for the cards that never answers.
+  const stuck = (n: number) => {
+    const repositories = world(december16());
+    (repositories.participants as unknown as { findById: () => Promise<unknown> }).findById = () => {
+      reading.add(n);
+      return new Promise(() => undefined);
+    };
+    return repositories;
+  };
+  recapCardsTestHooks.limits = { makeMs: 400 };
+  try {
+    const start = performance.now();
+    await withEnv(() =>
+      Promise.all(
+        fakes.map((fake, n) => postRecapSummary('daily', stuck(n), { now: NOW, fetchImpl: fake.fetchImpl })),
+      ),
+    );
+    const took = performance.now() - start;
+    assert.ok(took < 750, `took ${took} ms`);
+    assert.deepEqual(fakes.map((fake) => fake.sent.map((s) => s.kind)), [['text'], ['text'], ['text']]);
+    assert.ok(reading.size < 3, 'a recap whose time ran out in the queue starts nothing');
+  } finally {
+    delete recapCardsTestHooks.limits;
+  }
+});
+
 test('recap cards: two card steps at once draw one after the other', async () => {
   const cards = await import('@unit-talk/presentation-cards');
   let active = 0;
