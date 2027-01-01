@@ -23,14 +23,14 @@ const points = { sport: 'NBA', providerMarketKey: 'points-all-game-ou' };
 const tatum: PublishedPickPosition = { marketType: 'player_prop', side: 'over', line: 27.5, odds: -115 };
 const mavericks: PublishedPickPosition = { marketType: 'moneyline', side: 'over', line: null, odds: -190 };
 
-/** An update as the API saves it and the database returns it. */
+/** An update as the API saves it and the database returns it: record_pick_notice drops empty fields with jsonb_strip_nulls. */
 function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind: 'line' | 'hedge' | 'limit'): Json {
   const numbers = {
     pickId: PICK, position, quotes: currentQuotes(position, offers, now),
     otherQuotes: currentQuotes({ ...position, side: position.side === 'over' ? 'under' : 'over' }, offers, now),
   };
   const body = (said: { title: string; text: string }, details: Json) =>
-    JSON.parse(JSON.stringify({ ...said, details: { ...numbers, ...details } })) as Json;
+    JSON.parse(JSON.stringify({ ...said, details: { ...numbers, ...details } }, (_, value: unknown) => value ?? undefined)) as Json;
   if (kind === 'hedge') {
     const hedge = evaluatePickHedge(position, offers, now, points);
     assert.ok(hedge.state !== 'none');

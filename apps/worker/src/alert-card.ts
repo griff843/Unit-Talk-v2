@@ -58,7 +58,11 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
 
   /** The book's price behind the words, found by the words, so the two cannot disagree. */
   const priced = (list: unknown, from: PublishedPickPosition, said: unknown, book: unknown): AlertPrice | null => {
-    const quote = (Array.isArray(list) ? (list as BookQuote[]) : []).find(
+    // The database drops empty fields when it saves the numbers, so a moneyline has no line at all.
+    const rows = (Array.isArray(list) ? (list as BookQuote[]) : []).map((row) =>
+      position.marketType === 'moneyline' && row ? { ...row, line: row.line ?? null } : row,
+    );
+    const quote = rows.find(
       (row) =>
         finiteMetric(row?.odds) &&
         (row.line === null || finiteMetric(row.line)) &&
