@@ -8,6 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { assertPrivilegedRequestAuthenticated } from '../request-auth';
+import { resolveCommandCenterApiHeaders } from '../server-api';
 
 // ---------------------------------------------------------------------------
 // Types (mirrored from apps/api/src/model-performance-service.ts)
@@ -107,8 +108,7 @@ export async function getModelPerformance(
     const url = buildApiUrl(apiBaseUrl, filters);
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
-      // Node 18+ fetch — no credentials needed (GET endpoint is unauthenticated)
+      headers: { Accept: 'application/json', ...resolveCommandCenterApiHeaders() },
     });
 
     if (!res.ok) {

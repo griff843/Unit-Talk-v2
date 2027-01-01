@@ -1145,14 +1145,27 @@ function metricKey(name: string, labels: MetricLabels | undefined): string {
   return `${name}|${labelsKey(labels)}`;
 }
 
+function metricName(key: string): string {
+  return key.split('|')[0] ?? '';
+}
+
+/** Distinct label sets kept per metric type. Later new ones are dropped; known ones keep counting. */
+const DEFAULT_MAX_SERIES = 5000;
+
 export class MetricsCollector {
   readonly #counters = new Map<string, CounterEntry>();
   readonly #gauges = new Map<string, GaugeEntry>();
   readonly #histograms = new Map<string, HistogramEntry>();
   readonly #buckets: number[];
 
-  constructor(buckets: number[] = DEFAULT_DURATION_BUCKETS) {
+  readonly #maxSeries: number;
+
+  constructor(
+    buckets: number[] = DEFAULT_DURATION_BUCKETS,
+    maxSeries: number = DEFAULT_MAX_SERIES,
+  ) {
     this.#buckets = [...buckets].sort((a, b) => a - b);
+    this.#maxSeries = maxSeries;
   }
 
   increment(metric: string, labels?: MetricLabels): void {
@@ -1160,14 +1173,16 @@ export class MetricsCollector {
     const existing = this.#counters.get(key);
     if (existing) {
       existing.value += 1;
-    } else {
+    } else if (this.#counters.size < this.#maxSeries) {
       this.#counters.set(key, { value: 1, labels: labels ?? {} });
     }
   }
 
   gauge(metric: string, value: number, labels?: MetricLabels): void {
     const key = metricKey(metric, labels);
-    this.#gauges.set(key, { value, labels: labels ?? {} });
+    if (this.#gauges.has(key) || this.#gauges.size < this.#maxSeries) {
+      this.#gauges.set(key, { value, labels: labels ?? {} });
+    }
   }
 
   histogram(metric: string, value: number, labels?: MetricLabels): void {
@@ -1181,7 +1196,7 @@ export class MetricsCollector {
           existing.buckets.set(bound, (existing.buckets.get(bound) ?? 0) + 1);
         }
       }
-    } else {
+    } else if (this.#histograms.size < this.#maxSeries) {
       const bucketMap = new Map<number, number>();
       for (const bound of this.#buckets) {
         bucketMap.set(bound, value <= bound ? 1 : 0);
@@ -1197,22 +1212,22 @@ export class MetricsCollector {
 
   snapshot(): MetricsSnapshot {
     const counters: MetricsSnapshot['counters'] = {};
-    for (const entry of this.#counters.values()) {
-      const name = this.#nameFromEntry(this.#counters, entry);
+    for (const [key, entry] of this.#counters) {
+      const name = metricName(key);
       if (!counters[name]) counters[name] = [];
       counters[name].push({ value: entry.value, labels: { ...entry.labels } });
     }
 
     const gauges: MetricsSnapshot['gauges'] = {};
-    for (const entry of this.#gauges.values()) {
-      const name = this.#nameFromEntry(this.#gauges, entry);
+    for (const [key, entry] of this.#gauges) {
+      const name = metricName(key);
       if (!gauges[name]) gauges[name] = [];
       gauges[name].push({ value: entry.value, labels: { ...entry.labels } });
     }
 
     const histograms: MetricsSnapshot['histograms'] = {};
-    for (const entry of this.#histograms.values()) {
-      const name = this.#nameFromEntry(this.#histograms, entry);
+    for (const [key, entry] of this.#histograms) {
+      const name = metricName(key);
       if (!histograms[name]) histograms[name] = [];
       const bucketObj: Record<string, number> = {};
       for (const [bound, count] of entry.buckets) {
@@ -1227,15 +1242,6 @@ export class MetricsCollector {
     }
 
     return { counters, gauges, histograms };
-  }
-
-  #nameFromEntry<T>(map: Map<string, T>, entry: T): string {
-    for (const [key, val] of map) {
-      if (val === entry) {
-        return key.split('|')[0] ?? '';
-      }
-    }
-    return '';
   }
 }
 

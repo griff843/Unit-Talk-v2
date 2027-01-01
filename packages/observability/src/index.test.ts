@@ -689,3 +689,19 @@ test('createLokiLogWriter close stops the interval flush', async () => {
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(bodies.length, 0, 'no interval flush runs after close');
 });
+
+test('MetricsCollector stops adding label sets at its limit and keeps counting known ones', () => {
+  const collector = new MetricsCollector(undefined, 2);
+  for (const path of ['a', 'b', 'c', 'a']) {
+    collector.increment('requests', { path });
+    collector.gauge('level', 1, { path });
+    collector.histogram('duration', 5, { path });
+  }
+  const snapshot = collector.snapshot();
+  assert.deepEqual(snapshot.counters['requests'], [
+    { value: 2, labels: { path: 'a' } },
+    { value: 1, labels: { path: 'b' } },
+  ]);
+  assert.equal(snapshot.gauges['level']?.length, 2);
+  assert.deepEqual(snapshot.histograms['duration']?.map((entry) => entry.count), [2, 1]);
+});
