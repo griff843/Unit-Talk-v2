@@ -8,13 +8,15 @@ import {
   type IngestLeagueSummary,
 } from './ingest-league.js';
 import { SGO_PLAYER_PROP_ODD_ID_PATTERNS } from './sgo-request-contract.js';
+import { OpenPickChecks, type OpenPickChecksOptions } from './open-pick-prices.js';
 import type { PickedPropReader } from './picked-prop-closes.js';
 import { DEFAULT_SGO_LEAGUES, catalogSportId, isReadableSgoLeague } from './sgo-leagues.js';
 import { ingestOddsApiLeague, type OddsApiIngestSummary } from './ingest-odds-api.js';
 import { ProviderQuarantineRegistry } from './provider-quarantine.js';
-import type {
-  ProviderIngestionDbWritePolicy,
-  ProviderPayloadArchivePolicy,
+import {
+  DEFAULT_DB_WRITE_POLICY,
+  type ProviderIngestionDbWritePolicy,
+  type ProviderPayloadArchivePolicy,
 } from './provider-ingestion-policy.js';
 import {
   createEmptyLineDrops,
@@ -47,6 +49,8 @@ export interface IngestorRunnerOptions {
   ingestorApiKey?: string;
   /** Finds picked player props near their start. Unset, only collected markets get a close. */
   readPickedProps?: PickedPropReader;
+  /** Reads games with an open pick between the full rounds. Unset, only the full rounds read prices. */
+  openPickChecks?: OpenPickChecksOptions;
   /** undefined = run indefinitely */
   maxCycles?: number;
   /**
@@ -269,6 +273,21 @@ export async function runIngestorCycles(
       ),
     ]),
   );
+  const openPickChecks = options.openPickChecks && options.apiKey
+    ? new OpenPickChecks(options.openPickChecks, {
+        apiKey: options.apiKey,
+        leagues: options.leagues,
+        providerOffers: options.repositories.providerOffers,
+        budget: options.sgoBudget,
+        bookTimes,
+        dbWritePolicy: options.providerDbWritePolicy ?? DEFAULT_DB_WRITE_POLICY,
+        isBusy: (league) => leagueInFlight.has(league),
+        fetchImpl: options.fetchImpl,
+        logger: options.logger,
+        now: options.now,
+      })
+    : null;
+  openPickChecks?.start();
   // Loop-progress emitter (UTV2-1286). Stamps a heartbeat at every phase boundary
   // (poll start, league start/end, finalized-repoll start/end) so the watchdog can
   // distinguish a slow-but-advancing cycle from a true no-progress wedge. Best-effort:
@@ -370,6 +389,7 @@ export async function runIngestorCycles(
       // WORK-2026121527: the league is never released early. Two cycles writing the
       // same league is what ran the process out of memory, so a cycle that does not
       // stop is reported to a person instead.
+      await openPickChecks?.finish(league);
       const inFlight = leagueInFlight.get(league);
       if (inFlight) {
         const heldMs = now() - inFlight.since;
@@ -539,6 +559,7 @@ export async function runIngestorCycles(
     await sleepUntilNextCycle(cycle);
   }
 
+  await openPickChecks?.stop();
   return summaries;
 }
 

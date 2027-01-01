@@ -38,9 +38,10 @@ import {
   createZeroOffersFailure,
 } from './provider-ingestion-failures.js';
 import { chunkByPolicy, withProviderDbRetry } from './provider-ingestion-db.js';
-import type {
-  ProviderIngestionDbWritePolicy,
-  ProviderPayloadArchivePolicy,
+import {
+  DEFAULT_DB_WRITE_POLICY,
+  type ProviderIngestionDbWritePolicy,
+  type ProviderPayloadArchivePolicy,
 } from './provider-ingestion-policy.js';
 import {
   evaluateProviderOfferFreshnessGate,
@@ -226,14 +227,7 @@ export async function ingestLeague(
 
   const snapshotAt = options.snapshotAt ?? new Date().toISOString();
   const skipResults = options.skipResults;
-  const providerDbWritePolicy = options.providerDbWritePolicy ?? {
-    statementTimeoutMs: 15_000,
-    lockTimeoutMs: 5_000,
-    maxBatchSize: 500,
-    mergeChunkSize: 250,
-    retryMaxAttempts: 2,
-    retryBackoffMs: 1_000,
-  };
+  const providerDbWritePolicy = options.providerDbWritePolicy ?? DEFAULT_DB_WRITE_POLICY;
   const providerPayloadArchivePolicy = options.providerPayloadArchivePolicy ?? {
     mode: 'fail_closed' as const,
     spoolDir: 'out/provider-payload-archive',

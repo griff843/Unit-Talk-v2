@@ -133,6 +133,18 @@ test('an update waits for a second, newer price that says the same', async () =>
   assert.match(g.saved.get(`${id}:line:better`)!.text, /\nSeveral books moved together\. That can mean respected money or news\. We can't tell which\.$/);
 });
 
+test('with prices every minute, the second price must be at least as much newer as asked', async () => {
+  const g = await game();
+  g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  const saved: number[] = [];
+  for (const minute of ['50', '51', '52']) {
+    await g.offers('points-all-game-ou', 224.5, -110, -110, null, `2026-12-17T22:${minute}:00.000Z`);
+    saved.push((await runPickLineUpdates(g.repositories, { now: NOW, memory, confirmAfterMs: 90_000 })).saved);
+  }
+  assert.deepEqual(saved, [0, 0, 1]);
+});
+
 test('no reason is given when the readings are too far apart to show books moving together', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
