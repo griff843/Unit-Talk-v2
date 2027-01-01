@@ -98,7 +98,7 @@ type Shape = {
 async function openStructuredMatchup(page: Page, shape: Shape) {
   await page.goto('/submit');
   await page.getByRole('button', { name: shape.sport, exact: true }).click();
-  await page.getByRole('button', { name: 'Manual entry' }).click();
+  await page.getByRole('button', { name: /^Manual entry$|Enter it by hand/ }).filter({ visible: true }).first().click();
   await page.getByLabel('Away Team').fill(shape.awayQuery);
   await page.getByRole('button', { name: new RegExp(`${shape.awayQuery}\\s+team`, 'i') }).first().click();
   await page.getByLabel('Home Team').fill(shape.homeQuery);
@@ -114,6 +114,8 @@ async function fillLine(page: Page, shape: Shape) {
   await page.getByRole('option', { name: shape.statType, exact: true }).click();
   await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.locator('input[name="line"]').fill(shape.line);
+  // On a phone, the odds, the stake and Track Only are on the next screen.
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '1u', exact: true }).first().click();
   await page.getByRole('button', { name: '7', exact: true }).click();
@@ -256,65 +258,69 @@ async function similarNameFixture(request: APIRequestContext, teamId?: string) {
   return null;
 }
 
-test('WORK-2026110802: a similar catalog player is offered, and "none of these" records an unverified player', async ({ page, request }) => {
-  await assertIsolatedApiReady(request);
-  const fixture = await similarNameFixture(request);
-  test.skip(!fixture, 'local NBA player catalog has no usable player');
-  const shape = { ...shapes[0]!, player: fixture!.name };
-  const [team] = await searchRows(request, 'teams', shape.sport, shape.teamQuery);
-  test.skip(!team, 'local NBA team catalog lacks the matchup teams');
+for (const [where, viewport] of [['', { width: 1280, height: 720 }], [' on a phone', { width: 390, height: 844 }]] as const) {
+  test(`WORK-2026110802: a similar catalog player is offered${where}, and "none of these" records an unverified player`, async ({ page, request }) => {
+    await page.setViewportSize(viewport);
+    await assertIsolatedApiReady(request);
+    const fixture = await similarNameFixture(request);
+    test.skip(!fixture, 'local NBA player catalog has no usable player');
+    const shape = { ...shapes[0]!, player: fixture!.name };
+    const [team] = await searchRows(request, 'teams', shape.sport, shape.teamQuery);
+    test.skip(!team, 'local NBA team catalog lacks the matchup teams');
 
-  await openStructuredMatchup(page, shape);
-  await page.getByLabel('Player', { exact: true }).fill(shape.player);
-  await page.getByTestId('manual-player-enter').click();
-  await fillLine(page, shape);
+    await openStructuredMatchup(page, shape);
+    await page.getByLabel('Player', { exact: true }).fill(shape.player);
+    await page.getByTestId('manual-player-enter').click();
+    await fillLine(page, shape);
 
-  const first = await submitAndWait(page, () =>
-    page.locator('[data-testid="smart-form-submit-button"]:visible').first().click());
-  expect(first.status(), await first.text()).toBe(409);
-  const refusal = (await first.json()) as {
-    error: { code: string; details: { candidates: Array<{ participantId: string; displayName: string }> } };
-  };
-  expect(refusal.error.code).toBe('SMART_FORM_MANUAL_PLAYER_CONFIRMATION_REQUIRED');
-  const candidates = refusal.error.details.candidates;
-  expect(candidates.length).toBeGreaterThan(0);
-  expect(candidates.length).toBeLessThanOrEqual(5);
-  expect(candidates.map((candidate) => candidate.participantId)).toContain(fixture!.row.participantId);
+    const first = await submitAndWait(page, () =>
+      page.locator('[data-testid="smart-form-submit-button"]:visible').first().click());
+    expect(first.status(), await first.text()).toBe(409);
+    const refusal = (await first.json()) as {
+      error: { code: string; details: { candidates: Array<{ participantId: string; displayName: string }> } };
+    };
+    expect(refusal.error.code).toBe('SMART_FORM_MANUAL_PLAYER_CONFIRMATION_REQUIRED');
+    const candidates = refusal.error.details.candidates;
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.length).toBeLessThanOrEqual(5);
+    expect(candidates.map((candidate) => candidate.participantId)).toContain(fixture!.row.participantId);
 
-  // The question is shown with exactly the API's candidates; nothing was saved.
-  await expect(page.getByTestId('manual-player-candidates')).toContainText('Is this one of these players?');
-  await expect(page.getByTestId('manual-player-candidate')).toHaveCount(candidates.length);
-  await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toHaveCount(0);
+    // The question is shown with exactly the API's candidates; nothing was saved.
+    await expect(page.getByTestId('manual-player-candidates')).toContainText('Is this one of these players?');
+    await expect(page.getByTestId('manual-player-none-of-these')).toBeInViewport();
+    await expect(page.getByTestId('manual-player-candidate')).toHaveCount(candidates.length);
+    await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toHaveCount(0);
 
-  const second = await submitAndWait(page, () => page.getByTestId('manual-player-none-of-these').click());
-  expect(second.status(), await second.text()).toBe(201);
-  const sentManualPlayer = (second.request().postDataJSON() as {
-    metadata: { participantResolution: { manualPlayer: Record<string, unknown> } };
-  }).metadata.participantResolution.manualPlayer;
-  expect(sentManualPlayer['confirmedNotCandidates']).toEqual(candidates.map((candidate) => candidate.participantId));
+    const second = await submitAndWait(page, () => page.getByTestId('manual-player-none-of-these').click());
+    expect(second.status(), await second.text()).toBe(201);
+    const sentManualPlayer = (second.request().postDataJSON() as {
+      metadata: { participantResolution: { manualPlayer: Record<string, unknown> } };
+    }).metadata.participantResolution.manualPlayer;
+    expect(sentManualPlayer['confirmedNotCandidates']).toEqual(candidates.map((candidate) => candidate.participantId));
 
-  const submission = (await second.json()) as { data: { pickId: string } };
-  await expect(page.getByTestId('receipt-manual-player')).toContainText(`${shape.player} (manually entered, unverified)`);
-  await expect(page.getByTestId('receipt-manual-player-confirmed')).toContainText(
-    `none of the ${candidates.length} suggested catalog player`,
-  );
-  // The receipt never names a catalog player beside the unverified one.
-  for (const candidate of candidates) {
-    await expect(page.getByTestId('receipt-manual-player')).not.toContainText(candidate.displayName);
-  }
+    const submission = (await second.json()) as { data: { pickId: string } };
+    await expect(page.getByTestId('receipt-manual-player')).toContainText(`${shape.player} (manually entered, unverified)`);
+    await expect(page.getByTestId('receipt-manual-player-confirmed')).toContainText(
+      `none of the ${candidates.length} suggested catalog player`,
+    );
+    // The receipt never names a catalog player beside the unverified one.
+    for (const candidate of candidates) {
+      await expect(page.getByTestId('receipt-manual-player')).not.toContainText(candidate.displayName);
+    }
 
-  const metadata = (await readPersistedPick(request, submission.data.pickId))['metadata'] as Record<string, unknown>;
-  expect(metadata).toMatchObject({
-    distributionMode: 'track-only',
-    playerProvenance: 'manual-unverified-identity',
-    playerId: null,
-    manualPlayerReview: {
-      operatorConfirmed: true,
-      rejectedCandidates: candidates.map(({ participantId, displayName }) => ({ participantId, displayName })),
-    },
+    const metadata = (await readPersistedPick(request, submission.data.pickId))['metadata'] as Record<string, unknown>;
+    expect(metadata).toMatchObject({
+      distributionMode: 'track-only',
+      playerProvenance: 'manual-unverified-identity',
+      playerId: null,
+      manualPlayerReview: {
+        operatorConfirmed: true,
+        rejectedCandidates: candidates.map(({ participantId, displayName }) => ({ participantId, displayName })),
+      },
+    });
+    await assertTrackOnlyHasNoOutbox(request, submission.data.pickId);
   });
-  await assertTrackOnlyHasNoOutbox(request, submission.data.pickId);
-});
+}
 
 test('WORK-2026110802: picking a suggested player switches the leg to that canonical player', async ({ page, request }) => {
   await assertIsolatedApiReady(request);

@@ -189,3 +189,26 @@ test('a priced player listed without a team is sent without one, because the API
   expect(metadata.teamId).toBeNull();
   expect(metadata.participantResolution).toMatchObject({ team: null, player: { participantId: 'player-1', teamId: null } });
 });
+
+test('a price that moves while the phone is already on the ticket takes the capper back to the new prices', async ({ page }) => {
+  await openGame(page, '2026-04-03T01:00:00.000Z');
+  await page.getByRole('button', { name: /Player Prop/ }).first().click();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route(/\/browse(\?|$)/, async (route) => {
+    await held;
+    await route.fulfill({ json: { data: { ...game('NBA', '2026-04-03T01:00:00.000Z'), participants: [
+      { participantId: 'player-1', canonicalId: 'player-1', participantType: 'player', displayName: 'Test Guard', role: null, teamId: 't-Kings', teamName: null },
+    ], offers: [{
+      sportsbookId: 'fanatics', sportsbookName: 'Fanatics', marketTypeId: 'player.points', marketDisplayName: 'player.points', participantId: 'player-1', participantName: 'Test Guard',
+      line: 24.5, overOdds: -120, underOdds: -100, snapshotAt: NOW, providerKey: 'fixture', providerMarketKey: 'player.points', providerParticipantId: 'player-1',
+    }] } } });
+  });
+  await page.getByRole('button', { name: 'Re-check offers' }).click();
+  await page.getByRole('button', { name: /^Over/ }).first().click();
+  await expect(page.locator('.live-card')).toContainText(/Over 22\.5/i);
+  answer();
+  await expect(page.getByText(/That price has changed\. Tap a current price/)).toBeInViewport();
+  await page.getByRole('button', { name: /^Over/ }).first().click();
+  await expect(page.locator('.live-card')).toContainText(/Over 24\.5/i);
+});

@@ -2135,6 +2135,8 @@ export function BetForm({
     }
     form.resetField('line');
     form.resetField('odds');
+    // On a phone the capper may be on the ticket by now. The notice and the new prices are one screen back.
+    void changeScreen(() => setTicketOpen(false), { back: true });
     setOfferRecheckNotice(`${finding} Tap a current price, or enter the line and odds yourself.`);
   }
 
@@ -2802,7 +2804,9 @@ export function BetForm({
       const candidates = manualPlayerActive ? readManualPlayerCandidates(err) : null;
       if (candidates) {
         // Not a failure: the API wants the operator to rule out similar catalog players first.
-        setManualPlayerCandidates(candidates);
+        // The question is beside the player's name, which a phone's ticket screen doesn't show.
+        await changeScreen(() => { setManualPlayerCandidates(candidates); setTicketOpen(false); }, { back: true });
+        setTimeout(() => document.querySelector('[data-testid="manual-player-candidates"]')?.scrollIntoView({ block: 'center' }));
       } else {
         toast({
           title: 'Submission failed',
