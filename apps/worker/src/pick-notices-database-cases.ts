@@ -47,6 +47,8 @@ const notices = new DatabasePickNoticeRepository(client);
 const alerts = new DatabasePersonalAlertRepository(client);
 
 let posts: { channel: string; title: string }[] = [];
+/** The line above each private message, or null. */
+let intros: (string | null)[] = [];
 let answer: (count: number) => { status: number; hold?: Promise<void> } = () => ({ status: 200 });
 let asked = 0;
 /** What the stand-in says about each private channel and member. Anyone not listed is a VIP who accepts messages. */
@@ -68,6 +70,7 @@ const discord = createServer((request, response) => {
     if (no) return say(no.status, { code: no.code, retry_after: 1 });
     const { status, hold } = answer((asked += 1));
     await hold;
+    if (status === 200 && JSON.parse(text).components) intros.push(JSON.parse(text).content ?? null);
     if (status === 200) posts.push({ channel: request.url!.split('/')[2]!, title: JSON.parse(text).embeds[0].title });
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ id: `m${asked}` }));
@@ -117,7 +120,7 @@ if (!skip) {
   });
   after(() => discord.close());
   beforeEach(async () => {
-    posts = []; asked = 0; personal = { refuse: {}, roles: {} }; answer = () => ({ status: 200 });
+    posts = []; intros = []; asked = 0; personal = { refuse: {}, roles: {} }; answer = () => ({ status: 200 });
     await sql(`set session_replication_role = replica; truncate pick_follows, pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
     await own(true);
     await switchTo(false, 'pick-updates', 'official-picks', 'human-capper-recaps', 'personal-alerts');
@@ -393,6 +396,7 @@ test('a follower hears about that pick only: each update once, then the result',
   await settle(mine, 'win'); await settle(other, 'loss');
   await drain(); await whisper();
   assert.deepEqual(heard(ANA), ['Line moved', 'Win · Over 220.5']);
+  assert.deepEqual(intros, ["Update on a pick you're already on:", null]);
   assert.deepEqual(heard(BEN), []);
 });
 

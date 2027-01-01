@@ -60,7 +60,8 @@ async function sendOne(notice: ClaimedPersonalNotice, options: PersonalAlertSend
   const rendering = renderPickNotice(notice.kind, notice.body);
   if (!rendering.ok) return { outcome: 'refused', reason: rendering.reason };
   // A settled result is free for everyone. Anything about an open pick needs a current membership.
-  if (notice.kind !== 'result' && notice.kind !== 'correction') {
+  const open = notice.kind !== 'result' && notice.kind !== 'correction';
+  if (open) {
     const refusal = await checkAccess(notice.discordId, options);
     if (refusal) return refusal;
     if (notice.expiresAt && Date.parse(notice.expiresAt) <= (options.now ?? Date.now)()) {
@@ -71,6 +72,8 @@ async function sendOne(notice: ClaimedPersonalNotice, options: PersonalAlertSend
   let response: Response;
   try {
     response = await discordRequest(options, 'POST', `/channels/${notice.channelId}/messages`, {
+      // Updates are written for members deciding whether to bet. This reader already has.
+      ...(open ? { content: "Update on a pick you're already on:" } : {}),
       embeds: [rendering.embed],
       components: [stopButtonRow(notice.pickId)],
       allowed_mentions: { parse: [] },
