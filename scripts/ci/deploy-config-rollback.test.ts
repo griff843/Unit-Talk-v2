@@ -661,6 +661,32 @@ const ENV_WITH_INGESTION = [
   '',
 ].join('\n');
 
+test('a rollback run by hand pulls only images the server lacks', () => {
+  const result = runRollback((dir) => writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION));
+  assert.equal(result.status, 0, result.log);
+  // A plain pull needs the registry login, which has expired by then.
+  assert.deepEqual(result.docker.filter((call) => call.startsWith('compose pull')), ['compose pull --policy missing']);
+});
+
+test('the sign-in allow-list is never in place unreadable during a rollback', () => {
+  const list = 'command-center-auth/allowed-emails.txt';
+  let script = '';
+  const result = runRollback((dir, tag) => {
+    writeFileSync(join(dir, '.env.production'), ENV_WITH_INGESTION);
+    mkdirSync(join(dir, 'command-center-auth'));
+    mkdirSync(join(dir, 'caddy-sites'));
+    writeFileSync(join(dir, list), 'old\n');
+    writeFileSync(join(dir, `${list}.${tag}`), 'restored\n', { mode: 0o600 });
+    writeFileSync(join(dir, `.env.command-center-auth.${tag}`), 'A=1\n');
+    writeFileSync(join(dir, `caddy-sites/command-center.caddy.${tag}`), 'site\n');
+    script = emittedRollback(dir, tag);
+  });
+  assert.equal(result.status, 0, result.log);
+  // Nothing may copy onto the live path: a copy carries the snapshot's 0600.
+  assert.doesNotMatch(script, /cp [^\n]* command-center-auth\/allowed-emails\.txt$/mu);
+  assert.match(script, /chmod 644 (\S+)\n\s*mv -f \1 command-center-auth\/allowed-emails\.txt$/mu);
+});
+
 for (const [name, prepare] of [
   ['a snapshot that had it on, including an active-mode one', (dir: string, tag: string) => {
     writeFileSync(join(dir, '.env.production'), 'CURRENT=1\n');

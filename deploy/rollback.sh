@@ -263,8 +263,11 @@ if [ -f ".env.command-center-auth.$TAG" ] \
   mkdir -p command-center-auth caddy-sites
   cp -p ".env.command-center-auth.$TAG" .env.command-center-auth
   chmod 600 .env.command-center-auth
-  cp -p "command-center-auth/allowed-emails.txt.$TAG" command-center-auth/allowed-emails.txt
-  chmod 644 command-center-auth/allowed-emails.txt
+  # The running gate watches this file and restarts if it can't read it, so the
+  # readable copy is moved into place whole.
+  cp -p "command-center-auth/allowed-emails.txt.$TAG" command-center-auth/.allowed-emails.restore
+  chmod 644 command-center-auth/.allowed-emails.restore
+  mv -f command-center-auth/.allowed-emails.restore command-center-auth/allowed-emails.txt
   cp -p "caddy-sites/command-center.caddy.$TAG" caddy-sites/command-center.caddy
   chmod 644 caddy-sites/command-center.caddy
   echo "restored the public Command Center edge (gate env, allow-list, site) from configuration snapshot $TAG"
@@ -276,7 +279,11 @@ if [ "\$ROLLBACK_PROFILES" = 'command-center' ] && [ -f .env.command-center-auth
   ROLLBACK_PROFILES='command-center,command-center-public'
   echo 'command-center-public profile selected: $TAG ran the public Command Center edge'
 fi
-COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose pull
+# The server's registry login is a deploy's own token and expires soon after that
+# deploy. A rollback run by hand would be refused here, with the configuration
+# already restored and the old containers still up. Recent releases' images stay
+# on the server, so only a missing one is pulled.
+COMPOSE_PROFILES="\$ROLLBACK_PROFILES" UNIT_TALK_IMAGE_TAG='$TAG' docker compose pull --policy missing
 ROLLBACK_SERVICES=''
 if [ "\$INGESTION_OFF" != true ]; then
   # Naming the services starts all of them except the ingestor. If the list cannot

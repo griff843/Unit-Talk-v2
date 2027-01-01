@@ -85,7 +85,9 @@ Before any milestone proof or operator verification:
 - confirm the current code path is the one serving requests
 - do not reuse an already-running instance without explicit validation
 
-Every production deploy starts from a tag on a product commit that has its own green staging proof, never from the head of `main`, which can be a lane-close commit that skipped it (WORK-2026121532).
+Every production deploy builds the head of `main`. That exact commit needs its own green staging proof before the deploy starts, as well as its green `Main check` and `Ephemeral DB proof`. Hold merges from then until the release is live: a later merge is a new head that needs its own proof.
+
+The server's image registry login comes from a deploy and expires soon after it. A rollback run by hand therefore uses the images already on the server and downloads only missing ones. If one is missing and the login has expired, `deploy/rollback.sh` stops after restoring the configuration but before changing any container. Check `docker image ls` for the tag first.
 
 ## Failure Conditions
 
