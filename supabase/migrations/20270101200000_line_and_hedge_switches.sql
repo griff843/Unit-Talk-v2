@@ -10,6 +10,9 @@
 -- nothing, rather than an update that 'pick-updates' alone would post.
 --
 -- An update saved before this keeps its old switches and expires within 15 minutes.
+--
+-- NO-PRECONDITION-REQUIRED: it only replaces two functions. No table, row or switch changes, and
+-- a failure rolls the whole file back, leaving the old functions in place.
 CREATE OR REPLACE FUNCTION public.pick_notice_save(
   p_key text, p_kind text, p_pick_id uuid, p_body jsonb, p_expires_at timestamptz)
 RETURNS boolean
