@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { before, after, beforeEach, test } from 'node:test';
 import { promisify } from 'node:util';
+import { isMemberVisibleDeliveryAudience } from '@unit-talk/contracts';
 import { DatabasePickNoticeRepository, type PickNoticeRpcClient } from '@unit-talk/db';
 import { sendPickNotices } from './pick-notices.js';
 
@@ -242,6 +243,39 @@ test('an update on a pick outside the official feed never reaches the alerts cha
   }
   await drain();
   assert.deepEqual(posts.map((post) => post.channel), [CHANNEL, CHANNEL, CHANNEL, CHANNEL]);
+});
+
+test('a staff-only or unclear pick keeps its updates out of the alerts channel, by the same rule as the app', { skip }, async () => {
+  const id = await pick();
+  const base = JSON.parse(await sql(`select metadata from picks where id='${id}'`)) as Record<string, unknown>;
+  const auth = authorized.deliveryAuthorization;
+  const members = { deliveryDestination: { audience: 'members' } };
+  const staff = { deliveryDestination: { audience: 'staff-canary' } };
+  const cases: [string, unknown, unknown[], boolean][] = [
+    ['an old pick with no marks', base, [{}], true],
+    ['marked for members', { ...base, ...members, deliveryAuthorization: { ...auth, audience: 'members' } }, [members, members], true],
+    ['a block without an audience', { ...base, deliveryDestination: {} }, [{ deliveryDestination: {} }], true],
+    ['staff only', { ...base, ...staff }, [staff], false],
+    ['staff only in the authorization', { ...base, deliveryAuthorization: { ...auth, audience: 'staff-canary' } }, [{}], false],
+    ['two rows that disagree', { ...base, ...members }, [members, staff], false],
+    ['an unknown audience', { ...base, deliveryDestination: { audience: 'vip' } }, [{}], false],
+    ['a null audience', { ...base, deliveryDestination: { audience: null } }, [{}], false],
+    ['a null block', { ...base, deliveryDestination: null }, [{}], false],
+    ['a block that is a list', base, [{ deliveryDestination: ['members'] }], false],
+    ['a payload that is text', base, ['members'], false],
+  ];
+  for (const [name, metadata, payloads, shown] of cases) {
+    assert.equal(isMemberVisibleDeliveryAudience(metadata, payloads), shown, `app: ${name}`);
+    await sql(`set session_replication_role = replica; update picks set metadata = ${literal(JSON.stringify(metadata))} where id='${id}';
+      update distribution_outbox set payload = ${literal(JSON.stringify(payloads[0]))} where pick_id='${id}' and status='sent';
+      delete from distribution_outbox where pick_id='${id}' and status<>'sent';
+      ${payloads.slice(1).map((payload) => `insert into distribution_outbox(pick_id,target,status,payload,idempotency_key) values('${id}','discord:official-picks','pending',${literal(JSON.stringify(payload))},'${randomUUID()}');`).join('')}`);
+    assert.equal(await sql(`select pick_notice_for_members('${id}')`), shown ? 't' : 'f', `database: ${name}`);
+  }
+  const test = await pick({ metadata: { ...base, ...staff } });
+  await update(test, `${test}:line:worse`);
+  await drain();
+  assert.deepEqual(posts.map((post) => post.channel), [CHANNEL]);
 });
 
 test('an update is dropped once its game has started, even if the start moved after it was saved', { skip }, async () => {

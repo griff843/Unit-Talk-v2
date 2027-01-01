@@ -4258,6 +4258,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      pick_notice_for_members: { Args: { p_pick_id: string }; Returns: boolean }
       pick_notice_game_started: { Args: { p_body: Json }; Returns: boolean }
       pick_notice_outranked: { Args: { p_key: string; p_pick_id: string }; Returns: boolean }
       pick_notice_route: {
