@@ -211,6 +211,11 @@ counts as closed:
 A saved line, hedge or player update expires after 15 minutes and is never sent late. Apply migration
 `20270101200000` before turning line or hedge updates on: without it, `pick-updates` alone opens both.
 
+Line, hedge and player updates post in one channel, `pick_notice_settings.updates_channel_id`, which
+starts as alerts-feed (migration `20270102150000`). Results and corrections stay where the pick was
+posted. Closing a switch stops the next update at once. Only a message already on its way to Discord
+can still appear. Reopening it within 15 minutes sends what was still waiting.
+
 **Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the
 choice is made once, in the `verify` job.
 

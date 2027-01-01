@@ -84,6 +84,8 @@ export async function runPickLineUpdates(
         // What each book offered on both sides when this was decided. It can't be rebuilt later.
         const numbers = {
           pickId: pick.id,
+          // The sending step drops the update once this game has started.
+          eventId: feed.providerEventId,
           position: feed.position, quotes,
           otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
         };
