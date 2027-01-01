@@ -1,6 +1,9 @@
 import { z } from 'zod';
+import { breakdownProblem } from './breakdown';
 import { goodDownToProblem } from './good-down-to';
 import {
+  BREAKDOWN_RISK_MAX,
+  BREAKDOWN_WHY_MAX,
   isValidPickUnits,
   PICK_UNITS_MAX,
   PICK_UNITS_MIN,
@@ -55,7 +58,8 @@ function blankToUndefined(value: unknown): unknown {
   return value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value;
 }
 
-export const betFormSchema = z
+/** One leg of a parlay. The breakdown is for the whole ticket, so a leg is never asked for one. */
+export const legSchema = z
   .object({
     sport: z.string().min(1, 'Sport is required'),
     marketType: z.enum(MARKET_TYPE_IDS, { required_error: 'Market type is required' }),
@@ -103,6 +107,9 @@ export const betFormSchema = z
     // capper identity is derived from the bearer token on the server (UTV2-658)
     capper: z.string().optional(),
     gameDate: z.string().min(1, 'Date is required'),
+    // The capper's own words for members. Needed by size, see lib/breakdown.ts.
+    breakdownWhy: z.string().max(BREAKDOWN_WHY_MAX, `Use at most ${BREAKDOWN_WHY_MAX} characters`).optional(),
+    breakdownRisk: z.string().max(BREAKDOWN_RISK_MAX, `Use at most ${BREAKDOWN_RISK_MAX} characters`).optional(),
     // No default: a pick is official or Track Only because the capper said so.
     trackOnly: z.boolean({ required_error: 'Choose Official pick or Track Only' }),
   })
@@ -176,5 +183,10 @@ export const betFormSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: limitProblem.message, path: [limitProblem.field] });
     }
   });
+
+export const betFormSchema = legSchema.superRefine((data, ctx) => {
+  const message = breakdownProblem(data);
+  if (message) ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ['breakdownWhy'] });
+});
 
 export type BetFormValues = z.infer<typeof betFormSchema>;
