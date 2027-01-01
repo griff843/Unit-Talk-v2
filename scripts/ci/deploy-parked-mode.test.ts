@@ -822,6 +822,8 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ["docker compose exec -T worker printenv UNIT_TALK_PICK_CARDS_ENABLED", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_ENABLED", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_PICK_NOTICES_ENABLED", "false", 0],
+  ["docker compose exec -T api printenv UNIT_TALK_PICK_LINE_UPDATES_ENABLED", "false", 0],
+  ["docker compose exec -T api printenv UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED", "false", 0],
   ["docker compose exec -T worker printenv UNIT_TALK_GAME_THREADS_CHANNEL_ID", "0", 0],
   ["docker ps -q --filter 'label=com.docker.compose.service=api' --filter 'status=running'", "cid-api", 0],
   ['docker inspect --format \'{{index .Config.Labels "com.docker.compose.project"}}\' \'cid-api\'', "unit-talk", 0],
@@ -853,7 +855,7 @@ const HAPPY_PATH_SSH_RULES: Array<[string, string, number, string?]> = [
   ],
   [
     "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' 'cid-api'",
-    "SYNDICATE_MACHINE_ENABLED=false",
+    "SYNDICATE_MACHINE_ENABLED=false\\nUNIT_TALK_PICK_LINE_UPDATES_ENABLED=false\\nUNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED=false",
     0,
   ],
   [
@@ -1494,6 +1496,8 @@ const DATA_CONTAINER_ENV: Record<'api' | 'ingestor' | 'worker', Record<string, s
     SYSTEM_PICK_SCANNER_ENABLED: 'false',
     BOARD_PICK_WRITER_ENABLED: 'false',
     UNIT_TALK_HUMAN_CAPPER_DELIVERY_ENABLED: 'true',
+    UNIT_TALK_PICK_LINE_UPDATES_ENABLED: 'false',
+    UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED: 'false',
   },
   ingestor: {
     UNIT_TALK_INGESTOR_AUTORUN: 'true',
@@ -1934,7 +1938,11 @@ const CARDS = 'UNIT_TALK_PICK_CARDS_ENABLED';
 const THREADS = 'UNIT_TALK_GAME_THREADS_ENABLED';
 const NOTICES = 'UNIT_TALK_PICK_NOTICES_ENABLED';
 const CHANNEL = 'UNIT_TALK_GAME_THREADS_CHANNEL_ID';
-const SWITCH_NAMES = [CARDS, THREADS, NOTICES, CHANNEL] as const;
+const LINES = 'UNIT_TALK_PICK_LINE_UPDATES_ENABLED';
+const PLAYERS = 'UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED';
+const SWITCH_NAMES = [CARDS, THREADS, NOTICES, LINES, PLAYERS, CHANNEL] as const;
+/** The API saves line and player updates. The worker owns the rest. */
+const serviceOf = (name: string) => (name === LINES || name === PLAYERS ? 'api' : 'worker');
 const VALID_CHANNEL = '987654321098765432';
 const OTHER_CHANNEL = '987654321098765433';
 const INVALID_CHANNELS = [
@@ -1972,55 +1980,65 @@ function chooseSwitches(env: Record<string, string>) {
 
 test('WORK-2026121566: verify turns each switch on only for exactly true, and warns on an odd value by name', () => {
   for (const value of [undefined, '', 'false', ...ODD_WORDS]) {
-    const env = value === undefined ? {} : { VAR_PICK_CARDS_ENABLED: value, VAR_GAME_THREADS_ENABLED: value, VAR_PICK_NOTICES_ENABLED: value };
+    const env = value === undefined ? {} : { VAR_PICK_CARDS_ENABLED: value, VAR_GAME_THREADS_ENABLED: value, VAR_PICK_NOTICES_ENABLED: value, VAR_LINE_UPDATES_ENABLED: value, VAR_PLAYER_UPDATES_ENABLED: value };
     const result = chooseSwitches({ ...env, [CHANNEL]: VALID_CHANNEL });
     const label = JSON.stringify(value);
     assert.equal(result.status, 0, label + result.log);
-    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\n', label);
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n', label);
     const odd = value !== undefined && ODD_WORDS.includes(value);
     assert.equal(/::warning::UNIT_TALK_PICK_CARDS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
     assert.equal(/::warning::UNIT_TALK_GAME_THREADS_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
     assert.equal(/::warning::UNIT_TALK_PICK_NOTICES_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
-    assert.match(result.log, /^Worker switches: pick cards off, game threads off, pick notices off \(mode human-capper\)\.$/mu);
+    assert.equal(/::warning::UNIT_TALK_PICK_LINE_UPDATES_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.equal(/::warning::UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED is not exactly 'true'/u.test(result.log), odd, label);
+    assert.match(result.log, /^Worker switches: pick cards off, game threads off, pick notices off, line updates off, player updates off \(mode human-capper\)\.$/mu);
   }
 });
 
 test('WORK-2026121566: verify turns each switch on alone, hands on no true or false, and parked turns both off', () => {
   for (const mode of ['human-capper', 'human-capper-data', 'active']) {
     const cards = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_PICK_CARDS_ENABLED: 'true' });
-    assert.equal(cards.output, 'pick_cards=show\ngame_threads=closed\npick_notices=hold\n', mode);
+    assert.equal(cards.output, 'pick_cards=show\ngame_threads=closed\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n', mode);
     const threads = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL });
-    assert.equal(threads.output, 'pick_cards=hide\ngame_threads=open\npick_notices=hold\n', mode);
-    assert.match(threads.log, new RegExp(`^Worker switches: pick cards off, game threads on, pick notices off \\(mode ${mode}\\)\\.$`, 'mu'));
+    assert.equal(threads.output, 'pick_cards=hide\ngame_threads=open\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n', mode);
+    assert.match(threads.log, new RegExp(`^Worker switches: pick cards off, game threads on, pick notices off, line updates off, player updates off \\(mode ${mode}\\)\\.$`, 'mu'));
     assert.doesNotMatch(threads.output, /true|false/u, 'GitHub blanks an output holding a secret value');
     assert.ok(!leaksChannel(threads.log + threads.output), 'the channel id is never printed or handed on');
     const notices = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_PICK_NOTICES_ENABLED: 'true' });
-    assert.equal(notices.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=send\n', mode);
-    assert.match(notices.log, new RegExp(`^Worker switches: pick cards off, game threads off, pick notices on \\(mode ${mode}\\)\\.$`, 'mu'));
+    assert.equal(notices.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=send\nline_updates=skip\nplayer_updates=skip\n', mode);
+    assert.match(notices.log, new RegExp(`^Worker switches: pick cards off, game threads off, pick notices on, line updates off, player updates off \\(mode ${mode}\\)\\.$`, 'mu'));
+    const lines = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_LINE_UPDATES_ENABLED: 'true' });
+    assert.equal(lines.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\nline_updates=save\nplayer_updates=skip\n', mode);
+    assert.match(lines.log, /pick notices off, line updates on, player updates off /u);
+    const players = chooseSwitches({ SYNDICATE_MACHINE_MODE: mode, VAR_PLAYER_UPDATES_ENABLED: 'true' });
+    assert.equal(players.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\nline_updates=skip\nplayer_updates=save\n', mode);
+    assert.match(players.log, /pick notices off, line updates off, player updates on /u);
   }
   const parked = chooseSwitches({
-    SYNDICATE_MACHINE_MODE: 'parked', VAR_PICK_CARDS_ENABLED: 'true', VAR_GAME_THREADS_ENABLED: 'true', VAR_PICK_NOTICES_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL,
+    SYNDICATE_MACHINE_MODE: 'parked', VAR_PICK_CARDS_ENABLED: 'true', VAR_GAME_THREADS_ENABLED: 'true', VAR_PICK_NOTICES_ENABLED: 'true',
+    VAR_LINE_UPDATES_ENABLED: 'true', VAR_PLAYER_UPDATES_ENABLED: 'true', [CHANNEL]: VALID_CHANNEL,
   });
   assert.equal(parked.status, 0, parked.log);
-  assert.equal(parked.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\n');
+  assert.equal(parked.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n');
 });
 
 test('WORK-2026121566: verify keeps threads off without a valid channel id, with a warning', () => {
   for (const channel of INVALID_CHANNELS) {
     const result = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: channel });
     assert.equal(result.status, 0, result.log);
-    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\n', JSON.stringify(channel));
+    assert.equal(result.output, 'pick_cards=hide\ngame_threads=closed\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n', JSON.stringify(channel));
     assert.match(result.log, /::warning::UNIT_TALK_GAME_THREADS_ENABLED is 'true', but the secret UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id/u);
     assert.ok(!result.log.includes(channel) || channel === '', 'the channel id is never printed');
   }
   const limit = chooseSwitches({ VAR_GAME_THREADS_ENABLED: 'true', [CHANNEL]: '18446744073709551615' });
-  assert.equal(limit.output, 'pick_cards=hide\ngame_threads=open\npick_notices=hold\n', 'the 64-bit limit itself is valid');
+  assert.equal(limit.output, 'pick_cards=hide\ngame_threads=open\npick_notices=hold\nline_updates=skip\nplayer_updates=skip\n', 'the 64-bit limit itself is valid');
 });
 
 test('WORK-2026121566: the switch words are handed from verify to canary to promote, and the channel id only through secrets', () => {
   const workflow = parseYaml(deployWorkflowSource) as WorkflowRecord;
   const job = (id: string) => workflowJob(workflow, id) as { outputs?: Record<string, string>; env?: Record<string, string> };
-  for (const [output, envName] of [['pick_cards', 'PICK_CARDS'], ['game_threads', 'GAME_THREADS'], ['pick_notices', 'PICK_NOTICES']] as const) {
+  for (const [output, envName] of [['pick_cards', 'PICK_CARDS'], ['game_threads', 'GAME_THREADS'], ['pick_notices', 'PICK_NOTICES'],
+    ['line_updates', 'LINE_UPDATES'], ['player_updates', 'PLAYER_UPDATES']] as const) {
     assert.equal(job('verify').outputs?.[output], `\${{ steps.worker-switches.outputs.${output} }}`);
     assert.equal(job('canary').outputs?.[output], `\${{ needs.verify.outputs.${output} }}`);
     assert.equal(job('canary').env?.[envName], `\${{ needs.verify.outputs.${output} }}`);
@@ -2046,17 +2064,17 @@ function writeWithMode(jobId: string, mode: string, overrides: Record<string, st
   return writeProductionEnv(jobId, mode, mode === 'human-capper-data' ? { SGO_DATA_ENV, ...overrides } : overrides);
 }
 const withoutSwitches = (lines: string[]) => lines.filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
-const OFF_LINES = [`${CARDS}=false`, `${THREADS}=false`, `${CHANNEL}=0`, `${NOTICES}=false`];
+const OFF_LINES = [`${CARDS}=false`, `${THREADS}=false`, `${CHANNEL}=0`, `${NOTICES}=false`, `${LINES}=false`, `${PLAYERS}=false`];
 
 for (const jobId of ['canary', 'promote']) {
-  test(`WORK-2026121566 ${jobId}: with nothing set, every mode writes the same file plus exactly four lines, all off`, () => {
+  test(`WORK-2026121566 ${jobId}: with nothing set, every mode writes the same file plus exactly six lines, all off`, () => {
     for (const mode of SWITCH_MODES) {
       const result = writeWithMode(jobId, mode);
       assert.equal(result.status, 0, mode + result.log);
       assert.deepEqual(result.lines.filter((line) => !withoutSwitches(result.lines).includes(line)), OFF_LINES, mode);
       // main at a93c23ace wrote 50 lines, 64 in human-capper-data; WORK-2026121566
-      // added three, and the pick notices switch one. An order that adds a setting updates this count on purpose.
-      assert.equal(result.lines.length, mode === 'human-capper-data' ? 68 : 54, `${mode}: no other line may be added or removed`);
+      // added three, the pick notices switch one, and line and player updates two. An order that adds a setting updates this count on purpose.
+      assert.equal(result.lines.length, mode === 'human-capper-data' ? 70 : 56, `${mode}: no other line may be added or removed`);
       const names = result.lines.map((line) => line.split('=')[0]);
       assert.equal(new Set(names).size, names.length, `${mode}: no variable may be written twice`);
     }
@@ -2072,13 +2090,15 @@ for (const jobId of ['canary', 'promote']) {
         return result.lines.filter((line) => !off.lines.includes(line));
       };
       assert.ok(off.lines.includes(`${CHANNEL}=${VALID_CHANNEL}`), mode);
-      for (const word of ['', 'hide', 'closed', 'true', 'false', 'SHOW', ' show', 'OPEN', 'open ', 'SEND', 'send ', 'hold', 'junk']) {
-        assert.deepEqual(changed({ PICK_CARDS: word, GAME_THREADS: word, PICK_NOTICES: word }), [], `${mode} ${JSON.stringify(word)}`);
+      for (const word of ['', 'hide', 'closed', 'true', 'false', 'SHOW', ' show', 'OPEN', 'open ', 'SEND', 'send ', 'hold', 'SAVE', 'save ', 'skip', 'junk']) {
+        assert.deepEqual(changed({ PICK_CARDS: word, GAME_THREADS: word, PICK_NOTICES: word, LINE_UPDATES: word, PLAYER_UPDATES: word }), [], `${mode} ${JSON.stringify(word)}`);
       }
       const parked = mode === 'parked';
       assert.deepEqual(changed({ PICK_CARDS: 'show' }), parked ? [] : [`${CARDS}=true`], mode);
       assert.deepEqual(changed({ GAME_THREADS: 'open' }), parked ? [] : [`${THREADS}=true`], mode);
       assert.deepEqual(changed({ PICK_NOTICES: 'send' }), parked ? [] : [`${NOTICES}=true`], mode);
+      assert.deepEqual(changed({ LINE_UPDATES: 'save' }), parked ? [] : [`${LINES}=true`], mode);
+      assert.deepEqual(changed({ PLAYER_UPDATES: 'save' }), parked ? [] : [`${PLAYERS}=true`], mode);
       assert.deepEqual(changed({ PICK_CARDS: 'show', GAME_THREADS: 'open' }), parked ? [] : [`${CARDS}=true`, `${THREADS}=true`], mode);
     }
   });
@@ -2088,21 +2108,21 @@ for (const jobId of ['canary', 'promote']) {
       const result = writeWithMode(jobId, 'human-capper', { GAME_THREADS: 'open', PICK_CARDS: 'show', [CHANNEL]: channel });
       assert.equal(result.status, 0, result.log);
       assert.deepEqual(result.lines.filter((line) => SWITCH_NAMES.some((name) => line.startsWith(`${name}=`))),
-        [`${CARDS}=true`, `${THREADS}=false`, `${CHANNEL}=0`, `${NOTICES}=false`], JSON.stringify(channel));
+        [`${CARDS}=true`, `${THREADS}=false`, `${CHANNEL}=0`, `${NOTICES}=false`, `${LINES}=false`, `${PLAYERS}=false`], JSON.stringify(channel));
       assert.match(result.log, /::warning::The verify job turned game threads on, but UNIT_TALK_GAME_THREADS_CHANNEL_ID is missing or not a valid Discord id in this job/u);
     }
   });
 }
 
-// The production check after a deploy: each mode's own readings, with the four
-// worker settings set to `exec` (compose exec) and `inspect` (docker inspect).
+// The production check after a deploy: each mode's own readings, with the
+// worker's and the API's settings set to `exec` (compose exec) and `inspect` (docker inspect).
 // A null value is missing from that reading.
 type SwitchValues = Partial<Record<(typeof SWITCH_NAMES)[number], string | null>>;
 const ON_IN = (mode: string): SwitchValues =>
   mode === 'parked'
-    ? { [CARDS]: 'false', [THREADS]: 'false', [NOTICES]: 'false', [CHANNEL]: VALID_CHANNEL }
-    : { [CARDS]: 'true', [THREADS]: 'true', [NOTICES]: 'true', [CHANNEL]: VALID_CHANNEL };
-const ALL_OFF: SwitchValues = { [CARDS]: 'false', [THREADS]: 'false', [NOTICES]: 'false', [CHANNEL]: '0' };
+    ? { [CARDS]: 'false', [THREADS]: 'false', [NOTICES]: 'false', [LINES]: 'false', [PLAYERS]: 'false', [CHANNEL]: VALID_CHANNEL }
+    : { [CARDS]: 'true', [THREADS]: 'true', [NOTICES]: 'true', [LINES]: 'true', [PLAYERS]: 'true', [CHANNEL]: VALID_CHANNEL };
+const ALL_OFF: SwitchValues = { [CARDS]: 'false', [THREADS]: 'false', [NOTICES]: 'false', [LINES]: 'false', [PLAYERS]: 'false', [CHANNEL]: '0' };
 
 function modeRules(mode: (typeof SWITCH_MODES)[number]): Rule[] {
   if (mode === 'parked') return HAPPY_PATH_SSH_RULES;
@@ -2131,14 +2151,16 @@ function switchRules(rules: Rule[], exec: SwitchValues, inspect: SwitchValues): 
   return rules.map((rule) => {
     const [match, stdout, code] = rule;
     for (const name of SWITCH_NAMES) {
-      if (match.endsWith(`exec -T worker printenv ${name}`) && name in exec) {
+      if (match.endsWith(`exec -T ${serviceOf(name)} printenv ${name}`) && name in exec) {
         const value = exec[name];
         return (value === null ? [match, '', 1] : [match, value, 0]) as Rule;
       }
     }
-    if (match.includes('.Config.Env') && match.includes("'cid-worker'")) {
-      const kept = stdout.split('\\n').filter((line) => !SWITCH_NAMES.some((name) => line.startsWith(`${name}=`)));
-      const added = SWITCH_NAMES.filter((name) => inspect[name] !== null && inspect[name] !== undefined).map((name) => `${name}=${inspect[name]}`);
+    const service = match.includes('.Config.Env') ? ['api', 'worker'].find((id) => match.includes(`'cid-${id}'`)) : undefined;
+    if (service) {
+      const own = SWITCH_NAMES.filter((name) => serviceOf(name) === service);
+      const kept = stdout.split('\\n').filter((line) => !own.some((name) => line.startsWith(`${name}=`)));
+      const added = own.filter((name) => inspect[name] !== null && inspect[name] !== undefined).map((name) => `${name}=${inspect[name]}`);
       return [match, [...kept, ...added].join('\\n'), code] as Rule;
     }
     return rule;
@@ -2152,7 +2174,7 @@ function confirmSwitches(mode: (typeof SWITCH_MODES)[number], env: Record<string
   }, restarts);
 }
 
-const SWITCHES_ON_ENV = { PICK_CARDS: 'show', GAME_THREADS: 'open', PICK_NOTICES: 'send', [CHANNEL]: VALID_CHANNEL };
+const SWITCHES_ON_ENV = { PICK_CARDS: 'show', GAME_THREADS: 'open', PICK_NOTICES: 'send', LINE_UPDATES: 'save', PLAYER_UPDATES: 'save', [CHANNEL]: VALID_CHANNEL };
 
 test('WORK-2026121566: the production check passes when the worker has exactly what was asked, in every mode', () => {
   for (const mode of SWITCH_MODES) {
@@ -2177,6 +2199,10 @@ test('WORK-2026121566: the production check fails on each setting wrong, by eith
       [THREADS, null],
       [NOTICES, right[NOTICES] === 'true' ? 'false' : 'true'],
       [NOTICES, null],
+      [LINES, right[LINES] === 'true' ? 'false' : 'true'],
+      [LINES, null],
+      [PLAYERS, right[PLAYERS] === 'true' ? 'false' : 'true'],
+      [PLAYERS, null],
       [CHANNEL, OTHER_CHANNEL],
       [CHANNEL, '0'],
       [CHANNEL, null],
@@ -2195,15 +2221,16 @@ test('WORK-2026121566: the production check fails on each setting wrong, by eith
   }
 });
 
-test('WORK-2026121566: a worker restart during the switch reads is read once more, and a second one fails', () => {
+test('WORK-2026121566: a restart during the switch reads is read once more, and a second one fails', () => {
   for (const name of SWITCH_NAMES) {
-    const command = `exec -T worker printenv ${name}`;
+    const service = serviceOf(name);
+    const command = `exec -T ${service} printenv ${name}`;
     const once = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
-      { service: 'worker', timeline: [{}, gap(0), { restarts: 1, start: 8 }], down: { afterLook: 1, command } });
+      { service, timeline: [{}, gap(0), { restarts: 1, start: 8 }], down: { afterLook: 1, command } });
     assert.equal(once.status, 0, name + once.stdout + once.stderr);
     assert.match(once.stdout, /once more/);
     const twice = confirmSwitches('human-capper', SWITCHES_ON_ENV, ON_IN('human-capper'), ON_IN('human-capper'),
-      { service: 'worker', timeline: [{}, gap(0), {}, gap(0)], down: { afterLook: 1, command } });
+      { service, timeline: [{}, gap(0), {}, gap(0)], down: { afterLook: 1, command } });
     assert.equal(twice.status, 1, name);
     assert.ok(!leaksChannel(once.stdout + once.stderr + twice.stdout + twice.stderr));
   }
