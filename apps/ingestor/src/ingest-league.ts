@@ -64,7 +64,8 @@ import {
 } from './sgo-fetcher.js';
 import type { LineDropAlerter } from './line-drop-alerter.js';
 import { normalizeSGOPairedProp } from './sgo-normalizer.js';
-import { isGameLinesOnlyLeague, isWithinLiveMarketLimit } from './sgo-request-contract.js';
+import { buildSgoOddsRequestUrl, isGameLinesOnlyLeague, isWithinLiveMarketLimit } from './sgo-request-contract.js';
+import { catalogSportId } from './sgo-leagues.js';
 import {
   chunkEventIds,
   selectPlayerPropEventIds,
@@ -680,6 +681,10 @@ export async function ingestLeague(
       if (normalized.length === 0) {
         await historySchedule?.noOffers(snapshotAt, fetched.events, options.signal);
         const zeroOffersFailure = createZeroOffersFailure('sgo', league);
+        const noGamesListed =
+          !options.historical &&
+          fetched.listedNoGames === true &&
+          !(await holdsUpcomingGame(league, snapshotAt, repositories, options.logger));
         await repositories.providerOffers.upsertCycleStatus({
           runId: run.id,
           providerKey: 'sgo',
@@ -700,6 +705,8 @@ export async function ingestLeague(
             providerOfferStagingMode,
             pairedCount,
             normalizedCount,
+            // Read by scripts/ingestor-alert-check.ts: a league between games is not a fault.
+            noGamesListed,
           },
         });
       } else if (providerOfferStagingMode === 'off') {
@@ -1204,6 +1211,39 @@ function createEmptyRequestTelemetry(
     ...createEmptyQuotaSummary(),
     endpoint,
   };
+}
+
+/**
+ * Whether we already hold a game the odds request should have returned. SGO is asked only for
+ * games with prices, so an empty reply is also what a league whose prices vanished looks like.
+ * An unreadable answer counts as holding one, so the alert is kept.
+ */
+async function holdsUpcomingGame(
+  league: string,
+  snapshotAt: string,
+  repositories: IngestorRepositoryBundle,
+  logger: IngestLeagueOptions['logger'],
+): Promise<boolean> {
+  const windowEnd = buildSgoOddsRequestUrl({ apiKey: '', league, snapshotAt }).searchParams.get('startsBefore')!;
+  const from = Date.parse(snapshotAt);
+  // An event's date can be a day before its UTC start.
+  const sinceDate = new Date(from - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  try {
+    const events = await repositories.events.listStartedBySnapshot(windowEnd, sinceDate);
+    return events.some((event) => {
+      if (event.status !== 'scheduled' || catalogSportId(event.sport_id) !== catalogSportId(league)) return false;
+      const startsAt = Date.parse(String(event.metadata?.starts_at));
+      // A game without a known start is still to come.
+      return Number.isNaN(startsAt) || (startsAt > from && startsAt <= Date.parse(windowEnd));
+    });
+  } catch (error) {
+    logger?.warn?.(
+      `[ingestor] sgo/${league}: stored games not read, so the empty reply is reported as a failure: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return true;
+  }
 }
 
 function createEmptyFetchResult(_snapshotAt: string): SGOFetchResult {

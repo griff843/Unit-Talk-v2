@@ -191,6 +191,20 @@ criteria 1 and 13). Payout is computed from American odds and units (`calcPayout
 Conviction (1–10, required) is entered here and mapped to submission `confidence` — see §6.2 for the
 contradiction this resolves.
 
+**On a phone the form is three screens**: the games, one game's prices, and the ticket. Tapping a game
+opens its prices and tapping a price opens the ticket, so a listed pick is two taps, then units,
+conviction and Official or Track Only. The phone's back button goes back one screen and keeps what was
+entered. A game that is not listed is entered by hand from a link under the games. A computer shows
+everything on one page. The form opens on the sport and market used last.
+
+The pick is drawn as the card members get: on the ticket on a phone, at the top of the slip on a
+computer. It asks for the next choice and fills in as choices are made. It is a preview only. The
+receipt draws it again from the server's answer.
+
+**Movement carries the pick from screen to screen**: the game becomes the heading, the price lands on
+the card, and the card becomes the receipt (`lib/phone-steps.ts`). It never delays a press, never
+loops, and is off when the phone asks for reduced motion or can't do it.
+
 **Parlays** (rules agreed by Griff, 2026-12-31). The slip takes 2 to 12 legs and is sent as one pick:
 
 - The combined odds are worked out from the legs, or the capper types the sportsbook's price. With two
@@ -203,6 +217,10 @@ contradiction this resolves.
 
 The price has one definition, `priceParlay` in `@unit-talk/contracts/ticket`. The legs are rows in
 `pick_legs`, and only the API writes them.
+
+**Official or Track Only** is chosen for each pick and nothing is preselected, so the form can't be
+sent until the capper picks one. The choice, the submit button and the receipt all name it, in gold
+for Official and blue for Track Only. Sports not open for official picks show Official as unavailable.
 
 ### 3.7 Submit
 
@@ -217,11 +235,17 @@ verifies it against reference data; then `processSubmission` runs the pipeline.
 **Verified by:** `apps/api/src/smart-form-validation.test.ts`, `submission-service.test.ts`, and the
 submission e2e specs — and, decisively, by an actual submission through the deployed form.
 
+**A game that has already started** (decided by Griff, 2027-01-01): the form warns and asks the capper
+to confirm before anything is sent. This covers Official, Track Only and every leg of a parlay. It
+warns, it does not refuse, because live picks are allowed (§1.1). The check uses the listed start
+time, so a pick on a typed-in matchup with no start time gets no warning. No live label is stored yet.
+
 ### 3.8 Receive a truthful receipt
 
 `SuccessReceipt.tsx` reports what was actually created, including enrichment/domain-analysis status
 (`SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md` criterion 15). The receipt must never claim more
-than the response supports.
+than the response supports. Sending the same pick again creates nothing new, and the receipt says
+"Already in" with when the first one was saved instead of reporting a second success.
 
 ### 3.9 Persist Track Only truth
 
@@ -404,6 +428,12 @@ it with the placeholder `e.g. -3.5`. `inputMode="decimal"` offers digits and a d
 **no minus key**, so a negative spread is unenterable on mobile for exactly the same reason. Griff
 reported only the odds; reporting only what was reported would have left the identical defect one
 field away. Decimal *odds* keep `decimal` — that range is genuinely unsigned.
+
+**Updated 2027-01-01.** Both signed fields now use the number keypad together with a `±` button in
+the field (`components/SignedNumberInput.tsx`), so the sign no longer depends on the keyboard. The
+keypad may not be used on a signed field without that button.
+Lines and odds also have a ruler with minus and plus (`components/NumberRuler.tsx`). It never fills in
+or changes a number until it is moved sideways or pressed, so scrolling past it is safe. Typing always works.
 
 ### 6.2 Confidence on the operator form — CORRECTED
 

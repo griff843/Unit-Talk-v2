@@ -6,6 +6,7 @@ import {
   addLeg,
   buildParlayPayload,
   describeIncompleteLeg,
+  isSameBet,
   legRefusalMessages,
   moveLeg,
   parlayOdds,
@@ -186,6 +187,17 @@ describe('summarizeSlip', () => {
     assert.deepEqual(summaries.map((s) => s.id), legs.map((leg) => leg.id));
     assert.equal(summaries[0].selection, 'Team 0');
     assert.equal(summaries[0].marketLabel.length > 0, true);
+  });
+});
+
+describe('isSameBet', () => {
+  it('tells apart two bets that read alike', () => {
+    const added = addLeg([], moneylineLeg(), toPayload, nextId);
+    assert.ok(added.ok);
+    const same = added.added.values;
+    assert.equal(isSameBet(added.added, { ...same, odds: -120 }), true);
+    assert.equal(isSameBet(added.added, { ...same, marketType: '1h_moneyline' }), false);
+    assert.equal(isSameBet(added.added, { ...same, gameDate: '2026-09-16' }), false);
   });
 });
 

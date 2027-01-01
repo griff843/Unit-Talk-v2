@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test, leaveTicket, openSetup, openTicket } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
 // database or delivery is involved, and no name below is a real team.
@@ -46,6 +47,7 @@ async function openSpread(page: Page) {
     return reply({ error: { message: 'Offline fixture endpoint unavailable' } }, 501);
   });
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
   await page.getByRole('button', { name: /Fixture Away @ Fixture Home/ }).click();
@@ -56,14 +58,18 @@ async function openSpread(page: Page) {
 const price = (page: Page, team: string) => page.getByRole('button', { name: new RegExp(`^${team} Fanatics`) });
 const limitLine = (page: Page) => page.getByLabel('Worst number', { exact: true });
 const limitOdds = (page: Page) => page.getByLabel('Worst price', { exact: true });
+const openLimit = (page: Page) => page.getByText('Good down to (optional)').click();
 async function submit(page: Page) {
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await chooseTrackOnly(page);
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 }
 
 test('a limit is saved with the pick and shown on the receipt', async ({ page }) => {
   const submitted = await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('-4.5');
   await limitOdds(page).pressSequentially('-115');
   await submit(page);
@@ -83,6 +89,7 @@ test('a pick without a limit is saved without one', async ({ page }) => {
 test('a limit better than the pick blocks the submission and says why', async ({ page }) => {
   const submitted = await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('4.5');
   await submit(page);
   await expect(page.getByText(/This line is better than your pick/)).toBeVisible();
@@ -92,9 +99,62 @@ test('a limit better than the pick blocks the submission and says why', async ({
 test('choosing the other team clears the limit', async ({ page }) => {
   await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('-4.5');
   await limitOdds(page).pressSequentially('-115');
+  await leaveTicket(page);
   await price(page, 'Fixture Home').click();
   await expect(limitLine(page)).toHaveValue('');
   await expect(limitOdds(page)).toHaveValue('');
+});
+
+test('the ruler steps the odds, and scrolling past it never changes them', async ({ page }) => {
+  await openSpread(page);
+  await price(page, 'Fixture Away').click();
+  const odds = page.getByLabel('Odds', { exact: true });
+  const track = page.getByRole('slider', { name: 'Slide odds' });
+  await expect(odds).toHaveValue('-110');
+  await page.getByRole('button', { name: 'Raise odds' }).click();
+  await expect(odds).toHaveValue('-105');
+  await page.getByRole('button', { name: 'Raise odds' }).click();
+  await expect(odds).toHaveValue('+100');
+  await track.press('ArrowLeft');
+  await expect(odds).toHaveValue('-105');
+
+  await track.scrollIntoViewIfNeeded();
+  const box = (await track.boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 4, middle.y - 60, { steps: 6 });
+  await page.mouse.up();
+  await expect(odds).toHaveValue('-105');
+
+  // A press near the edge that is let go outside is over: hovering back changes nothing.
+  await page.mouse.move(middle.x, box.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(middle.x, box.y - 20);
+  await page.mouse.up();
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
+  await expect(odds).toHaveValue('-105');
+
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(odds).toHaveValue(/^\+1\d\d$/);
+
+  // A slide the browser takes over puts back what was there, also when that was nothing.
+  await odds.fill('');
+  await odds.blur();
+  const moved = (await track.boundingBox())!;
+  const start = { x: moved.x + moved.width / 2, y: moved.y + moved.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 80, start.y, { steps: 8 });
+  await expect(odds).not.toHaveValue('');
+  await track.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true });
+  await page.mouse.up();
+  await expect(odds).toHaveValue('');
 });

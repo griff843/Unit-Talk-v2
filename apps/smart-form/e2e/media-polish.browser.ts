@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page, type Route } from '@playwright/test';
+import { chooseTrackOnly, leaveTicket, openSetup, openTicket } from './form-test';
 
 const baseURL = process.env.SMART_FORM_MEDIA_BASE_URL ?? 'http://127.0.0.1:4107';
 const output = new URL('../../../.out/smart-form-media/', import.meta.url);
@@ -119,11 +120,13 @@ async function fixtures(page: Page): Promise<FixtureState> {
 
 async function chooseMatchup(page: Page, sport: Sport) {
   await page.getByRole('button', { name: sport, exact: true }).click();
+  await openSetup(page);
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await page.getByLabel('Away Team', { exact: true }).fill(teams[sport][0]);
   await page.getByRole('button', { name: `${teams[sport][0]} team`, exact: true }).click();
   await page.getByLabel('Home Team', { exact: true }).fill(teams[sport][1]);
   await page.getByRole('button', { name: `${teams[sport][1]} team`, exact: true }).click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop/ }).first().click();
+  await page.getByRole('button', { name: /Player Prop/ }).first().click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: teams[sport][0], exact: true }).click();
 }
 async function choosePlayer(page: Page, sport: Sport, side = 0) {
@@ -134,11 +137,12 @@ async function completeProp(page: Page, sport: Sport) {
   await choosePlayer(page, sport);
   await page.getByLabel('Stat Type', { exact: true }).click();
   await page.getByRole('option', { name: sport === 'NHL' ? 'Shots on Goal' : 'Points', exact: true }).click();
-  await page.getByLabel('Over / Under', { exact: true }).click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.getByLabel('Line', { exact: true }).fill(sport === 'NHL' ? '3.5' : '24.5');
+  await openTicket(page);
   await page.getByLabel('Odds', { exact: true }).fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 }
 async function noOverflow(page: Page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
@@ -171,15 +175,17 @@ for (const sport of ['NHL', 'NBA'] as const) {
     await page.goto('/submit', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await chooseMatchup(page, sport);
     await completeProp(page, sport);
+    await leaveTicket(page);
     await contrast(page, '[id$="-form-item"][role="combobox"]');
-    await contrast(page, '[id$="-form-item"][role="combobox"]', 1);
-    await page.getByLabel('Over / Under', { exact: true }).click();
-    await page.getByRole('option', { name: 'Under', exact: true }).waitFor();
+    await page.getByLabel('Stat Type', { exact: true }).click();
+    await page.getByRole('option').first().waitFor();
     await contrast(page, '[role="option"][data-state="unchecked"]');
     await page.keyboard.press('Escape');
+    await openTicket(page);
     const artwork = page.getByTestId('participant-artwork');
     assert.equal(await artwork.getAttribute('data-player-id'), playerId(sport));
-    await artwork.getByRole('img', { name: `${playerNames[sport][0]} headshot` }).waitFor();
+    // Player photos stay on the emblem until the API can verify the person pictured.
+    await artwork.locator('.participant-initials').waitFor();
     assert.equal(await artwork.getByRole('img', { name: `${teams[sport][0]} logo` }).getAttribute('src'), imageURL(sport, teamId(sport)));
     await noOverflow(page);
     await screenshot(page, `${sport.toLowerCase()}-prop-artwork.png`);
@@ -204,6 +210,7 @@ test('matchup team buttons clear player and reject wrong-team search results', a
   await page.goto('/submit', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await chooseMatchup(page, 'NHL');
   await completeProp(page, 'NHL');
+  await leaveTicket(page);
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: teams.NHL[1], exact: true }).click();
   assert.equal(await page.getByLabel('Player', { exact: true }).inputValue(), '');
   await page.getByLabel('Player', { exact: true }).fill('Fixture');
@@ -285,7 +292,8 @@ test('delayed artwork for the previous player is ignored after switching teams',
   release();
   await choosePlayer(page, 'NHL', 1);
   const artwork = page.getByTestId('participant-artwork');
-  await artwork.getByRole('img', { name: `${playerNames.NHL[1]} headshot` }).waitFor();
+  // Player photos stay on the emblem until the API can verify the person pictured.
+  await artwork.locator('.participant-initials').waitFor({ state: 'attached' });
   assert.equal(await artwork.getByRole('img', { name: `${playerNames.NHL[0]} headshot` }).count(), 0);
   assert.equal(await artwork.getAttribute('data-team-id'), teamId('NHL', 1));
 });
@@ -325,19 +333,21 @@ test('live browse maps legacy team IDs to canonical participant IDs for player s
     ],
   } }));
   await page.goto('/submit', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NHL', exact: true }).click();
   await page.getByLabel('Date', { exact: true }).fill('2026-10-27');
   await page.getByRole('button', { name: new RegExp(`${teams.NHL[0]} @ ${teams.NHL[1]}`) }).click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop/ }).first().click();
-  await page.getByRole('button', { name: `${teams.NHL[0]} Filter players to this team`, exact: true }).click();
+  await page.getByRole('button', { name: /Player Prop/ }).first().click();
+  await page.getByRole('button', { name: teams.NHL[0], exact: true }).click();
   const request = page.waitForRequest(value => value.url().includes('/search/players?'));
   await choosePlayer(page, 'NHL');
   assert.equal(new URL((await request).url()).searchParams.get('teamId'), teamId('NHL'));
   const artwork = page.getByTestId('participant-artwork');
   assert.equal(await artwork.getAttribute('data-team-id'), teamId('NHL'));
-  await artwork.getByRole('img', { name: `${playerNames.NHL[0]} headshot` }).waitFor();
-  assert.equal(await artwork.getByRole('img', { name: `${teams.NHL[0]} logo` }).getAttribute('src'), imageURL('NHL', teamId('NHL')));
+  // Player photos stay on the emblem until the API can verify the person pictured.
+  await artwork.locator('.participant-initials').waitFor({ state: 'attached' });
+  assert.equal(await artwork.locator(`img[alt="${teams.NHL[0]} logo"]`).getAttribute('src'), imageURL('NHL', teamId('NHL')));
 });
 
 test('NHL game total shows both canonical team logos and preserves the entered total', async t => {
@@ -358,15 +368,18 @@ test('NHL game total shows both canonical team logos and preserves the entered t
     ],
   } }));
   await page.goto('/submit', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NHL', exact: true }).click();
   await page.getByLabel('Date', { exact: true }).fill('2026-10-27');
   await page.getByRole('button', { name: new RegExp(`${teams.NHL[0]} @ ${teams.NHL[1]}`) }).click();
-  await page.getByRole('button', { name: 'TOT Total', exact: true }).click();
+  await page.getByRole('button', { name: 'Total', exact: true }).click();
   await page.getByRole('button', { name: /^Under fanatics Enter total$/i }).click();
   await page.getByLabel('Total', { exact: true }).fill('6.5');
+  await openTicket(page);
   await page.getByLabel('Odds', { exact: true }).fill('-115');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   const artwork = page.getByTestId('participant-artwork');
   for (const side of [0, 1]) {
     await artwork.getByRole('img', { name: `${teams.NHL[side]} logo` }).waitFor();
@@ -376,6 +389,7 @@ test('NHL game total shows both canonical team logos and preserves the entered t
   await noOverflow(page);
   await screenshot(page, 'nhl-total-team-logos.png');
   await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
+  await page.getByRole('button', { name: 'Save anyway' }).click();
   await page.getByTestId('delivery-disposition').waitFor();
   assert.equal(state.submissions.length, 1);
   assert.equal(state.submissions[0]!.line, 6.5);

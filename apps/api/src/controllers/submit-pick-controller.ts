@@ -53,6 +53,11 @@ export interface SubmitPickControllerResult {
   deliveryRefusedReason?: string;
   /** The governed member-facing target, present whenever a human delivery was attempted. */
   deliveryTarget?: string;
+  /** True when this request matched a pick that was already saved, so nothing new was. */
+  duplicate?: true;
+  /** When the matching pick was saved, and its stake. Present only with `duplicate`. */
+  savedAt?: string;
+  savedUnits?: number;
 }
 
 export async function submitPickController(
@@ -87,6 +92,15 @@ export async function submitPickController(
     : routingShadowEnabled
     ? await processShadowSubmission(payload, repositories)
     : await processSubmission(payload, repositories, smartForm.outcome);
+
+  // The stake isn't part of what makes two picks the same, so the saved one is reported.
+  const earlierPick = result.duplicate
+    ? {
+        duplicate: true as const,
+        savedAt: result.pick.createdAt,
+        ...(result.pick.stakeUnits === undefined ? {} : { savedUnits: result.pick.stakeUnits }),
+      }
+    : {};
 
   if (!result.pick.id) {
     throw new ApiError(500, 'PICK_CREATION_FAILED', 'Canonical pick was not created');
@@ -137,6 +151,7 @@ export async function submitPickController(
       body: {
         ok: true,
         data: {
+          ...earlierPick,
           submissionId: result.submission.id,
           pickId: result.pick.id,
           lifecycleState: result.pick.lifecycleState,
@@ -210,6 +225,7 @@ export async function submitPickController(
         body: {
           ok: true,
           data: {
+            ...earlierPick,
             submissionId: result.submission.id,
             pickId: result.pick.id,
             lifecycleState: result.pick.lifecycleState,
@@ -268,6 +284,7 @@ export async function submitPickController(
       body: {
         ok: true,
         data: {
+          ...earlierPick,
           submissionId: result.submission.id,
           pickId: result.pick.id,
           lifecycleState: released.enqueued ? 'queued' : result.pick.lifecycleState,
@@ -335,6 +352,7 @@ export async function submitPickController(
       body: {
         ok: true,
         data: {
+          ...earlierPick,
           submissionId: result.submission.id,
           pickId: result.pick.id,
           lifecycleState: 'awaiting_approval',
@@ -415,6 +433,7 @@ export async function submitPickController(
     body: {
       ok: true,
       data: {
+        ...earlierPick,
         submissionId: result.submission.id,
         pickId: result.pick.id,
         lifecycleState: responseLifecycleState,

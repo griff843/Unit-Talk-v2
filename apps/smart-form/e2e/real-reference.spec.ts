@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test } from './form-test';
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:4000';
 const proofDirectory = '../../.out/smart-form-preview/regression';
@@ -45,10 +46,11 @@ test.beforeEach(async ({ page }) => {
 
 test('real-reference UI reports the connected environment honestly without reference-data route interception', async ({ page }) => {
   await page.goto('/submit');
-  await expect(page.getByRole('heading', { name: 'Build your pick' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New pick' })).toBeVisible();
   await page.screenshot({ path: `${proofDirectory}/real-01-authenticated-shell.png`, fullPage: true });
 
   await page.getByRole('button', { name: 'NBA', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await expect(page.getByTestId('canonical-matchup-builder')).toBeVisible();
   await expect(page.getByLabel('Away Team')).toBeVisible();
   await expect(page.getByLabel('Home Team')).toBeVisible();
@@ -93,7 +95,7 @@ test('real-reference UI reports the connected environment honestly without refer
   await expect(page.getByText('Manual team entry', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: `${proofDirectory}/real-07-coverage-gap-gated.png`, fullPage: true });
 
-  await expect(page.getByText('Track Only requested', { exact: true })).toBeVisible();
+  await chooseTrackOnly(page);
   await page.screenshot({ path: `${proofDirectory}/real-08-track-only.png`, fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -118,6 +120,7 @@ test('real-reference canonical team-to-player acceptance', async ({ page, reques
 
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NBA', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByLabel('Team', { exact: true }).fill('Lakers');
   await page.getByRole('button', { name: /Lakers/i }).last().click();

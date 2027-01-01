@@ -38,6 +38,7 @@
 
 /** Exactly what the server determined, with no client inference folded in. */
 export type DeliveryDisposition =
+  | { kind: 'already-saved'; headline: string; detail: string }
   | { kind: 'queued'; target: string | null; headline: string; detail: string }
   | { kind: 'awaiting-approval'; headline: string; detail: string }
   | { kind: 'track-only'; headline: string; detail: string }
@@ -57,6 +58,7 @@ export interface DeliveryDispositionInput {
   promotionTarget?: unknown;
   deliveryPosture?: unknown;
   deliveryRefusedReason?: unknown;
+  duplicate?: unknown;
 }
 
 function asBoolean(value: unknown): boolean | null {
@@ -99,8 +101,25 @@ export function resolveDeliveryDisposition(
       target,
       headline: 'Queued for delivery',
       detail: target
-        ? `The server created a delivery record for ${target}.`
-        : 'The server created a delivery record for this pick.',
+        ? `This pick is queued to post to members in ${target}.`
+        : 'This pick is queued to post to members.',
+    };
+  }
+
+  // The same pick was sent before. Nothing was saved this time, so nothing else here may sound
+  // like a new pick.
+  if (result.duplicate === true) {
+    const earlier = asTrimmedString(result.deliveryPosture);
+    return {
+      kind: 'already-saved',
+      headline: 'Already in',
+      detail: earlier === 'track-only'
+        ? 'You saved this same pick before, as Track Only. Nothing new was saved.'
+        : earlier === 'delivered'
+        ? 'You sent this same official pick before. Nothing new was saved or posted.'
+        : earlier === 'delivery-refused'
+        ? 'You saved this same pick before. Nothing new was saved, and it has not been posted to members.'
+        : 'You saved this same pick before. Nothing new was saved.',
     };
   }
 
@@ -114,7 +133,7 @@ export function resolveDeliveryDisposition(
       kind: 'track-only',
       headline: 'Saved as Track Only',
       detail:
-        'The server recorded this pick as Track Only. No delivery record was created, and a Track Only pick is never delivered to members.',
+        'It is in your record and will never be posted to members.',
     };
   }
 

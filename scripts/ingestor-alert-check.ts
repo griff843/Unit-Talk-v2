@@ -535,6 +535,20 @@ export function evaluateMonitoringSnapshot(
   return findings;
 }
 
+/** More than one round of every league, so a league without games never hides the one before it. */
+const CYCLE_STATUS_LOOKBACK_ROWS = 20;
+
+/**
+ * The newest league cycle that says something about ingestion. The ingestor marks a cycle
+ * `noGamesListed` when the provider listed no games and we hold none that are due: a league
+ * between games, not a fault. Listed games without prices are never marked.
+ */
+export function latestReportableCycle<T extends { metadata: unknown }>(rows: readonly T[]): T | null {
+  return (
+    rows.find((row) => (row.metadata as { noGamesListed?: unknown } | null)?.noGamesListed !== true) ?? null
+  );
+}
+
 export function unknownMonitorFinding(error: unknown): AlertFinding {
   return {
     level: 'CRITICAL',
@@ -831,10 +845,10 @@ async function collectMonitoringSnapshot(
       db
         .from('provider_cycle_status')
         .select(
-          'provider_key,league,stage_status,freshness_status,failure_category,failure_scope,affected_provider_key,affected_sport_key,affected_market_key,last_error,updated_at',
+          'provider_key,league,stage_status,freshness_status,failure_category,failure_scope,affected_provider_key,affected_sport_key,affected_market_key,last_error,updated_at,metadata',
         )
         .order('updated_at', { ascending: false })
-        .limit(1),
+        .limit(CYCLE_STATUS_LOOKBACK_ROWS),
       runs.listByType('alert.detection', 1),
       runs.listByType('alert.notification', 1),
     ]);
@@ -849,7 +863,7 @@ async function collectMonitoringSnapshot(
   const lastMergedCycle = mergedCycleResponse.data?.[0] ?? null;
   const lastResult = resultResponse.data?.[0] ?? null;
   const lastProviderResult = providerResultResponse.data?.[0] ?? null;
-  const latestCycleStatus = cycleStatusResponse.data?.[0] ?? null;
+  const latestCycleStatus = latestReportableCycle(cycleStatusResponse.data ?? []);
 
   return {
     cycleStartedAt: lastCycle?.started_at ?? null,

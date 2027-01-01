@@ -394,7 +394,7 @@ export function buildSubmissionPayload(
       leagueId: context.leagueId ?? null,
       marketTypeId: context.canonicalMarketTypeId ?? null,
       submissionMode: context.submissionMode ?? 'manual',
-      distributionMode: context.distributionMode ?? (values.trackOnly ? 'track-only' : 'delivery-eligible'),
+      distributionMode: context.distributionMode ?? distributionModeFor(values.trackOnly),
       participantResolution: context.participantResolution ?? {
         resolution: 'manual',
         sportId: values.sport,
@@ -1149,7 +1149,7 @@ const FIELD_LABELS: ReadonlyArray<readonly [keyof BetFormValues, string]> = [
   ['units', 'Units'],
   ['capperConviction', 'Conviction'],
   ['capper', 'Capper'],
-  ['trackOnly', 'Delivery choice'],
+  ['trackOnly', 'Official pick or Track Only'],
 ];
 
 /** What a capper is told when the form itself stops a pick, so nothing was sent. */
@@ -1158,4 +1158,47 @@ export function describeInvalidFields(errors: Partial<Record<keyof BetFormValues
   return labels.length > 0
     ? `Missing or not valid: ${labels.join(', ')}.`
     : 'Check the highlighted fields and submit again.';
+}
+
+/** Only an explicit "official" asks for delivery. A missing choice never does. */
+export function distributionModeFor(trackOnly: boolean | undefined): 'track-only' | 'delivery-eligible' {
+  return trackOnly === false ? 'delivery-eligible' : 'track-only';
+}
+
+interface MatchupSide {
+  participantId: string;
+  teamId: string | null;
+  displayName: string;
+}
+
+/**
+ * The side of this game a player is on. Reference data names a team by either of its two ids, and
+ * often leaves the team's name off the player, which used to save the pick with a blank team.
+ */
+export function findPlayerSide<Side extends MatchupSide>(
+  playerTeamId: string | null | undefined,
+  sides: readonly Side[],
+): Side | null {
+  const id = playerTeamId?.trim().toLowerCase();
+  if (!id) return null;
+  return sides.find((side) => [side.participantId, side.teamId].some((value) => value?.toLowerCase() === id)) ?? null;
+}
+
+/** Whether two team ids name the same team, when each may be either of its ids. */
+export function isSameSide(left: string | null | undefined, right: string | null | undefined, sides: readonly MatchupSide[]): boolean {
+  if (!left || !right) return false;
+  const side = findPlayerSide(left, sides);
+  return left === right || (side !== null && side === findPlayerSide(right, sides));
+}
+
+/** Says a game has started, and how long ago. Null before the start or when it isn't known. */
+export function describeStartedGame(startTime: string | null | undefined, now: number): string | null {
+  const start = startTime ? Date.parse(startTime) : Number.NaN;
+  if (Number.isNaN(start) || start > now) return null;
+  const minutes = Math.floor((now - start) / 60_000);
+  const ago = minutes < 1 ? 'just now'
+    : minutes < 60 ? `${minutes} min ago`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ${minutes % 60} min ago`
+    : 'on an earlier day';
+  return `This game was listed to start at ${formatObservedAt(startTime as string, new Date(now))}, ${ago}.`;
 }

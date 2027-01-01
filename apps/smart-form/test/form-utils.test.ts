@@ -7,6 +7,10 @@ import {
   calcPayout,
   canOfferManualPlayer,
   describeInvalidFields,
+  describeStartedGame,
+  distributionModeFor,
+  findPlayerSide,
+  isSameSide,
   describeOffersState,
   describeUnreadOffers,
   formatObservedAt,
@@ -1231,13 +1235,14 @@ test('WORK-2026110802 (Codex P2): a picked candidate maps to its own matchup sid
 test('a pick the form stops is described by the fields the capper sees, in form order', () => {
   const invalid = betFormSchema.safeParse({
     ...buildBaseValues(),
+    trackOnly: undefined,
     capperConviction: undefined,
     odds: undefined,
   });
   assert.equal(invalid.success, false);
   assert.equal(
     describeInvalidFields(invalid.error!.flatten().fieldErrors),
-    'Missing or not valid: Odds, Conviction.',
+    'Missing or not valid: Odds, Conviction, Official pick or Track Only.',
   );
   // Every field of the form has a name to show.
   for (const field of Object.keys(betFormSchema._def.schema.shape)) {
@@ -1291,4 +1296,34 @@ test('WORK-2026122591: a fight needs a picked fighter, and no listed event', () 
   assert.equal(guard('fighter-a', 'event-1'), null);
   assert.equal(guard(null), 'fighter-requires-selection');
   assert.equal(guard(null, 'event-1'), 'fighter-requires-selection');
+});
+
+test('only an explicit Official choice asks for delivery', () => {
+  assert.equal(distributionModeFor(false), 'delivery-eligible');
+  assert.equal(distributionModeFor(true), 'track-only');
+  assert.equal(distributionModeFor(undefined), 'track-only');
+});
+
+test('a player is placed on their side of the game by either team id', () => {
+  const sides = [
+    { participantId: 'p-bos', teamId: 'bos', displayName: 'Boston Celtics' },
+    { participantId: 'p-nyk', teamId: null, displayName: 'New York Knicks' },
+  ];
+  assert.equal(findPlayerSide('BOS', sides)?.displayName, 'Boston Celtics');
+  assert.equal(findPlayerSide('p-nyk', sides)?.displayName, 'New York Knicks');
+  assert.equal(findPlayerSide('lal', sides), null);
+  assert.equal(findPlayerSide(null, sides), null);
+  assert.equal(isSameSide('bos', 'p-bos', sides), true);
+  assert.equal(isSameSide('bos', 'p-nyk', sides), false);
+  assert.equal(isSameSide('lal', 'p-lal', sides), false);
+  assert.equal(isSameSide(null, null, sides), false);
+});
+
+test('a started game is described, and an upcoming or unknown start is not', () => {
+  const now = Date.parse('2026-12-31T22:07:00Z');
+  assert.match(describeStartedGame('2026-12-31T22:00:00Z', now) ?? '', /5:00 PM.*7 min ago/);
+  assert.match(describeStartedGame('2026-12-31T20:00:00Z', now) ?? '', /2 hr 7 min ago/);
+  assert.equal(describeStartedGame('2026-12-31T22:30:00Z', now), null);
+  assert.equal(describeStartedGame(null, now), null);
+  assert.equal(describeStartedGame('not a date', now), null);
 });

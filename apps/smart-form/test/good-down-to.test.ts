@@ -6,7 +6,7 @@ import { formatGoodDownTo, resolveGoodDownTo } from '../lib/good-down-to.ts';
 
 const base = {
   sport: 'NBA', eventName: 'Knicks vs Heat', odds: -110, units: 1, capperConviction: 8,
-  capper: 'griff843', gameDate: '2026-12-25', sportsbook: 'DraftKings',
+  capper: 'griff843', gameDate: '2026-12-25', sportsbook: 'DraftKings', trackOnly: true,
 };
 const over = { ...base, marketType: 'player-prop', playerName: 'Jalen Brunson', statType: 'Points', direction: 'over', line: 24.5 };
 const under = { ...over, direction: 'under' };

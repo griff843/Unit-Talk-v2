@@ -9,6 +9,7 @@ import {
   SIGNED_DECIMAL_PATTERN,
   SIGNED_INTEGER_PATTERN,
   SignedNumberInput,
+  flipSign,
   nextSignedInputValue,
 } from '../components/SignedNumberInput.tsx';
 
@@ -80,7 +81,7 @@ test('smart-form source tree does not import ingestion storage or direct Supabas
   }
 });
 
-test('signed odds render as a text-keyboard input with an integer sign pattern', () => {
+test('signed odds render as a number-pad input, a plus/minus button and an integer sign pattern', () => {
   const markup = renderToStaticMarkup(createElement(SignedNumberInput, {
     integerOnly: true,
     name: 'odds',
@@ -89,13 +90,14 @@ test('signed odds render as a text-keyboard input with an integer sign pattern',
   }));
 
   assert.match(markup, /type="text"/);
-  assert.match(markup, /inputmode="text"/i);
+  // The number pad has no minus key, so it is only safe beside the button.
+  assert.match(markup, /inputmode="decimal"/i);
+  assert.match(markup, /<button[^>]*aria-label="[^"]+"/);
   assert.ok(markup.includes(`pattern="${SIGNED_INTEGER_PATTERN}"`));
-  assert.doesNotMatch(markup, /inputmode="(?:numeric|decimal)"/i);
   assert.match(markup, /value="-110"/);
 });
 
-test('signed lines render as a text-keyboard input with a decimal sign pattern', () => {
+test('signed lines render as a number-pad input, a plus/minus button and a decimal sign pattern', () => {
   const markup = renderToStaticMarkup(createElement(SignedNumberInput, {
     name: 'line',
     value: -3.5,
@@ -103,9 +105,10 @@ test('signed lines render as a text-keyboard input with a decimal sign pattern',
   }));
 
   assert.match(markup, /type="text"/);
-  assert.match(markup, /inputmode="text"/i);
+  // The number pad has no minus key, so it is only safe beside the button.
+  assert.match(markup, /inputmode="decimal"/i);
+  assert.match(markup, /<button[^>]*aria-label="[^"]+"/);
   assert.ok(markup.includes(`pattern="${SIGNED_DECIMAL_PATTERN}"`));
-  assert.doesNotMatch(markup, /inputmode="(?:numeric|decimal)"/i);
   assert.match(markup, /value="-3.5"/);
 });
 
@@ -140,4 +143,12 @@ test('a fully typed signed number is handed on as a number, not a string', () =>
   assert.equal(nextSignedInputValue('-110'), -110);
   assert.equal(nextSignedInputValue('110'), 110);
   assert.equal(nextSignedInputValue('2.5'), 2.5);
+});
+
+test('the plus/minus button flips a value and starts a negative in an empty field', () => {
+  assert.equal(flipSign(110), -110);
+  assert.equal(flipSign(-3.5), 3.5);
+  assert.equal(flipSign('+150'), -150);
+  assert.equal(flipSign(undefined), '-');
+  assert.equal(flipSign('-'), '');
 });

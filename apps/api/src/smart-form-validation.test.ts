@@ -112,6 +112,23 @@ test('rejects a canonical player assigned to an incompatible team', async () => 
   await assert.rejects(() => validateSmartFormRelationships(invalid, referenceData()), /is not assigned to team/);
 });
 
+test('a listed player whose team is unknown is accepted without a team, and refused beside a guessed one', async () => {
+  const teamless = { ...event, participants: event.participants.map((row) => row.participantId === 'player-tcu-1' ? { ...row, teamId: null, teamName: null } : row) };
+  const prop = (team: unknown) => {
+    const pick = payload({ player: 'TCU Quarterback', playerId: 'player-tcu-1', participantId: 'player-tcu-1', team: '', teamId: null, marketType: 'player-prop', statType: 'Passing Yards', overUnder: 'over' });
+    Object.assign(pick, { market: 'passing_yards-all-game-ou', selection: 'TCU Quarterback Passing Yards O 210.5', line: 210.5 });
+    Object.assign(pick.metadata?.['participantResolution'] as object, {
+      team, player: { participantId: 'player-tcu-1', displayName: 'TCU Quarterback', participantType: 'player', teamId: null },
+    });
+    return pick;
+  };
+  await validateSmartFormRelationships(prop(null), referenceData(teamless));
+  await assert.rejects(
+    () => validateSmartFormRelationships(prop({ participantId: 'team-tcu', displayName: 'TCU', participantType: 'team' }), referenceData(teamless)),
+    /is not assigned to team/,
+  );
+});
+
 test('rejects the same canonical participant on both event sides', async () => {
   const invalid = payload();
   const resolution = invalid.metadata?.['participantResolution'] as Record<string, unknown>;

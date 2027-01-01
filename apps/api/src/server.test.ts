@@ -32,6 +32,7 @@ import { checkZombiePickHealth, readSchemaDriftCached } from './routes/health.js
 import { checkSchemaDrift, type SchemaDriftCheckResult } from './model-health-scanner.js';
 import { POSTGREST_MAX_ROWS, readAllOrderedPages } from '@unit-talk/db';
 import type { CanonicalPick, SubmissionPayload } from '@unit-talk/contracts';
+import { OFFICIAL_PICK_SPORTS } from './official-pick-sports.js';
 import { submitPickController } from './controllers/submit-pick-controller.js';
 
 // Requeue/routing-preview tests assert delivery-target routing directly. This
@@ -1071,12 +1072,14 @@ test('GET /api/reference-data/catalog returns full catalog', async () => {
         sportsbooks: { id: string; name: string }[];
         cappers: { id: string; displayName: string }[];
         ticketTypes: { id: string; name: string; enabled: boolean }[];
+        officialPickSports: string[];
       };
     };
 
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
     assert.ok(body.data);
+    assert.deepEqual(body.data.officialPickSports, [...OFFICIAL_PICK_SPORTS]);
     assert.equal(body.data.sports.length, 10);
     assert.equal(body.data.sportsbooks.length, 10);
     assert.ok(
@@ -1170,6 +1173,35 @@ test('WNBA Track Only team submission validates and persists governed participan
   const resolution = metadata['participantResolution'] as Record<string, unknown>;
   assert.equal((resolution['away'] as Record<string, unknown>)['participantId'], 'wnba-lynx');
   assert.equal((resolution['home'] as Record<string, unknown>)['participantId'], 'wnba-liberty');
+});
+
+test('a pick sent twice is answered as a duplicate, with the stake it was first saved at', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const payload: SubmissionPayload = {
+    source: 'api',
+    market: 'player.points',
+    selection: 'Jalen Brunson Over 24.5',
+    line: 24.5,
+    odds: -110,
+    stakeUnits: 1,
+    eventName: 'Knicks vs Heat',
+    metadata: { sport: 'NBA', distributionMode: 'track-only' },
+  };
+  const send = async (stakeUnits: number) => {
+    const { body } = await submitPickController({ ...payload, stakeUnits }, repositories);
+    assert.ok(body.ok);
+    return body.data;
+  };
+
+  const first = await send(1);
+  assert.equal(first.duplicate, undefined);
+  assert.equal(first.savedAt, undefined);
+
+  const second = await send(3);
+  assert.equal(second.pickId, first.pickId);
+  assert.equal(second.duplicate, true);
+  assert.equal(second.savedUnits, 1);
+  assert.ok(second.savedAt);
 });
 
 test('GET /api/reference-data/search/teams returns matching teams', async () => {

@@ -189,7 +189,7 @@ The `confidence` field on `SubmissionPayload` remains available for programmatic
 | Positive range | +100 to +50000 |
 | Negative range | -100 to -50000 |
 | Forbidden | ±0, fractions, values between -99 and +99 (exclusive of ±100) |
-| Input mode | `text` with `pattern="^[+-]?[0-9]*$"` — **not** `numeric` (see note) |
+| Input mode | `decimal` with a `±` button in the field that sets the sign; a typed or pasted `-` is accepted too (see notes) |
 
 > **Corrected 2026-09-06.** This row previously read `numeric`. `inputMode="numeric"` renders a
 > digits-only keypad on iOS and Android with **no minus key**, so the negative range this same table
@@ -199,6 +199,10 @@ The `confidence` field on `SubmissionPayload` remains available for programmatic
 > must accept a leading `-`, and the verification for it asserts the rendered attribute and the
 > persisted value — a schema test is not evidence, because the schema always accepted `-110`.
 > Product intent: `docs/03_product/smart-form/intent.md` §6.1.
+>
+> **Updated 2027-01-01.** The number keypad is back because the field now carries its own `±`
+> button, so the minus key is no longer needed from the keyboard. Never ship the number keypad on a
+> signed field without that button.
 
 ### Odds — Decimal Format
 
@@ -220,7 +224,7 @@ The `confidence` field on `SubmissionPayload` remains available for programmatic
 | Range | -999.5 to +999.5 |
 | Required when | Player prop, spread, total, team total |
 | Not required when | Moneyline |
-| Input mode | `text` with `pattern="^[+-]?[0-9]*\\.?[0-9]*$"` — **not** `decimal` (see note) |
+| Input mode | `decimal` with a `±` button in the field that sets the sign; a typed or pasted `-` is accepted too (see notes) |
 
 > **Corrected 2026-09-06.** Same defect as the American-odds row above, and the same reason:
 > `inputMode="decimal"` offers digits and a decimal separator but **no minus key**, while this

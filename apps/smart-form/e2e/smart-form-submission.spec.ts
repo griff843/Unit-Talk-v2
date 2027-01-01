@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { chooseTrackOnly, expect, openSetup, test } from './form-test';
 
 // Fixture-backed UI behavior tests. Route interception is intentional here and
 // must not be cited as proof of connected canonical-reference data.
@@ -557,17 +557,19 @@ test('live-offer search flow supports canonical entity selection and successful 
   await expect(page.getByRole('button', { name: /Jamal Murray/i })).toContainText('Jazz @ Nuggets');
   await page.getByRole('button', { name: /Jamal Murray/i }).click();
 
-  await expect(page.getByRole('button', { name: /PROP Player Prop/i }).first()).toBeVisible();
-  await expect(page.locator('p.text-sm.font-semibold.text-foreground', { hasText: 'Jazz @ Nuggets' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Player Prop/i }).first()).toBeVisible();
+  await expect(page.locator('form h2', { hasText: 'Jazz @ Nuggets' })).toBeVisible();
   await page.getByRole('button', { name: 'Over -140' }).click();
 
   await expect(page.getByRole('button', { name: 'Fanatics', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /William Hill/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /SGO/i })).toHaveCount(0);
 
+  await chooseTrackOnly(page);
+
   // Without a conviction nothing is sent, and the form says so instead of looking submitted.
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
   await expect(page.getByText('Pick not submitted', { exact: true })).toBeVisible();
   await expect(page.getByText('Missing or not valid: Conviction.', { exact: true })).toBeVisible();
   await expect(page.getByText('Choose a conviction from 1 to 10')).toBeInViewport();
@@ -575,15 +577,17 @@ test('live-offer search flow supports canonical entity selection and successful 
   expect(submittedPayload).toBeNull();
 
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.getByRole('button', { name: '1u', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
   await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
+  await page.getByText('Full record').click();
   await expect(page.getByText('pick_test_123')).toBeVisible();
-  await expect(page.getByText('Conviction')).toBeVisible();
-  await expect(page.getByText('8/10')).toBeVisible();
+  await expect(page.getByText('Conviction').first()).toBeVisible();
+  await expect(page.getByText('8/10').first()).toBeVisible();
 
   expect(submittedPayload).not.toBeNull();
   expect(submittedPayload?.market).toBe('player.assists');
@@ -653,7 +657,7 @@ test('manual fallback surfaces structured canonical participant selection', asyn
   await expect(page.getByText('Build matchup from teams', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Away Team')).toBeVisible();
   await expect(page.getByLabel('Home Team')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Submit Pick' }).first()).toBeEnabled();
+  await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toBeEnabled();
 });
 
 test('selected matchup constrains player props to matchup teams and valid stat types', async ({ page }) => {
@@ -691,11 +695,13 @@ test('selected matchup constrains player props to matchup teams and valid stat t
             participantId: 'player-jamal',
             displayName: 'Jamal Murray',
             participantType: 'player',
+            teamId: 'team-nuggets',
           },
           {
             participantId: 'player-lebron',
             displayName: 'LeBron James',
             participantType: 'player',
+            teamId: 'team-lakers',
           },
         ],
       }),
@@ -710,7 +716,7 @@ test('selected matchup constrains player props to matchup teams and valid stat t
   await page.getByRole('button', { name: 'NBA' }).click();
   await page.getByLabel('Date').fill('2026-04-02');
   await page.getByRole('button', { name: /Jazz @ Nuggets/i }).click();
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByRole('button', { name: /Nuggets/i }).click();
 
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
@@ -724,7 +730,8 @@ test('selected matchup constrains player props to matchup teams and valid stat t
   await expect(page.getByRole('button', { name: /LeBron James/i })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'NFL' }).click();
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await page.getByRole('button', { name: 'Manual entry' }).click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
   await expect(page.getByRole('option', { name: 'Passing Yards' })).toBeVisible();
   await expect(page.getByRole('option', { name: 'Assists' })).toHaveCount(0);
@@ -773,6 +780,7 @@ test('player-prop flow binds matchup and narrows players once a matchup team is 
             participantId: 'player-tatum',
             displayName: 'Jayson Tatum',
             participantType: 'player',
+            teamId: 'team-celtics',
           },
         ],
       }),
@@ -803,11 +811,11 @@ test('player-prop flow binds matchup and narrows players once a matchup team is 
   await expect(page.getByRole('button', { name: 'Fanatics', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Browse slate' }).click();
   await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
-  await expect(page.getByRole('button', { name: /ML\s*Moneyline/i }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /SPR\s*Spread/i }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /TOT\s*Total/i }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /T-TOT\s*Team Total/i }).first()).toBeVisible();
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await expect(page.getByRole('button', { name: /Moneyline/i }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Spread/i }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Total/i }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Team Total/i }).first()).toBeVisible();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByRole('button', { name: /Celtics/i }).click();
 
   await page.getByPlaceholder('Type a player name').fill('Jays');
@@ -816,12 +824,10 @@ test('player-prop flow binds matchup and narrows players once a matchup team is 
   await expect(page.getByText('Pick Details')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Celtics/i })).toHaveCount(1);
   await expect(page.getByPlaceholder('Type a player name')).toHaveValue('Jayson Tatum');
-  await expect(page.locator('p.text-sm.font-semibold.text-foreground', { hasText: 'Knicks @ Celtics' })).toBeVisible();
+  await expect(page.locator('form h2', { hasText: 'Knicks @ Celtics' })).toBeVisible();
   await expect(page.getByText('Apr 2', { exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Stat Type' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Jayson Tatum' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Jaylen Brown' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Jalen Brunson' })).toHaveCount(0);
+  await expect(page.locator('.price-row', { hasText: 'Jalen Brunson' })).toHaveCount(0);
 
 });
 
@@ -903,7 +909,7 @@ test('player-prop fallback keeps the selected matchup compact when live offers a
   await page.getByRole('button', { name: 'NBA' }).click();
   await page.getByLabel('Date').fill('2026-04-02');
   await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByRole('button', { name: /Celtics/i }).click();
   await page.getByPlaceholder('Type a player name').fill('Jays');
   await page.getByRole('button', { name: /Jayson Tatum/i }).click();
@@ -987,8 +993,8 @@ test.describe('live prices outside Eastern time', () => {
     releasePrices();
     await expect(status).toHaveText('Live offers available');
 
-    await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
-    await page.getByRole('button', { name: 'Jamal Murray', exact: true }).click();
+    await page.getByRole('button', { name: /Player Prop/i }).first().click();
+    await page.locator('.price-row', { hasText: 'Jamal Murray' }).getByRole('button', { name: /^Over/ }).click();
     const artwork = page.getByTestId('participant-artwork');
     await expect(artwork).toContainText('Jamal Murray');
     await expect(artwork).toContainText('Nuggets · NBA');
@@ -1094,7 +1100,7 @@ test('moneyline flow uses sportsbook-first filtering and matchup teams instead o
   await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
   await expect(page.getByRole('button', { name: /Bulls @ Lakers/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Change game' })).toBeVisible();
-  await page.getByRole('button', { name: /ML\s*Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
 
   await expect(page.getByText('Pick Details')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Celtics Fanatics -135/i })).toBeVisible();
@@ -1106,8 +1112,9 @@ test('moneyline flow uses sportsbook-first filtering and matchup teams instead o
   await page.getByRole('button', { name: /Celtics Fanatics -135/i }).click();
   await expect(page.locator('input[name="odds"]')).toHaveValue('-135');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.getByRole('button', { name: '1u', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
   expect(submittedPayload).not.toBeNull();
@@ -1166,7 +1173,7 @@ test('spread flow collapses the slate and preloads side, line, and odds from liv
   await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
 
   await expect(page.getByRole('button', { name: /Bulls @ Lakers/i })).toHaveCount(0);
-  await page.getByRole('button', { name: /SPR\s*Spread/i }).first().click();
+  await page.getByRole('button', { name: /Spread/i }).first().click();
 
   await expect(page.getByText('Pick Details')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Celtics.*-4.5.*-110/i })).toBeVisible();
@@ -1175,8 +1182,9 @@ test('spread flow collapses the slate and preloads side, line, and odds from liv
   await page.getByRole('button', { name: /Celtics.*-4.5.*-110/i }).click();
   await expect(page.locator('input[name="odds"]')).toHaveValue('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.getByRole('button', { name: '1u', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
   expect(submittedPayload).not.toBeNull();
@@ -1225,7 +1233,7 @@ test('spread fallback keeps the selected matchup compact when live offers are mi
   await page.getByRole('button', { name: /Spread/i }).first().click();
 
   await expect(page.getByText('No offers are listed for this market. Your matchup is selected; enter the line and odds below.')).toBeVisible();
-  await expect(page.locator('form').getByText('Market Family', { exact: true })).toHaveCount(1);
+  await expect(page.locator('form').getByText('Market family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Celtics.*Enter line/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Knicks.*Enter line/i })).toBeVisible();
@@ -1274,10 +1282,10 @@ test('total fallback keeps the selected matchup compact when live offers are mis
   await page.getByRole('button', { name: /Total/i }).first().click();
 
   await expect(page.getByText('No offers are listed for this market. Your matchup is selected; enter the line and odds below.')).toBeVisible();
-  await expect(page.locator('form').getByText('Market Family', { exact: true })).toHaveCount(1);
+  await expect(page.locator('form').getByText('Market family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Over.*Enter total/i })).toBeVisible();
-  await expect(page.getByTestId('participant-artwork').getByRole('heading')).toHaveText('Knicks @ Celtics');
+  await expect(page.locator('.live-card [data-slip-label="Pick"]')).toContainText('Knicks @ Celtics');
   await expect(page.getByRole('button', { name: /Under.*Enter total/i })).toBeVisible();
   await expect(page.getByLabel('Matchup')).toHaveCount(0);
   await expect(page.getByLabel('Over / Under')).toHaveCount(0);
@@ -1324,7 +1332,7 @@ test('team total fallback keeps the selected matchup compact when live offers ar
   await page.getByRole('button', { name: /Team Total/i }).first().click();
 
   await expect(page.getByText('No offers are listed for this market. Your matchup is selected; enter the line and odds below.')).toBeVisible();
-  await expect(page.locator('form').getByText('Market Family', { exact: true })).toHaveCount(1);
+  await expect(page.locator('form').getByText('Market family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Celtics.*Pick team/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Knicks.*Pick team/i })).toBeVisible();
@@ -1398,7 +1406,7 @@ test('alternate live books surface when selected sportsbook has no coverage for 
   await page.getByRole('button', { name: 'NBA' }).click();
   await page.getByLabel('Date').fill('2026-04-02');
   await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByRole('button', { name: /Celtics/i }).click();
   await page.getByPlaceholder('Type a player name').fill('Jays');
   await page.getByRole('button', { name: /Jayson Tatum/i }).click();
@@ -1465,7 +1473,7 @@ test('nhl moneyline uses the same guided game-market flow as nba', async ({ page
   await page.getByLabel('Date').fill('2026-04-02');
   await expect(page.getByRole('button', { name: 'Fanatics', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Blackhawks @ Kraken/i }).click();
-  await page.getByRole('button', { name: /ML\\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
 
   await expect(page.getByRole('button', { name: /Kraken/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Blackhawks/i })).toBeVisible();
@@ -1473,8 +1481,9 @@ test('nhl moneyline uses the same guided game-market flow as nba', async ({ page
   await page.getByRole('button', { name: /Kraken.*-125/i }).click();
   await expect(page.locator('input[name="odds"]')).toHaveValue('-125');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.getByRole('button', { name: '1u', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect(page.getByText('Pick Saved')).toBeVisible();
   expect(submittedPayload).not.toBeNull();
@@ -1573,7 +1582,7 @@ test('a structured-fallback player prop with no scheduled event submits', async 
   await page.getByLabel('Home Team').fill('Celtics');
   await page.getByRole('button', { name: /Celtics/i }).first().click();
 
-  await page.getByRole('button', { name: /PROP Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
 
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Celtics', exact: true }).click();
 
@@ -1582,13 +1591,13 @@ test('a structured-fallback player prop with no scheduled event submits', async 
 
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
   await page.getByRole('option', { name: 'Points', exact: true }).click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
-  await page.getByLabel('Line').fill('27.5');
-  await page.getByLabel('Odds').fill('-110');
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
+  await page.getByLabel('Line', { exact: true }).fill('27.5');
+  await page.getByLabel('Odds', { exact: true }).fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 
-  await page.getByRole('button', { name: 'Submit Pick' }).first().click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect.poll(() => submissionRequests).toBe(1);
 
@@ -1623,8 +1632,8 @@ test('a structured-fallback player prop with no scheduled event submits', async 
 });
 
 for (const { screen, viewport, submitLabel } of [
-  { screen: 'phone', viewport: { width: 390, height: 844 }, submitLabel: 'Submit' },
-  { screen: 'desktop', viewport: { width: 1280, height: 720 }, submitLabel: 'Submit Pick ↗' },
+  { screen: 'phone', viewport: { width: 390, height: 844 }, submitLabel: 'Add: Odds' },
+  { screen: 'desktop', viewport: { width: 1280, height: 720 }, submitLabel: 'Add: Odds' },
 ]) {
   test(`${screen}: a pick missing odds and conviction says so, keeps what was entered, and sends once when corrected`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -1646,15 +1655,16 @@ for (const { screen, viewport, submitLabel } of [
     });
     const submit = page.getByTestId('smart-form-submit-button').filter({ visible: true });
     const odds = page.locator('input[name="odds"]');
-    const requestDelivery = page.getByRole('radio', { name: /Request Official Pick Delivery/ });
+    const requestDelivery = page.getByRole('radio', { name: /^Official pick/ });
     const chosenUnits = page.getByRole('button', { name: 'Decrease units' }).locator('xpath=following-sibling::span');
 
     await page.goto('/submit');
+    await openSetup(page);
     await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
     await page.getByRole('button', { name: 'NBA' }).click();
     await page.getByLabel('Date').fill('2026-04-02');
     await page.getByRole('button', { name: /Knicks @ Celtics/i }).click();
-    await page.getByRole('button', { name: /SPR\s*Spread/i }).first().click();
+    await page.getByRole('button', { name: /Spread/i }).first().click();
     await page.getByRole('button', { name: /Celtics.*-4.5.*-110/i }).click();
     await page.getByRole('button', { name: '2u', exact: true }).click();
     await requestDelivery.check();
@@ -1673,7 +1683,7 @@ for (const { screen, viewport, submitLabel } of [
     expect(sent).toHaveLength(0);
 
     await expect(page.getByLabel('Date')).toHaveValue('2026-04-02');
-    await expect(chosenUnits).toHaveText('2');
+    await expect(chosenUnits).toHaveText('2u');
     await expect(requestDelivery).toBeChecked();
 
     // Only the two missing answers are given. Everything else is sent as first entered.

@@ -118,8 +118,9 @@ lives at. See intent.md §7.
 - **Do not record a canonical resolution the server did not verify, or a coverage gap it did not
   prove.** A failed participant search is not a coverage gap — it is retryable, and conflating the
   two writes a permanent falsehood onto a real pick.
-- **Do not prescribe `inputMode=\"numeric\"` or `\"decimal\"` on a signed field.** Neither keypad has a
-  minus key. This is why `-110` and `-3.5` were unenterable on mobile (intent.md §6.1).
+- **Do not put a number keypad on a signed field without its own `±` button.** The keypad has no
+  minus key, which is why `-110` and `-3.5` were unenterable on mobile (intent.md §6.1). Use
+  `SignedNumberInput`, which has the button.
 - **Do not use `inputMode` alone as evidence about a keyboard** — assert the rendered attribute and
   the persisted value, and claim only that.
 

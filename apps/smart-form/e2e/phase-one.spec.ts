@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test, leaveTicket, openSetup, openTicket } from './form-test';
 
 // Reference-data behavior remains fixture-backed. Connected submission cases below
 // exercise the real local API and read back its isolated in-memory repository.
@@ -208,18 +209,21 @@ test('mobile NCAAF moneyline preserves canonical IDs and Track Only', async ({ p
   const submitted: { value: Record<string, unknown> | null } = { value: null };
   await routeNcaaf(page, submitted);
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NCAAF' }).click();
+  await openSetup(page);
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /TCU @ UNC/i }).click();
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/02-authenticated-smart-form-shell.png', fullPage: true });
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/03-ncaaf-structured-matchup.png', fullPage: true });
-  await page.getByRole('button', { name: /ML\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await page.getByRole('button', { name: /TCU Fanatics \+125/i }).click();
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await expect(page.getByText('Track Only requested', { exact: true }).first()).toBeVisible();
+  await chooseTrackOnly(page);
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/04-ncaaf-moneyline-mobile.png', fullPage: true });
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
   await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
   const metadata = submitted.value?.['metadata'] as Record<string, unknown>;
   expect(metadata['distributionMode']).toBe('track-only');
@@ -233,16 +237,20 @@ test('mobile NCAAF player prop submits canonical event, team, and player IDs', a
   const submitted: { value: Record<string, unknown> | null } = { value: null };
   await routeNcaaf(page, submitted);
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NCAAF' }).click();
+  await openSetup(page);
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /TCU @ UNC/i }).click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop|Player Prop/i }).first().click();
-  await page.getByRole('button', { name: /TCU Filter players to this team/i }).click();
-  await page.getByRole('button', { name: 'TCU Quarterback', exact: true }).click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
+  await page.getByRole('searchbox', { name: 'Find a player' }).fill('tcu');
+  await expect(page.locator('.price-row')).toHaveCount(1);
   await page.getByRole('button', { name: 'Over -110', exact: true }).click();
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await chooseTrackOnly(page);
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 
   await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
   const metadata = submitted.value?.['metadata'] as Record<string, unknown>;
@@ -261,25 +269,29 @@ test('mobile NCAAF player prop submits canonical event, team, and player IDs', a
   });
 });
 
-test('mobile NCAAF team selection filters incompatible players', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test('NCAAF team selection filters incompatible players', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   await routeNcaaf(page, { value: null });
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NCAAF' }).click();
+  await openSetup(page);
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /TCU @ UNC/i }).click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop|Player Prop/i }).first().click();
-  await page.getByRole('button', { name: /TCU Filter players to this team/i }).click();
-  await expect(page.getByRole('button', { name: 'TCU Quarterback' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'UNC Quarterback' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'TCU Quarterback', exact: true }).click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /TCU/i }).click();
+  const offers = page.locator('.price-row');
+  await expect(offers).toHaveCount(1);
+  await expect(offers).toContainText('TCU Quarterback');
+  await offers.getByRole('button', { name: /^Over/ }).click();
   await expect(page.getByPlaceholder('Type a player name')).toHaveValue('TCU Quarterback');
-  await page.getByRole('button', { name: /UNC Filter players to this team/i }).click();
+  await page.getByRole('button', { name: 'UNC', exact: true }).click();
   await expect(page.getByPlaceholder('Type a player name')).toHaveValue('');
+  await expect(offers).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'TCU Quarterback' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'UNC Quarterback' })).toBeVisible();
-  await page.screenshot({ path: '../../.out/smart-form-preview/regression/05-ncaaf-team-player-filter-mobile.png', fullPage: true });
+  await page.screenshot({ path: '../../.out/smart-form-preview/regression/05-ncaaf-team-player-filter.png', fullPage: true });
 });
 
 test('switching sports clears the selected canonical matchup', async ({ page }) => {
@@ -291,7 +303,7 @@ test('switching sports clears the selected canonical matchup', async ({ page }) 
   await page.getByRole('button', { name: /TCU @ UNC/i }).click();
   await expect(page.getByRole('button', { name: 'Change game' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'MLB' }).click();
+  await page.getByRole('button', { name: 'MLB', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Change game' })).toHaveCount(0);
   await expect(page.getByText('TCU @ UNC', { exact: true })).toHaveCount(0);
   await expect(page.getByText('No games are listed here for 2026-09-01. Build your matchup with the team fields below.')).toBeVisible();
@@ -333,22 +345,22 @@ test('desktop MLB structured canonical event entry remains available', async ({ 
   });
   await page.goto('/submit');
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
-  await page.getByRole('button', { name: 'MLB' }).click();
+  await page.getByRole('button', { name: 'MLB', exact: true }).click();
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /Yankees @ Red Sox/i }).click();
-  await expect(page.getByText('Yankees @ Red Sox', { exact: true })).toBeVisible();
-  assert.equal(await page.locator('header').getByText('Track Only requested', { exact: true }).isVisible(), true);
+  await expect(page.locator('.live-card .pick-who').getByText('Yankees @ Red Sox', { exact: true })).toBeVisible();
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/06-mlb-structured-desktop.png', fullPage: true });
-  await page.getByRole('button', { name: /ML\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await page.getByRole('button', { name: /Yankees.*fanatics.*Manual odds/i }).click();
-  assert.equal(await page.getByRole('radio', { name: /Track Only/ }).isChecked(), true);
-  assert.equal(await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).isChecked(), false);
+  // Neither is chosen for the capper, on the first pick or the next one.
+  assert.equal(await page.getByRole('radio', { name: /^Track Only/ }).isChecked(), false);
+  assert.equal(await page.getByRole('radio', { name: /^Official pick/ }).isChecked(), false);
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).check();
-  assert.equal(await page.locator('header').getByText('Delivery eligible requested', { exact: true }).isVisible(), true);
+  await page.getByRole('radio', { name: /^Official pick/ }).check();
+  assert.equal(await page.getByRole('radio', { name: /^Official pick/ }).isChecked(), true);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
-  await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="delivery-disposition"]')));
+  await expect(page.getByTestId('delivery-disposition')).toBeVisible();
   const deliveryDisposition = page.getByTestId('delivery-disposition');
   assert.equal(await deliveryDisposition.isVisible(), true);
   assert.equal(await deliveryDisposition.getAttribute('data-disposition'), 'delivery-refused');
@@ -359,25 +371,23 @@ test('desktop MLB structured canonical event entry remains available', async ({ 
   assert.equal(firstMetadata?.['distributionMode'], 'delivery-eligible');
 
   await page.getByRole('button', { name: 'Submit Another Pick' }).click();
-  assert.equal(await page.locator('header').getByText('Track Only requested', { exact: true }).isVisible(), true);
-
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
-  await page.getByRole('button', { name: 'MLB' }).click();
+  await page.getByRole('button', { name: 'MLB', exact: true }).click();
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /Yankees @ Red Sox/i }).click();
-  await page.getByRole('button', { name: /ML\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await page.getByRole('button', { name: /Yankees.*fanatics.*Manual odds/i }).click();
-  assert.equal(await page.getByRole('radio', { name: /Track Only/ }).isChecked(), true);
-  assert.equal(await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).isChecked(), false);
+  // Neither is chosen for the capper, on the first pick or the next one.
+  assert.equal(await page.getByRole('radio', { name: /^Track Only/ }).isChecked(), false);
+  assert.equal(await page.getByRole('radio', { name: /^Official pick/ }).isChecked(), false);
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).check();
-  assert.equal(await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).isChecked(), true);
-  await page.getByRole('radio', { name: /Track Only/ }).check();
-  assert.equal(await page.getByRole('radio', { name: /Track Only/ }).isChecked(), true);
-  assert.equal(await page.locator('header').getByText('Track Only requested', { exact: true }).isVisible(), true);
+  await page.getByRole('radio', { name: /^Official pick/ }).check();
+  assert.equal(await page.getByRole('radio', { name: /^Official pick/ }).isChecked(), true);
+  await chooseTrackOnly(page);
+  assert.equal(await page.getByRole('radio', { name: /^Track Only/ }).isChecked(), true);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
-  await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="delivery-disposition"]')));
+  await expect(page.getByTestId('delivery-disposition')).toBeVisible();
   assert.equal(await page.getByRole('heading', { name: 'Saved as Track Only' }).isVisible(), true);
 
   const metadata = submittedPayloads[1]?.['metadata'] as Record<string, unknown>;
@@ -417,13 +427,14 @@ test('structured fallback persists canonical side IDs with signed spread values 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NBA' }).click();
+  await openSetup(page);
   await page.getByRole('button', { name: 'Manual entry' }).click();
   await expect(page.getByLabel('Away Team')).toBeVisible();
   await page.getByLabel('Away Team').fill('Celtics');
   await page.getByRole('button', { name: /Celtics\s+team/i }).click();
   await page.getByLabel('Home Team').fill('Knicks');
   await page.getByRole('button', { name: /Knicks\s+team/i }).click();
-  await expect(page.getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: /Spread/i }).first().click();
   await expect(page.getByLabel('Matchup')).toHaveValue('Celtics @ Knicks');
@@ -432,16 +443,19 @@ test('structured fallback persists canonical side IDs with signed spread values 
 
   const lineInput = page.locator('input[name="line"]');
   const oddsInput = page.locator('input[name="odds"]');
-  await expect(lineInput).toHaveAttribute('inputmode', 'text');
+  await expect(lineInput).toHaveAttribute('inputmode', 'decimal');
   await expect(lineInput).toHaveAttribute('pattern');
-  await expect(oddsInput).toHaveAttribute('inputmode', 'text');
+  await expect(oddsInput).toHaveAttribute('inputmode', 'decimal');
   await expect(oddsInput).toHaveAttribute('pattern');
   await lineInput.fill('-3.5');
+  await openTicket(page);
   await oddsInput.fill('+105');
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   const submissionResponsePromise = page.waitForResponse((response) =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/submissions');
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
   const submissionResponse = await submissionResponsePromise;
   expect(submissionResponse.status(), 'Browser submission must reach the real local API').toBe(201);
   const submission = await submissionResponse.json() as {
@@ -490,11 +504,12 @@ test('manual participant override persists honest unresolved provenance without 
   await expect(page.getByText('Manual team entry', { exact: true })).toBeVisible();
   await expect(page.getByText('Unresolved team identities — saved as manual entries without canonical IDs. Check both names before submitting.')).toBeVisible();
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/07-manual-participant-override.png', fullPage: true });
-  await page.getByRole('button', { name: /ML\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await expect(page.getByLabel('Matchup')).toHaveValue('Temple @ Navy');
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Navy', exact: true }).click();
   await page.locator('input[name="odds"]').fill('-120');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   const submissionResponsePromise = page.waitForResponse((response) =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/submissions');
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
@@ -551,6 +566,7 @@ test('mobile manual coverage-gap submission persists signed negative odds and cr
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NCAAF' }).click();
+  await openSetup(page);
   await page.getByRole('button', { name: 'Manual entry' }).click();
   await page.getByLabel('Away Team').fill('Temple');
   await expect(page.getByText('No canonical team found for \u201cTemple\u201d.', { exact: true })).toBeVisible();
@@ -558,7 +574,7 @@ test('mobile manual coverage-gap submission persists signed negative odds and cr
   await expect(page.getByText('No canonical team found for \u201cNavy\u201d.', { exact: true })).toBeVisible();
   await page.getByTestId('coverage-gap-manual-entry').click();
 
-  await page.getByRole('button', { name: /ML\s*Moneyline|Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await expect(page.getByLabel('Matchup')).toHaveValue('Temple @ Navy');
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Navy', exact: true }).click();
 
@@ -566,19 +582,21 @@ test('mobile manual coverage-gap submission persists signed negative odds and cr
   // a sign is the fix, so assert the attribute that governs the mobile keypad rather
   // than assuming the fill below could only have succeeded one way.
   const oddsInput = page.locator('input[name="odds"]');
-  await expect(oddsInput, 'a numeric inputmode renders a keypad with no minus key on a phone').toHaveAttribute('inputmode', 'text');
+  await expect(oddsInput, 'a numeric inputmode renders a keypad with no minus key on a phone').toHaveAttribute('inputmode', 'decimal');
   await expect(oddsInput).toHaveAttribute('pattern');
+  await openTicket(page);
   await oddsInput.fill('-110');
   await expect(oddsInput, 'the control must retain the sign it was given').toHaveValue('-110');
 
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await expect(page.getByText('Track Only requested', { exact: true }).first()).toBeVisible();
+  await chooseTrackOnly(page);
   const submissionResponsePromise = page.waitForResponse((response) =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/submissions');
   // The phone viewport renders the mobile submit control, not the desktop one carrying
   // `data-testid="smart-form-submit-button"`, so address it by role the way the other
   // mobile cases in this file do.
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
   const submissionResponse = await submissionResponsePromise;
   expect(submissionResponse.status(), 'Browser submission must reach the real local API').toBe(201);
   const submission = await submissionResponse.json() as {
@@ -680,6 +698,7 @@ async function openMma(page: Page, matchups: unknown[] = []) {
 
 async function submitFight(page: Page) {
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
   await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
 }
@@ -803,7 +822,7 @@ test('non-team sport without a slate remains reachable through explicit manual p
   await page.getByRole('button', { name: 'MMA', exact: true }).click();
   await expect(page.getByText('Event details', { exact: true })).toBeVisible();
   await expect(page.getByText(/Enter the MMA event and competitors exactly/i)).toBeVisible();
-  await expect(page.getByText(/enter the event and competitors below/i).first()).toBeVisible();
+  await expect(page.getByText(/enter your event and competitors below/i).first()).toBeVisible();
   await expect(page.getByLabel('Away Team')).toHaveCount(0);
   await expect(page.getByLabel('Home Team')).toHaveCount(0);
   await page.getByRole('button', { name: /Moneyline/i }).first().click();
@@ -811,6 +830,7 @@ test('non-team sport without a slate remains reachable through explicit manual p
   await page.getByLabel('Fighter to Win').fill('Fighter A');
   await page.locator('input[name="odds"]').fill('-115');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').first().click();
   await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
 
@@ -901,7 +921,7 @@ async function openManualNbaMatchup(page: Page) {
   await page.getByRole('button', { name: /Celtics\s+team/i }).first().click();
   await page.getByLabel('Home Team').fill('Knicks');
   await page.getByRole('button', { name: /Knicks\s+team/i }).first().click();
-  await expect(page.getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
 }
 
 async function submitAndReadPersistedPick(page: Page, request: APIRequestContext) {
@@ -932,18 +952,18 @@ test('structured player prop persists its line, stat and canonical player with n
   ).toBe(celtics.participantId);
 
   await openManualNbaMatchup(page);
-  await page.getByRole('button', { name: /PROP\s*Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Celtics', exact: true }).click();
   await page.getByLabel('Player', { exact: true }).fill('Celtics Starter');
   await page.getByRole('button', { name: /^Celtics Starter/ }).click();
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
   await page.getByRole('option', { name: 'Points', exact: true }).click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.locator('input[name="line"]').fill('27.5');
   await page.locator('input[name="odds"]').fill('-115');
   await page.getByRole('button', { name: '2u', exact: true }).first().click();
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 
   const { pickId, persistedPick } = await submitAndReadPersistedPick(page, request);
   expect(persistedPick['line'], 'a player prop line must persist as the number that was typed').toBe(27.5);
@@ -990,19 +1010,19 @@ test('structured NHL Shots on Goal player prop persists a hockey market and no d
   await page.getByRole('button', { name: /Bruins\s+team/i }).first().click();
   await page.getByLabel('Home Team').fill('Maple Leafs');
   await page.getByRole('button', { name: /Maple Leafs\s+team/i }).first().click();
-  await expect(page.getByText('Bruins @ Maple Leafs', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /PROP\s*Player Prop/i }).first().click();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Bruins @ Maple Leafs', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Bruins', exact: true }).click();
   await page.getByLabel('Player', { exact: true }).fill('Bruins Starter');
   await page.getByRole('button', { name: /^Bruins Starter/ }).click();
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
   await page.getByRole('option', { name: 'Shots on Goal', exact: true }).click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.locator('input[name="line"]').fill('3.5');
   await page.locator('input[name="odds"]').fill('-120');
   await page.getByRole('button', { name: '3u', exact: true }).first().click();
   await page.getByRole('button', { name: '7', exact: true }).click();
+  await chooseTrackOnly(page);
 
   const { pickId, persistedPick } = await submitAndReadPersistedPick(page, request);
   expect(persistedPick['line']).toBe(3.5);
@@ -1031,12 +1051,12 @@ test('structured game total persists its line and direction with no participant 
   const knicks = await canonicalParticipantId(request, 'teams', 'NBA', 'Knicks');
 
   await openManualNbaMatchup(page);
-  await page.getByRole('button', { name: /TOT\s*Total/i }).first().click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
+  await page.getByRole('button', { name: /Total/i }).first().click();
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.locator('input[name="line"]').fill('220.5');
   await page.locator('input[name="odds"]').fill('-108');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 
   const { pickId, persistedPick } = await submitAndReadPersistedPick(page, request);
   expect(persistedPick['line'], 'a game total is the family whose whole meaning is the line').toBe(220.5);
@@ -1067,14 +1087,14 @@ test('structured team total persists its line against the selected canonical tea
   const celtics = await canonicalParticipantId(request, 'teams', 'NBA', 'Celtics');
 
   await openManualNbaMatchup(page);
-  await page.getByRole('button', { name: /T-TOT\s*Team Total/i }).first().click();
+  await page.getByRole('button', { name: /Team Total/i }).first().click();
   await page.getByLabel('Team', { exact: true }).fill('Celtics');
   await page.getByRole('button', { name: /Celtics\s+team/i }).last().click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Under', exact: true }).click();
+  await page.getByRole('button', { name: 'Under', exact: true }).click();
   await page.locator('input[name="line"]').fill('112.5');
   await page.locator('input[name="odds"]').fill('+104');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 
   const { pickId, persistedPick } = await submitAndReadPersistedPick(page, request);
   expect(persistedPick['line']).toBe(112.5);
@@ -1106,6 +1126,7 @@ test('mobile NFL retry preserves signed spread and prevents duplicate persistenc
   await expect(page.getByText('Local QA preview · test data')).toBeVisible();
   async function enterSpread() {
     await page.getByRole('button', { name: 'NFL', exact: true }).click();
+    await openSetup(page);
     await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
     await page.getByLabel('Away Team').fill('Chiefs');
     await page.getByRole('button', { name: /Chiefs\s+team/i }).first().click();
@@ -1114,14 +1135,16 @@ test('mobile NFL retry preserves signed spread and prevents duplicate persistenc
     await page.getByRole('button', { name: /Spread/i }).first().click();
     await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Chiefs', exact: true }).click();
     await page.locator('input[name="line"]').fill('-3.5');
+    await openTicket(page);
     await page.locator('input[name="odds"]').fill('+105');
     await page.getByRole('button', { name: '8', exact: true }).click();
+    await chooseTrackOnly(page);
   }
   await enterSpread();
   const line = page.locator('input[name="line"]');
   const odds = page.locator('input[name="odds"]');
-  await expect(line).toHaveAttribute('inputmode', 'text');
-  await expect(odds).toHaveAttribute('inputmode', 'text');
+  await expect(line).toHaveAttribute('inputmode', 'decimal');
+  await expect(odds).toHaveAttribute('inputmode', 'decimal');
   expect(await page.evaluate(() => ({ width: window.innerWidth, overflowing: Array.from(document.querySelectorAll("*" )).filter(el => el.getBoundingClientRect().right > window.innerWidth).slice(0, 12).map(el => ({ tag: el.tagName, cls: el.className, width: el.getBoundingClientRect().width })) })), "Viewport overflow").toMatchObject({ overflowing: [] });
   await page.screenshot({ path: '../../.out/smart-form-preview/mobile-nfl-slip.png', fullPage: true });
   let attempts = 0;
@@ -1162,7 +1185,6 @@ test('mobile NFL retry preserves signed spread and prevents duplicate persistenc
   await assertTrackOnlyHasNoOutbox(request, result.data.pickId);
   await page.screenshot({ path: '../../.out/smart-form-preview/mobile-nfl-receipt.png', fullPage: true });
   await page.getByRole('button', { name: 'Submit Another Pick' }).click();
-  await expect(page.getByText('Track Only requested', { exact: true }).first()).toBeVisible();
   await enterSpread();
   await page.setViewportSize({ width: 1280, height: 900 });
   expect(await page.evaluate(() => ({ width: window.innerWidth, overflowing: Array.from(document.querySelectorAll("*" )).filter(el => el.getBoundingClientRect().right > window.innerWidth).slice(0, 12).map(el => ({ tag: el.tagName, cls: el.className, width: el.getBoundingClientRect().width })) })), "Viewport overflow").toMatchObject({ overflowing: [] });
@@ -1172,38 +1194,43 @@ test('mobile NFL retry preserves signed spread and prevents duplicate persistenc
   const duplicate = await duplicateResponse;
   expect([200, 201]).toContain(duplicate.status());
   expect((await duplicate.json()).data.pickId).toBe(result.data.pickId);
-  await expect(page.getByRole('heading', { name: 'Saved as Track Only', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Already in', exact: true })).toBeVisible();
   expect(attempts).toBe(3);
   await assertTrackOnlyHasNoOutbox(request, result.data.pickId);
 });
 
 
-test('manual entry is the default and browsing starts only after explicit opt-in', async ({ page }) => {
+test('the form opens on live offers and remembers a switch to manual entry', async ({ page }) => {
   const browseRequests: string[] = [];
   page.on('request', request => {
     if (/\/api\/reference-data\/(matchups|browse|events)/.test(request.url())) browseRequests.push(request.url());
   });
+  const mode = (name: string) => page.getByRole('button', { name, exact: true });
+  const noSidewaysScroll = async (label: string) => {
+    for (const [name, width] of [['desktop', 1280], ['mobile', 390], ['narrow', 320]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: `../../.out/smart-form-preview/finishing/${label}-${name}.png`, fullPage: true });
+    }
+  };
   await page.goto('/submit');
   await expect(page.getByText('Local QA preview · test data')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Manual entry', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: /^(Manual entry|Browse offers)$/ })).toHaveText(['Manual entry', 'Browse offers']);
-  await expect(page.getByTestId('incomplete-slip')).toBeVisible();
+  await expect(mode('Browse offers')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-testid=smart-form-submit-button]:visible')).toBeDisabled();
-  for (const [name, width] of [['desktop', 1280], ['mobile', 390], ['narrow', 320]] as const) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: '../../.out/smart-form-preview/finishing/initial-' + name + '.png', fullPage: true });
-  }
-  await page.getByRole('button', { name: 'NFL', exact: true }).click();
+  await noSidewaysScroll('initial');
+  await mode('NFL').click();
+  await expect.poll(() => browseRequests.length).toBeGreaterThan(0);
+
+  await openSetup(page);
+  await mode('Manual entry').click();
+  await page.reload();
+  await openSetup(page);
+  await expect(mode('Manual entry')).toHaveAttribute('aria-pressed', 'true');
+  browseRequests.length = 0;
+  await mode('NFL').click();
   await expect(page.getByLabel('Away Team')).toBeVisible();
   expect(browseRequests).toEqual([]);
-  for (const [name, width] of [['desktop', 1280], ['mobile', 390], ['narrow', 320]] as const) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: `../../.out/smart-form-preview/finishing/manual-default-${name}.png`, fullPage: true });
-  }
-  await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
-  await expect.poll(() => browseRequests.length).toBeGreaterThan(0);
+  await noSidewaysScroll('manual');
 });
 
 // Follow-up UI regression: reference IDs are read from the isolated local API;
@@ -1220,6 +1247,8 @@ test('manual NFL matchup offers only its two teams and preserves selected side i
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
+  await openSetup(page);
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await page.getByLabel('Away Team').fill('Chiefs');
   await page.getByRole('button', { name: /Chiefs\s+team/i }).first().click();
   await page.getByLabel('Home Team').fill('Bills');
@@ -1234,8 +1263,10 @@ test('manual NFL matchup offers only its two teams and preserves selected side i
   await choices.getByRole('button', { name: 'Bills', exact: true }).click();
   await expect(choices.getByRole('button', { name: 'Bills', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.locator('input[name="line"]').fill('+3.5');
+  await openTicket(page);
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
   await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();
   expect(submitted).toHaveLength(1);
@@ -1255,7 +1286,8 @@ test('anonymous QA cannot submit an unattributed pick', async ({ page }) => {
   await page.goto('/submit');
   await expect(page.getByTestId('missing-qa-identity')).toBeVisible();
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
-  await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toBeDisabled();
+  // A phone can't send before the ticket: its button asks for what is missing.
+  await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toHaveText('Add: Market');
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toBeDisabled();
   expect(attempts).toBe(0);
@@ -1276,8 +1308,11 @@ async function openFixtureNflSpread(page: Page) {
   await page.getByRole('button', { name: /Spread/i }).first().click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Chiefs', exact: true }).click();
   await page.locator('input[name="line"]').fill('-3.5');
+  await openTicket(page);
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
+  await leaveTicket(page);
 }
 
 test('team-choice dropdown and opposite winner preserve explicit signed price without inversion', async ({ page }) => {
@@ -1316,6 +1351,8 @@ test('changing a valid matchup side clears selected winner and its entered price
 
 test('rejecting same-team matchup selection preserves price entered before the rejected click', async ({ page }) => {
   await openFixtureNflSpread(page);
+  // A phone asks for the price after the matchup. A computer shows both, which this needs.
+  await page.setViewportSize({ width: 1280, height: 900 });
   // Typing intentionally invalidates the old matchup. Enter a new price after
   // that invalidation to isolate the duplicate-option rejection boundary.
   await page.getByLabel('Home Team').fill('Chiefs');
