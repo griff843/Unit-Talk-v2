@@ -7,6 +7,7 @@ import { loadEnvironment } from '@unit-talk/config';
 import type { OutboxRecord } from '@unit-talk/db';
 import {
   discordMessageNonce,
+  followButtonRow,
   isHumanDeliveryTarget,
   parseGovernedTargetFromDeliveryTarget,
   readParlayLegDisplay,
@@ -88,6 +89,8 @@ export function createDiscordDeliveryAdapter(options?: {
   fetchImpl?: typeof fetch;
   /** Abort fetch after this many ms (default 25000). Set 0 to disable. */
   fetchTimeoutMs?: number;
+  /** Puts "I'm on this" under official picks. Off unless the setting is exactly `true`. */
+  followButton?: boolean;
 }): DeliveryAdapter {
   const dryRun = options?.dryRun ?? true;
   const environment = loadDeliveryEnvironment();
@@ -115,6 +118,10 @@ export function createDiscordDeliveryAdapter(options?: {
         'UNIT_TALK_DISCORD_STRATEGY_ROOM_RECIPIENT_MAP',
       ) ?? process.env.UNIT_TALK_DISCORD_STRATEGY_ROOM_RECIPIENT_MAP,
     );
+  const followButton =
+    options?.followButton ??
+    (readEnvironmentValue(environment, 'UNIT_TALK_PERSONAL_ALERTS_ENABLED') ??
+      process.env.UNIT_TALK_PERSONAL_ALERTS_ENABLED) === 'true';
   const apiBaseUrl = options?.apiBaseUrl ?? 'https://discord.com/api/v10';
   const fetchImpl = options?.fetchImpl ?? fetch;
   const fetchTimeoutMs =
@@ -173,7 +180,7 @@ export function createDiscordDeliveryAdapter(options?: {
                 Authorization: `Bot ${botToken}`,
                 'Content-Type': 'application/json',
               },
-              body: JSON.stringify(buildDiscordMessagePayload(outbox)),
+              body: JSON.stringify(buildDiscordMessagePayload(outbox, followButton)),
               ...(controller ? { signal: controller.signal } : {}),
             },
           );
@@ -734,7 +741,7 @@ function resolveDiscordChannelId(
   );
 }
 
-export function buildDiscordMessagePayload(outbox: OutboxRecord) {
+export function buildDiscordMessagePayload(outbox: OutboxRecord, followButton = false) {
   const payload = isRecord(outbox.payload) ? outbox.payload : {};
   const metadata = isRecord(payload.metadata) ? payload.metadata : {};
   const target = parseGovernedTargetFromDeliveryTarget(outbox.target);
@@ -766,6 +773,9 @@ export function buildDiscordMessagePayload(outbox: OutboxRecord) {
     nonce: discordMessageNonce(outbox.id),
     enforce_nonce: true,
     embeds: [embed],
+    ...(followButton && family === 'official-pick'
+      ? { components: [followButtonRow(outbox.pick_id)] }
+      : {}),
   };
 }
 

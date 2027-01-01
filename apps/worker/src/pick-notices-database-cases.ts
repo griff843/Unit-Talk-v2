@@ -12,7 +12,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { before, after, beforeEach, test } from 'node:test';
 import { promisify } from 'node:util';
-import { DatabasePickNoticeRepository, type PickNoticeRpcClient } from '@unit-talk/db';
+import { DatabasePersonalAlertRepository, DatabasePickNoticeRepository, type PickNoticeRpcClient } from '@unit-talk/db';
+import { sendPersonalAlerts } from './personal-alerts.js';
 import { sendPickNotices } from './pick-notices.js';
 
 const database = process.env['PICK_NOTICES_TEST_DATABASE'];
@@ -33,7 +34,7 @@ const client: PickNoticeRpcClient = {
   rpc: async (name, args) => {
     const list = Object.entries(args).map(([key, value]) => `${key} => ${literal(value)}`).join(', ');
     try {
-      const data = name === 'claim_pick_notice'
+      const data = ['claim_pick_notice', 'claim_personal_notice', 'follow_pick'].includes(name)
         ? await json(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from public.${name}(${list}) t`, 'service_role')
         : await json(`select to_jsonb(public.${name}(${list}))`, 'service_role');
       return { data, error: null };
@@ -43,14 +44,28 @@ const client: PickNoticeRpcClient = {
   },
 };
 const notices = new DatabasePickNoticeRepository(client);
+const alerts = new DatabasePersonalAlertRepository(client);
 
 let posts: { channel: string; title: string }[] = [];
 let answer: (count: number) => { status: number; hold?: Promise<void> } = () => ({ status: 200 });
 let asked = 0;
+/** What the stand-in says about each private channel and member. Anyone not listed is a VIP who accepts messages. */
+let personal: { refuse: Record<string, { status: number; code: number }>; roles: Record<string, string[] | null> } = { refuse: {}, roles: {} };
 const discord = createServer((request, response) => {
   let text = '';
   request.on('data', (part) => (text += part));
   request.on('end', async () => {
+    const [, kind, channel, , member] = request.url!.split('/');
+    const say = (status: number, body: object) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    };
+    if (kind === 'guilds') {
+      const roles = personal.roles[member!];
+      return roles === null ? say(404, { code: 10007 }) : say(200, { roles: roles ?? ['vip'] });
+    }
+    const no = personal.refuse[channel!];
+    if (no) return say(no.status, { code: no.code, retry_after: 1 });
     const { status, hold } = answer((asked += 1));
     await hold;
     if (status === 200) posts.push({ channel: request.url!.split('/')[2]!, title: JSON.parse(text).embeds[0].title });
@@ -102,10 +117,10 @@ if (!skip) {
   });
   after(() => discord.close());
   beforeEach(async () => {
-    posts = []; asked = 0; answer = () => ({ status: 200 });
-    await sql(`set session_replication_role = replica; truncate pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
+    posts = []; asked = 0; personal = { refuse: {}, roles: {} }; answer = () => ({ status: 200 });
+    await sql(`set session_replication_role = replica; truncate pick_follows, pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
     await own(true);
-    await switchTo(false, 'pick-updates', 'official-picks', 'human-capper-recaps');
+    await switchTo(false, 'pick-updates', 'official-picks', 'human-capper-recaps', 'personal-alerts');
   });
 }
 
@@ -354,6 +369,196 @@ test('the browser roles can read and call nothing', { skip }, async () => {
     for (const text of ['select * from pick_notices', 'select * from pick_notice_facts', 'select * from pick_notice_settings',
       `select * from claim_pick_notice('x', 60)`, `select pick_notice_owns_settlement(gen_random_uuid())`]) {
       await assert.rejects(sql(text, role), /permission denied/);
+    }
+  }
+});
+
+// "I'm on this": private messages to members who follow a pick.
+const ANA = '200000000000000001';
+const BEN = '200000000000000002';
+const dm = (member: string) => member.replace(/^2/u, '3');
+const follow = (member: string, id: string) => alerts.follow(member, id, dm(member));
+const whisper = (workerId = 'w1', now?: () => number) => sendPersonalAlerts({ alerts, workerId, botToken: 't', guildId: '9', accessRoleIds: ['vip', 'trial'],
+  apiBaseUrl: `http://127.0.0.1:${(discord.address() as AddressInfo).port}`, ...(now ? { now } : {}) });
+const heard = (member: string) => posts.filter((post) => post.channel === dm(member)).map((post) => post.title);
+const privately = async () => ((await sql('select status from personal_notices order by id')) || '').split('\n').filter(Boolean);
+
+test('a follower hears about that pick only: each update once, then the result', { skip }, async () => {
+  const [mine, other] = [await pick(), await pick()];
+  assert.deepEqual(await follow(ANA, mine), { state: 'on', selection: 'Over 220.5', odds: 150 });
+  assert.equal((await follow(ANA, mine)).state, 'already');
+  await update(mine, 'a'); await update(other, 'b');
+  await drain(); await whisper(); await whisper();
+  assert.deepEqual(heard(ANA), ['Line moved']);
+  await settle(mine, 'win'); await settle(other, 'loss');
+  await drain(); await whisper();
+  assert.deepEqual(heard(ANA), ['Line moved', 'Win · Over 220.5']);
+  assert.deepEqual(heard(BEN), []);
+});
+
+test('nothing is private before the channel has it, and a silent test stays silent', { skip }, async () => {
+  const id = await pick();
+  await follow(ANA, id);
+  await sql(`delete from delivery_kill_switch where target='pick-updates'`);
+  await update(id, 'a');
+  await drain(); await whisper();
+  assert.deepEqual([posts, await privately()], [[], []]);
+  await switchTo(false, 'pick-updates');
+  await whisper();
+  assert.equal(posts.length, 0, 'open switches are not enough; the channel message must be out');
+  await drain(); await whisper();
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts.map((post) => post.channel), [CHANNEL, dm(ANA)], 'the channel comes first');
+});
+
+test('its own switch and the channel switches both stop private messages', { skip }, async () => {
+  const id = await pick();
+  await follow(ANA, id);
+  await update(id, 'a');
+  await drain();
+  for (const target of ['personal-alerts', 'pick-updates', 'official-picks']) {
+    await switchTo(true, target); await whisper(); await switchTo(false, target);
+    assert.deepEqual(heard(ANA), [], target);
+  }
+  await whisper();
+  assert.deepEqual(heard(ANA), ['Line moved']);
+  await sql(`delete from delivery_kill_switch where target='personal-alerts'`);
+  assert.equal((await follow(BEN, id)).state, 'unavailable', 'no switch row means off');
+});
+
+test('only an open pick that members were sent can be followed', { skip }, async () => {
+  const settled = await pick();
+  await settle(settled, 'win');
+  assert.equal((await follow(ANA, settled)).state, 'closed');
+  for (const id of [
+    await pick({ metadata: { capper: 'griff', distributionMode: 'track-only', ...authorized } }),
+    await pick({ deliver: false }),
+    await pick({ metadata: { capper: 'griff', distributionMode: 'delivery-eligible' } }),
+    randomUUID(),
+  ]) assert.deepEqual(await follow(ANA, id), { state: 'unavailable', selection: null, odds: null });
+});
+
+test('tapping late brings no old alerts, and tapping again starts afresh', { skip }, async () => {
+  const id = await pick();
+  await update(id, 'before');
+  await drain();
+  await follow(ANA, id); await whisper();
+  assert.deepEqual(heard(ANA), []);
+  await alerts.stop(ANA, id, 'member');
+  await update(id, 'while-stopped');
+  await drain(); await whisper();
+  assert.equal((await follow(ANA, id)).state, 'on');
+  await whisper();
+  assert.deepEqual(heard(ANA), []);
+  await update(id, 'after');
+  await drain(); await whisper();
+  assert.deepEqual(heard(ANA), ['Line moved']);
+});
+
+test('stop works for one pick or all, even for a message already waiting', { skip }, async () => {
+  const ids = [await pick(), await pick(), await pick()];
+  for (const id of ids) { await follow(ANA, id); await follow(BEN, id); }
+  await update(ids[0]!, 'a'); await update(ids[1]!, 'b');
+  await drain();
+  await switchTo(true, 'personal-alerts'); await whisper(); await switchTo(false, 'personal-alerts');
+  assert.equal(await alerts.stop(ANA, ids[0]!, 'member'), 1);
+  await whisper();
+  assert.deepEqual([heard(ANA).length, heard(BEN).length], [1, 2]);
+  assert.equal(await alerts.stop(ANA, null, 'member'), 2);
+  assert.equal(await alerts.stop(ANA, null, 'member'), 0);
+  for (const id of ids) await settle(id, 'win');
+  await drain(); await whisper();
+  assert.deepEqual([heard(ANA).length, heard(BEN).length], [1, 5]);
+});
+
+test('a member who blocks messages is stopped at once and nobody else is held up', { skip }, async () => {
+  const [one, two] = [await pick(), await pick()];
+  await follow(ANA, one); await follow(ANA, two); await follow(BEN, one);
+  personal.refuse[dm(ANA)] = { status: 403, code: 50007 };
+  await update(one, 'a'); await update(two, 'b');
+  await drain();
+  assert.deepEqual(await whisper(), { sent: 1, refused: 0, retry: 0, unresolved: 0, blocked: 1, 'no-access': 0 });
+  assert.deepEqual(heard(BEN), ['Line moved']);
+  assert.equal(await sql(`select string_agg(distinct stop_reason, ',') from pick_follows where discord_id='${ANA}'`), 'blocked');
+});
+
+test('an ended membership gets no open-pick alert, but a settled result is free for all', { skip }, async () => {
+  const [id, last] = [await pick(), await pick()];
+  await follow(ANA, id); await follow(BEN, id);
+  personal.roles = { [ANA]: ['free'], [BEN]: null };
+  await update(id, 'a');
+  await drain();
+  assert.equal((await whisper())['no-access'], 2);
+  assert.deepEqual([heard(ANA), heard(BEN)], [[], []]);
+  await follow(ANA, last);
+  await settle(last, 'loss');
+  await drain(); await whisper();
+  assert.deepEqual(heard(ANA), ['Loss · Over 220.5']);
+});
+
+test('a rate limit is waited out, and a message Discord may have is never repeated', { skip }, async () => {
+  const id = await pick();
+  await follow(ANA, id);
+  await update(id, 'a');
+  await drain();
+  personal.refuse[dm(ANA)] = { status: 429, code: 40003 };
+  assert.equal((await whisper()).retry, 1);
+  assert.equal((await whisper()).retry, 0, 'it waits as long as Discord asked');
+  personal.refuse = {};
+  await sql('update personal_notices set next_attempt_at = null');
+  answer = () => ({ status: 500 });
+  assert.equal((await whisper()).unresolved, 1);
+  answer = () => ({ status: 200 });
+  await whisper();
+  assert.deepEqual([heard(ANA), await privately()], [[], ['unresolved']]);
+});
+
+test('a late alert is dropped, including one that expires during the membership check', { skip }, async () => {
+  const id = await pick();
+  await follow(ANA, id);
+  await update(id, 'a');
+  await drain();
+  assert.equal((await whisper('w1', () => Date.now() + 11 * 60_000)).refused, 1);
+  await update(id, 'b');
+  await drain();
+  await sql(`update pick_notice_facts set expires_at = now() where fact_key='b'`);
+  await whisper();
+  assert.deepEqual([heard(ANA), await privately()], [[], ['refused', 'expired']]);
+});
+
+test('a correction reaches a follower after the result, and never before it', { skip }, async () => {
+  const id = await pick();
+  await follow(ANA, id);
+  await settle(id, 'win');
+  await drain();
+  personal.refuse[dm(ANA)] = { status: 429, code: 40003 };
+  await whisper();
+  await correct(id, 'loss');
+  await drain();
+  personal.refuse = {};
+  await whisper();
+  assert.deepEqual(heard(ANA), [], 'the result is still waiting, so the correction waits too');
+  await sql('update personal_notices set next_attempt_at = null');
+  await whisper();
+  assert.deepEqual(heard(ANA).map((title) => title.split(' ')[0]), ['Win', 'Correction']);
+});
+
+test('eight senders and a crowd of followers: one message each', { skip }, async () => {
+  const id = await pick();
+  const members = Array.from({ length: 24 }, (_, index) => `2000000000000001${String(index).padStart(2, '0')}`);
+  for (const member of members) await follow(member, id);
+  await update(id, 'a');
+  await drain();
+  await Promise.all(Array.from({ length: 8 }, (_, index) => whisper(`w${index}`)));
+  await whisper();
+  assert.deepEqual(members.map((member) => heard(member).length), members.map(() => 1));
+});
+
+test('the browser roles can read and call nothing in personal alerts', { skip }, async () => {
+  for (const role of ['anon', 'authenticated']) {
+    for (const text of ['select * from pick_follows', 'select * from personal_notices', `select * from claim_personal_notice('x', 60)`,
+      `select * from follow_pick('${ANA}', gen_random_uuid(), '${dm(ANA)}')`, `select stop_pick_follows('${ANA}', null, 'member')`]) {
+      await assert.rejects(sql(text, role), /permission denied/u, `${role}: ${text}`);
     }
   }
 });

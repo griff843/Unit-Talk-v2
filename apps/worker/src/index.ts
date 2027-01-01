@@ -9,6 +9,7 @@ import { isProductionLikeRuntime, loadEnvironment } from '@unit-talk/config';
 import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
 import { pickCardsEnabled, runWorkerCycles } from './runner.js';
+import { readPersonalAlertSettings, startPersonalAlertLoop } from './personal-alerts.js';
 import { pickNoticesEnabled, startPickNoticeLoop } from './pick-notices.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
@@ -171,6 +172,18 @@ if (runtime.autorun) {
       log: (line) => console.log(JSON.stringify(line)),
     });
     console.log(JSON.stringify({ event: 'worker.pick-notices-on', workerId: runtime.workerId }));
+  }
+  const personalAlerts = readPersonalAlertSettings(loadEnvironment() as unknown as Record<string, unknown>, runtime);
+  if (personalAlerts && noticeToken && runtime.repositories.personalAlerts) {
+    startPersonalAlertLoop({
+      ...personalAlerts,
+      alerts: runtime.repositories.personalAlerts,
+      workerId: runtime.workerId,
+      botToken: noticeToken,
+      pollIntervalMs: runtime.pollIntervalMs,
+      log: (line) => console.log(JSON.stringify(line)),
+    });
+    console.log(JSON.stringify({ event: 'worker.personal-alerts-on', workerId: runtime.workerId }));
   }
 
   const certificationStartup = runtime.certificationRuntime === null

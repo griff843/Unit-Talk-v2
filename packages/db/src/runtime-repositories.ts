@@ -1,3 +1,4 @@
+import { DatabasePersonalAlertRepository } from './personal-alert-repository.js';
 import { DatabasePickNoticeRepository } from './pick-notice-repository.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -11850,6 +11851,7 @@ export function createDatabaseRepositoryBundle(
     pickOfferSnapshots: new DatabasePickOfferSnapshotRepository(connection),
     killSwitch: new DatabaseDeliveryKillSwitchRepository(connection),
     pickNotices: DatabasePickNoticeRepository.fromConnection(connection),
+    personalAlerts: DatabasePersonalAlertRepository.fromConnection(connection),
     cappers: new DatabaseCapperRepository(connection),
   };
 }

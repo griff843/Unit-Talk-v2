@@ -72,6 +72,7 @@ import {
   handlePicksQuery,
   handleMemberPicksQuery,
   canReadMemberPicks,
+  handlePickFollows,
   handleSettlementsRecent,
   handleShadowModelSummaries,
   handleShadowComparison,
@@ -637,6 +638,10 @@ export async function routeRequest(
     (url.pathname === '/api/member/picks' ||
       url.pathname === '/api/picks' ||
       url.pathname === '/api/settlements/recent');
+  // The "I'm on this" button. Same callers as the member pick list.
+  const pickFollowsRoute =
+    method === 'POST' &&
+    (url.pathname === '/api/member/pick-follows' || url.pathname === '/api/member/pick-follows/stop');
   const memberPerformanceRoute =
     method === 'GET' &&
     (url.pathname === '/api/operator/stats' ||
@@ -698,7 +703,7 @@ export async function routeRequest(
       ? auth.role === 'operator'
       : memberPerformanceRoute
         ? canReadMemberPerformance(auth)
-        : memberPicksRoute
+        : memberPicksRoute || pickFollowsRoute
           ? canReadMemberPicks(auth)
           : memberTiersRoute
             ? canSyncMemberTiers(auth)
@@ -745,6 +750,10 @@ export async function routeRequest(
 
   if (memberPicksRoute && url.pathname === '/api/settlements/recent') {
     return handleSettlementsRecent(request, response, runtime);
+  }
+
+  if (pickFollowsRoute) {
+    return handlePickFollows(request, response, runtime, url.pathname.endsWith('/stop'));
   }
 
   if (memberPicksRoute) {

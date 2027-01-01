@@ -1,4 +1,4 @@
-﻿import type { Interaction, ChatInputCommandInteraction } from 'discord.js';
+﻿import type { ButtonInteraction, Interaction, ChatInputCommandInteraction } from 'discord.js';
 import type { CommandRegistry } from './command-registry.js';
 import { checkRoles } from './role-guard.js';
 import { buildPrivatePresentation } from '@unit-talk/domain';
@@ -37,9 +37,12 @@ export { UNAVAILABLE_REPLY };
 export function createInteractionHandler(
   registry: CommandRegistry,
   logger: { error(msg: string, err?: unknown): void } = console,
+  /** Answers the pick alert buttons. Returns false for any other button. */
+  pickAlertButtons?: (interaction: ButtonInteraction) => Promise<boolean>,
 ) {
   return async (interaction: Interaction): Promise<void> => {
     if (typeof interaction.isButton === 'function' && interaction.isButton()) {
+      if (pickAlertButtons && (await pickAlertButtons(interaction))) return;
       const isCurrentBotMessage =
         RETIRED_ONBOARDING_BUTTON_IDS.has(interaction.customId) &&
         typeof interaction.message?.author?.id === 'string' &&

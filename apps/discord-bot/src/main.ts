@@ -12,6 +12,8 @@ import { loadCommandRegistry } from './command-registry.js';
 import { createInteractionHandler } from './router.js';
 import { loadBotConfig } from './config.js';
 import { createCapperOnboardingHandler } from './handlers/capper-onboarding-handler.js';
+import { createPickAlertButtons } from './handlers/pick-alert-buttons.js';
+import { requireActivePickRoles } from './role-guard.js';
 import { createMemberTierSyncHandler } from './handlers/member-tier-sync-handler.js';
 import { createApiClient } from './api-client.js';
 
@@ -87,7 +89,9 @@ async function main() {
     console.log(`[discord-bot] Ready as ${readyClient.user.tag}`);
   });
 
-  client.on('interactionCreate', createInteractionHandler(registry));
+  client.on('interactionCreate', createInteractionHandler(
+    registry, console, createPickAlertButtons(apiClient, requireActivePickRoles(config)),
+  ));
   client.on('guildMemberUpdate', createCapperOnboardingHandler(config, client));
   client.on('guildMemberUpdate', createMemberTierSyncHandler(config, apiClient));
 

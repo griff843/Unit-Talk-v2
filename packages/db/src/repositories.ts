@@ -1555,6 +1555,8 @@ export interface RepositoryBundle {
   pickOfferSnapshots?: PickOfferSnapshotRepository;
   /** WORK-2026122995: results and updates on published picks. Only a real database has them. */
   pickNotices?: import('./pick-notice-repository.js').PickNoticeRepository;
+  /** The "I'm on this" button: who follows a pick and their private messages. Only a real database has them. */
+  personalAlerts?: import('./personal-alert-repository.js').PersonalAlertRepository;
   /** UTV2-1427: live delivery kill switch, read by the worker before dequeue. */
   killSwitch?: DeliveryKillSwitchRepository;
   /**

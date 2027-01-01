@@ -1,3 +1,4 @@
+import { personalAlertsControl } from './personal-alerts.js';
 import type { CanonicalPick } from './picks.js';
 
 export const promotionTargets = [
@@ -70,11 +71,12 @@ export type HumanCapperRecapControl = typeof humanCapperRecapControl;
  */
 export const pickUpdatesControl = 'pick-updates' as const;
 
-/** Every key the delivery kill switch accepts: the governed targets plus the two controls. */
+/** Every key the delivery kill switch accepts: the governed targets plus the controls. */
 export const deliveryControlKeys = [
   ...governedDeliveryTargets,
   humanCapperRecapControl,
   pickUpdatesControl,
+  personalAlertsControl,
 ] as const;
 export type DeliveryControlKey = (typeof deliveryControlKeys)[number];
 

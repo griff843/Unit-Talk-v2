@@ -211,3 +211,13 @@ test('the official pick fields keep contract order while omitting unknown Game T
   );
   assert.deepEqual(names, ['Market', 'Odds', 'Units', 'Capper', 'Thesis']);
 });
+
+test('"I\'m on this" is under official picks only, and only when switched on', () => {
+  const outbox = officialOutbox();
+  assert.equal('components' in buildDiscordMessagePayload(outbox), false);
+  const row = (buildDiscordMessagePayload(outbox, true) as { components?: { components: { label: string; custom_id: string }[] }[] }).components;
+  assert.deepEqual(row?.map((entry) => entry.components.map((button) => [button.label, button.custom_id])), [
+    [["I'm on this", `alerts:on:${outbox.pick_id}`]],
+  ]);
+  assert.equal('components' in buildDiscordMessagePayload({ ...outbox, target: 'discord:canary' }, true), false);
+});

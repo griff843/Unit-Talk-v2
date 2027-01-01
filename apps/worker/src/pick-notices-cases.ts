@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderPickNotice } from '@unit-talk/domain';
 import type { ClaimedPickNotice, PickNoticeOutcome, PickNoticeRepository } from '@unit-talk/db';
+import { readPersonalAlertSettings } from './personal-alerts.js';
 import { pickNoticesEnabled, sendPickNotices } from './pick-notices.js';
 
 const body = { result: 'win', market: 'NBA total', selection: 'Over 220.5', odds: 150, stakeUnits: 2, capper: 'griff' };
@@ -145,4 +146,12 @@ test('an archived thread is reopened once, keeping its lock, and the notice is s
   assert.equal((await run(archived, () => new Response('', { status: 502 }))).outcome?.outcome, 'retry');
   assert.equal((await run(archived, () => Promise.reject(new Error('socket closed')))).outcome?.outcome, 'retry');
   assert.equal((await run(archived, () => Response.json({}), archived)).outcome?.outcome, 'refused', 'it does not loop');
+});
+
+test('personal alerts are off by default and never run without a way to check membership', () => {
+  const live = { adapterKind: 'discord', dryRun: false, simulationMode: false, persistenceMode: 'database' };
+  const on = { UNIT_TALK_PERSONAL_ALERTS_ENABLED: 'true', UNIT_TALK_PICK_NOTICES_ENABLED: 'true', DISCORD_GUILD_ID: '9', DISCORD_VIP_ROLE_ID: 'v', DISCORD_VIP_PLUS_ROLE_ID: 'p' };
+  assert.deepEqual(readPersonalAlertSettings({ ...on, DISCORD_TRIAL_ROLE_ID: 't' }, live), { guildId: '9', accessRoleIds: ['v', 'p', 't'] });
+  for (const key of Object.keys(on)) assert.equal(readPersonalAlertSettings({ ...on, [key]: undefined }, live), null, key);
+  assert.equal(readPersonalAlertSettings(on, { ...live, dryRun: true }), null);
 });

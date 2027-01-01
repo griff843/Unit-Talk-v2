@@ -1704,6 +1704,69 @@ export type Database = {
         }
         Relationships: []
       }
+      personal_notices: {
+        Row: {
+          attempts: number
+          changed_at: string
+          created_at: string
+          discord_id: string
+          error: string | null
+          fact_id: number
+          id: number
+          lease_until: string | null
+          message_id: string | null
+          next_attempt_at: string | null
+          pick_id: string
+          status: string
+          worker: string | null
+        }
+        Insert: {
+          attempts?: number
+          changed_at?: string
+          created_at?: string
+          discord_id: string
+          error?: string | null
+          fact_id: number
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          pick_id: string
+          status?: string
+          worker?: string | null
+        }
+        Update: {
+          attempts?: number
+          changed_at?: string
+          created_at?: string
+          discord_id?: string
+          error?: string | null
+          fact_id?: number
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          pick_id?: string
+          status?: string
+          worker?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "personal_notices_discord_id_pick_id_fkey"
+            columns: ["discord_id", "pick_id"]
+            isOneToOne: false
+            referencedRelation: "pick_follows"
+            referencedColumns: ["discord_id", "pick_id"]
+          },
+          {
+            foreignKeyName: "personal_notices_fact_id_fkey"
+            columns: ["fact_id"]
+            isOneToOne: false
+            referencedRelation: "pick_notice_facts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pick_candidates: {
         Row: {
           created_at: string
@@ -1797,6 +1860,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      pick_follows: {
+        Row: {
+          channel_id: string
+          discord_id: string
+          followed_at: string
+          pick_id: string
+          stop_reason: string | null
+          stopped_at: string | null
+        }
+        Insert: {
+          channel_id: string
+          discord_id: string
+          followed_at?: string
+          pick_id: string
+          stop_reason?: string | null
+          stopped_at?: string | null
+        }
+        Update: {
+          channel_id?: string
+          discord_id?: string
+          followed_at?: string
+          pick_id?: string
+          stop_reason?: string | null
+          stopped_at?: string | null
+        }
+        Relationships: []
       }
       pick_legs: {
         Row: {
@@ -4121,6 +4211,19 @@ export type Database = {
         Args: { p_target: string; p_worker_id: string }
         Returns: Json
       }
+      claim_personal_notice: {
+        Args: { p_lease_seconds: number; p_worker: string }
+        Returns: {
+          attempt: number
+          body: Json
+          channel_id: string
+          discord_id: string
+          expires_at: string
+          id: number
+          kind: string
+          pick_id: string
+        }[]
+      }
       claim_pick_notice: {
         Args: {
           p_lease_seconds: number
@@ -4192,6 +4295,18 @@ export type Database = {
           partition_name: string
         }[]
       }
+      finish_personal_notice: {
+        Args: {
+          p_attempt: number
+          p_error: string
+          p_id: number
+          p_message_id: string
+          p_outcome: string
+          p_retry_seconds: number
+          p_worker: string
+        }
+        Returns: string
+      }
       finish_pick_notice: {
         Args: {
           p_attempt: number
@@ -4203,6 +4318,14 @@ export type Database = {
           p_worker: string
         }
         Returns: string
+      }
+      follow_pick: {
+        Args: { p_channel_id: string; p_discord_id: string; p_pick_id: string }
+        Returns: {
+          odds: number
+          selection: string
+          state: string
+        }[]
       }
       ingest_database_bytes: { Args: never; Returns: number }
       list_provider_offer_current_opening: {
@@ -4344,6 +4467,10 @@ export type Database = {
           p_settlement: Json
         }
         Returns: Json
+      }
+      stop_pick_follows: {
+        Args: { p_discord_id: string; p_pick_id: string; p_reason: string }
+        Returns: number
       }
       summarize_provider_offer_history_partition: {
         Args: { p_date: string }

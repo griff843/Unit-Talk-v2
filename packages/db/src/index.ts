@@ -47,6 +47,7 @@ export * from './client.js';
 export * from './closing-price.js';
 export * from './database.types.js';
 export * from './lifecycle.js';
+export * from './personal-alert-repository.js';
 export * from './pick-notice-repository.js';
 export * from './privileged-client-boundary.js';
 export * from './repositories.js';

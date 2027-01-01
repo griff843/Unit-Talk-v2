@@ -12,13 +12,16 @@ export const PICK_NOTICE_REQUEST_TIMEOUT_MS = 25_000;
 export const PICK_NOTICE_LEASE_SECONDS = 120;
 const MAX_PER_PASS = 25;
 
-export interface PickNoticeSenderOptions {
-  notices: PickNoticeRepository;
-  workerId: string;
+export interface DiscordRequestOptions {
   botToken: string;
   fetchImpl?: typeof fetch | undefined;
   apiBaseUrl?: string | undefined;
   requestTimeoutMs?: number | undefined;
+}
+
+export interface PickNoticeSenderOptions extends DiscordRequestOptions {
+  notices: PickNoticeRepository;
+  workerId: string;
 }
 
 export type PickNoticePass = Record<PickNoticeOutcome['outcome'], number>;
@@ -64,7 +67,7 @@ async function postNotice(
 
   let response: Response;
   try {
-    response = await request(options, 'POST', `/channels/${notice.channelId}/messages`, {
+    response = await discordRequest(options, 'POST', `/channels/${notice.channelId}/messages`, {
       embeds: [rendering.embed],
       allowed_mentions: { parse: [] },
       // Discord drops a second message with the same nonce for a few minutes.
@@ -105,7 +108,7 @@ async function reopenThread(
 ): Promise<PickNoticeOutcome | null> {
   let response: Response;
   try {
-    response = await request(options, 'PATCH', `/channels/${notice.channelId}`, { archived: false });
+    response = await discordRequest(options, 'PATCH', `/channels/${notice.channelId}`, { archived: false });
   } catch (error) {
     return { outcome: 'retry', reason: `reopening the thread: ${describe(error)}`, retrySeconds: 30 };
   }
@@ -116,24 +119,27 @@ async function reopenThread(
 }
 
 /** Each request has its own time limit. Three of them still end well inside the lease. */
-function request(options: PickNoticeSenderOptions, method: string, path: string, body: object): Promise<Response> {
+export function discordRequest(options: DiscordRequestOptions, method: string, path: string, body?: object): Promise<Response> {
   return (options.fetchImpl ?? fetch)(`${options.apiBaseUrl ?? 'https://discord.com/api/v10'}${path}`, {
     method,
     signal: AbortSignal.timeout(options.requestTimeoutMs ?? PICK_NOTICE_REQUEST_TIMEOUT_MS),
     headers: { Authorization: `Bot ${options.botToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
 
-function isThreadClosed(text: string): boolean {
+const isThreadClosed = (text: string): boolean => THREAD_CLOSED.includes(readDiscordCode(text));
+
+/** Discord's own error code, or undefined when the answer has none. */
+export function readDiscordCode(text: string): unknown {
   try {
-    return THREAD_CLOSED.includes((JSON.parse(text) as { code?: unknown } | null)?.code);
+    return (JSON.parse(text) as { code?: unknown } | null)?.code;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-async function readRetryAfter(response: Response): Promise<number> {
+export async function readRetryAfter(response: Response): Promise<number> {
   const seconds = Number(response.headers.get('retry-after'));
   return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 3600) : 5;
 }
@@ -146,24 +152,28 @@ async function readText(response: Response): Promise<string> {
   }
 }
 
-function describe(error: unknown): string {
+export function describe(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
+type LoopOptions = { workerId: string; pollIntervalMs: number; log: (line: Record<string, unknown>) => void };
+
+export function startPickNoticeLoop(options: PickNoticeSenderOptions & LoopOptions): () => void {
+  return repeatPass('pick-notices', options, () => sendPickNotices(options));
+}
+
 /** Runs passes until stopped. The timer never keeps the process alive by itself. */
-export function startPickNoticeLoop(
-  options: PickNoticeSenderOptions & { pollIntervalMs: number; log: (line: Record<string, unknown>) => void },
-): () => void {
+export function repeatPass(name: string, options: LoopOptions, send: () => Promise<Record<string, number>>): () => void {
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
   const run = async () => {
     try {
-      const pass = await sendPickNotices(options);
+      const pass = await send();
       if (Object.values(pass).some((count) => count > 0)) {
-        options.log({ event: 'worker.pick-notices', workerId: options.workerId, ...pass });
+        options.log({ event: `worker.${name}`, workerId: options.workerId, ...pass });
       }
     } catch (error) {
-      options.log({ event: 'worker.pick-notices-failed', workerId: options.workerId, error: describe(error) });
+      options.log({ event: `worker.${name}-failed`, workerId: options.workerId, error: describe(error) });
     }
     if (!stopped) {
       timer = setTimeout(() => void run(), options.pollIntervalMs);

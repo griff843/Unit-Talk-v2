@@ -3,6 +3,9 @@ import { loadEnvironment } from '@unit-talk/config';
 import { createQaSandboxDiscordClient } from './client.js';
 import { loadCommandRegistry } from './command-registry.js';
 import { createInteractionHandler } from './router.js';
+import { createApiClient } from './api-client.js';
+import { createPickAlertButtons } from './handlers/pick-alert-buttons.js';
+import { requireActivePickRoles } from './role-guard.js';
 import { loadQaBotConfig } from './config.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -54,7 +57,10 @@ async function main() {
     console.log(`[discord-bot:qa-sandbox] Ready as ${readyClient.user.tag}`);
   });
 
-  client.on('interactionCreate', createInteractionHandler(registry));
+  client.on('interactionCreate', createInteractionHandler(
+    registry, console,
+    createPickAlertButtons(createApiClient(config.apiUrl, config.apiKey), requireActivePickRoles(config)),
+  ));
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {

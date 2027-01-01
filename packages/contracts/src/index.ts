@@ -27,6 +27,7 @@ export * from './submission.js';
 export * from './smart-form.js';
 export * from './delivery-audience.js';
 export * from './picks.js';
+export * from './personal-alerts.js';
 export * from './promotion.js';
 export * from './settlement.js';
 export * from './ticket.js';

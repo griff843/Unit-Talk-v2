@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import type { ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 import type { BotConfig } from './config.js';
 
 /**
@@ -14,7 +14,7 @@ import type { BotConfig } from './config.js';
  *   - member holds none of the required roles
  */
 export function checkRoles(
-  interaction: ChatInputCommandInteraction,
+  interaction: ChatInputCommandInteraction | ButtonInteraction,
   requiredRoles: string[],
 ): boolean {
   if (
