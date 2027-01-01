@@ -835,19 +835,27 @@ async function drawRecapArt(
 /**
  * WORK-2026121592: the recap cards switch, a row in the live switch table.
  * Cards run only when the row exists and says not killed: a missing row, a
- * failed read or no switch repository all mean text only.
+ * failed or slow read or no switch repository all mean text only.
  */
 export const RECAP_CARDS_CONTROL = 'recap-cards' as const;
 
 export async function recapCardsReleased(
   repositories: Partial<Pick<RepositoryBundle, 'killSwitch'>>,
 ): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return (
-      (await repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL)) === false
-    );
+    const killed = await Promise.race([
+      repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL),
+      // The recap itself waits for this answer, so a read that hangs means text.
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), recapCardsTestHooks.limits?.switchMs ?? 5_000);
+      }),
+    ]);
+    return killed === false;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -859,7 +867,7 @@ export let recapCardStepLoads = 0;
 /** For tests only: a card loader and time limits passed to the card step. */
 export const recapCardsTestHooks: {
   loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
-  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs', number>>;
+  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs' | 'switchMs', number>>;
   photoFetchImpl?: typeof fetch;
   photoCacheDir?: string;
 } = {};

@@ -482,6 +482,26 @@ test('recap cards: the switch killed while the recap is read again means text', 
   assert.ok(lines.some((line) => line['event'] === 'recap-cards.drawn'), 'the cards were ready');
 });
 
+test('recap cards: a switch read that never answers, before or after drawing, means text', async () => {
+  recapCardsTestHooks.limits = { switchMs: 60 };
+  try {
+    for (const from of ['the start', 'the second read of the recap']) {
+      const repositories = world(december16());
+      const { settlements } = repositories;
+      const listRecent = settlements.listRecent.bind(settlements);
+      let reads = 0;
+      settlements.listRecent = async (...args) => ((reads += 1), listRecent(...args));
+      repositories.killSwitch!.isKilled = (target) =>
+        target === RECAP_CARDS_CONTROL && (from === 'the start' || reads > 1)
+          ? new Promise(() => undefined)
+          : Promise.resolve(false);
+      assert.deepEqual((await post(repositories)).sent.map((s) => s.kind), ['text'], from);
+    }
+  } finally {
+    delete recapCardsTestHooks.limits;
+  }
+});
+
 test('recap cards: recaps that come together wait one limit, not one each', async () => {
   const fakes = [discord(), discord(), discord()];
   const reading = new Set<number>();
