@@ -172,6 +172,10 @@ naming the variable; unset, empty and `false` give no warning. Game threads also
 kept as the secret `UNIT_TALK_GAME_THREADS_CHANNEL_ID` and checked by the same rule as
 `DISCORD_GUILD_ID`. The deploy never prints it. `parked` turns both switches off.
 
+With pick cards on, the picture is drawn first and the pick is posted once with it. A card that isn't ready in
+5 seconds, or that Discord refuses, gives the text post instead. A posted pick is never edited, because
+Discord marks every edited message "(edited)".
+
 After every deploy, the production check reads all three settings from the worker twice, with
 `docker compose exec` and with `docker inspect`. A missing or different value fails the deploy.
 

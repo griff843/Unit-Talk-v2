@@ -26,7 +26,13 @@ const DISCORD_AUDIT_LOG_REASON_MAX_LENGTH = 512;
 export interface DeliveryAdapterSelectionOptions {
   kind: 'stub' | 'discord';
   dryRun: boolean;
+  drawCard?: DrawPickCard | undefined;
 }
+
+/** The picture a pick is posted with, or null to post it as text. Never throws. */
+export type DrawPickCard = (
+  outbox: OutboxRecord,
+) => Promise<{ png: Uint8Array; altText: string } | null>;
 
 export function createDeliveryAdapter(
   options: DeliveryAdapterSelectionOptions,
@@ -34,6 +40,7 @@ export function createDeliveryAdapter(
   if (options.kind === 'discord') {
     return createDiscordDeliveryAdapter({
       dryRun: options.dryRun,
+      drawCard: options.drawCard,
     });
   }
 
@@ -88,6 +95,7 @@ export function createDiscordDeliveryAdapter(options?: {
   fetchImpl?: typeof fetch;
   /** Abort fetch after this many ms (default 25000). Set 0 to disable. */
   fetchTimeoutMs?: number;
+  drawCard?: DrawPickCard | undefined;
 }): DeliveryAdapter {
   const dryRun = options?.dryRun ?? true;
   const environment = loadDeliveryEnvironment();
@@ -157,36 +165,51 @@ export function createDiscordDeliveryAdapter(options?: {
           fetchImpl,
           discordRequestTimeoutMs,
         });
-        const controller = fetchTimeoutMs > 0 ? new AbortController() : null;
-        const fetchTimer = controller
-          ? setTimeout(() => controller.abort(), fetchTimeoutMs)
-          : null;
-
-        let response: Response;
-        try {
-          requestIssued = true;
-          response = await fetchImpl(
-            `${apiBaseUrl}/channels/${route.channelId}/messages`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bot ${botToken}`,
-                'Content-Type': 'application/json',
+        // Drawn before the only post, so the pick is never edited afterwards.
+        let card = options?.drawCard ? await options.drawCard(outbox) : null;
+        const post = async (): Promise<Response> => {
+          const controller = fetchTimeoutMs > 0 ? new AbortController() : null;
+          const fetchTimer = controller
+            ? setTimeout(() => controller.abort(), fetchTimeoutMs)
+            : null;
+          try {
+            requestIssued = true;
+            return await fetchImpl(
+              `${apiBaseUrl}/channels/${route.channelId}/messages`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bot ${botToken}`,
+                  // A form sets its own content type, with its boundary.
+                  ...(card ? {} : { 'Content-Type': 'application/json' }),
+                },
+                body: card
+                  ? buildPickCardForm(outbox, card)
+                  : JSON.stringify(buildDiscordMessagePayload(outbox)),
+                ...(controller ? { signal: controller.signal } : {}),
               },
-              body: JSON.stringify(buildDiscordMessagePayload(outbox)),
-              ...(controller ? { signal: controller.signal } : {}),
-            },
-          );
-        } finally {
-          if (fetchTimer) clearTimeout(fetchTimer);
+            );
+          } finally {
+            if (fetchTimer) clearTimeout(fetchTimer);
+          }
+        };
+
+        let response = await post();
+        if (card && isDiscordRefusal(response.status)) {
+          // Discord refused the post, so there is no message: the pick must not be
+          // lost over its picture. Anything less certain is never sent again here.
+          logger.warn('Discord refused the pick card; posting the pick as text', {
+            outboxId: outbox.id,
+            status: response.status,
+          });
+          void response.body?.cancel().catch(() => undefined);
+          card = null;
+          response = await post();
         }
 
         if (!response.ok) {
           const errorText = await response.text();
-          const isTerminal =
-            response.status >= 400 &&
-            response.status < 500 &&
-            response.status !== 429;
+          const isTerminal = isDiscordRefusal(response.status);
 
           return {
             receiptType: 'discord.message',
@@ -266,6 +289,7 @@ export function createDiscordDeliveryAdapter(options?: {
             outboxId: outbox.id,
             ...route.payload,
             messageId: body.id,
+            ...(card ? { pickCard: true } : {}),
           },
         };
       } catch (error) {
@@ -732,6 +756,35 @@ function resolveDiscordChannelId(
   throw new Error(
     `No Discord channel mapping found for target "${target}". Set UNIT_TALK_DISCORD_TARGET_MAP or use a discord:<channelId> target.`,
   );
+}
+
+/** Discord said no and will again. A 429 only means later. */
+function isDiscordRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 429;
+}
+
+/** The pick as its picture alone. The alt text says what the text post would. */
+function buildPickCardForm(
+  outbox: OutboxRecord,
+  card: { png: Uint8Array; altText: string },
+): FormData {
+  const filename = 'official-pick.png';
+  const form = new FormData();
+  form.append(
+    'payload_json',
+    JSON.stringify({
+      nonce: discordMessageNonce(outbox.id),
+      enforce_nonce: true,
+      attachments: [{ id: 0, filename, description: card.altText }],
+      allowed_mentions: { parse: [] },
+    }),
+  );
+  form.append(
+    'files[0]',
+    new Blob([new Uint8Array(card.png)], { type: 'image/png' }),
+    filename,
+  );
+  return form;
 }
 
 export function buildDiscordMessagePayload(outbox: OutboxRecord) {

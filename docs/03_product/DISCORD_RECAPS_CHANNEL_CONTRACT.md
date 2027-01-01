@@ -33,7 +33,7 @@ There are two recap-related delivery flows in the system. They are different:
 
 | Flow | Delivery target | Trigger | Content |
 |------|-----------------|---------|---------|
-| Per-pick settlement recap | Pick's original delivery channel | Each graded pick | Single-pick result embed |
+| Per-pick settlement recap | Pick's original delivery channel | Each graded pick | One line of text, as a reply to the pick |
 | Aggregated recap | `discord:recaps` | RecapAgent scheduler | Daily/weekly digest embed |
 
 `discord:recaps` only receives the **aggregated** flow. The per-pick flow posts to the channel where the pick was originally delivered (e.g., best-bets or trader-insights). These flows do not overlap.

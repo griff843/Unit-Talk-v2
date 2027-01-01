@@ -666,23 +666,9 @@ test('runGradingPass posts a result notice without the closing-line value, which
       capturedUrl,
       'https://discord.com/api/v10/channels/1296531122234327100/messages',
     );
-    const body = JSON.parse(capturedBody) as {
-      embeds?: Array<{
-        fields?: Array<{ name: string; value: string }>;
-      }>;
-    };
-    const fields = body.embeds?.[0]?.fields ?? [];
-    assert.deepEqual(
-      fields.map((field) => [field.name, field.value]),
-      [
-        ['Market', 'points-all-game-ou'],
-        ['Selection', 'Over 24.5'],
-        ['Result', 'Win'],
-        ['P/L', '+1.0u'],
-        ['Capper', 'griff843'],
-        ['Stake', '1.0u'],
-      ],
-    );
+    const body = JSON.parse(capturedBody) as Record<string, unknown>;
+    assert.equal(body['content'], '✅ **WIN** +0.95 units · Over 24.5 points');
+    assert.ok(!('embeds' in body));
     const saved = await repositories.settlements.findLatestForPick(pickId);
     const savedClv = asRecord(saved?.payload)?.['clvPercent'];
     assert.equal(typeof savedClv, 'number');
@@ -3870,6 +3856,8 @@ function recapHarness(stakeUnits: unknown) {
 async function runRecap(
   stakeUnits: unknown,
   change?: (harness: ReturnType<typeof recapHarness>) => void,
+  /** Discord's answer to the first request. Any later one is accepted. */
+  first: number | 'dropped' = 200,
 ) {
   const h = recapHarness(stakeUnits);
   change?.(h);
@@ -3878,9 +3866,11 @@ async function runRecap(
   process.env.DISCORD_BOT_TOKEN = 'test-token';
   globalThis.fetch = (async (_url: unknown, init: { body?: string } = {}) => {
     h.posted.push(JSON.parse(init.body ?? '{}'));
+    if (first === 'dropped') throw new Error('socket hang up');
+    const status = h.posted.length === 1 ? first : 200;
     return {
-      ok: true,
-      status: 200,
+      ok: status === 200,
+      status,
       json: async () => ({ id: 'message-1' }),
       text: async () => '',
     };
@@ -3938,25 +3928,48 @@ test('UTV2-1815 grading still publishes a recap for a real stake (negative contr
     1,
     `expected one recap post, warnings: ${JSON.stringify(warnings)}`,
   );
-  const body = posted[0] as { embeds: unknown[] };
-  assert.equal(body.embeds.length, 1);
+  assert.equal(noticeText(posted), '✅ **WIN** +2 units · Over 24.5 points');
 });
 
-test('WORK-2026100301 settled presentation omits an unknown capper without changing delivery', async () => {
-  const { posted, warnings } = await runRecap(2);
-  assert.equal(
-    posted.length,
-    1,
-    `existing delivery remains available: ${JSON.stringify(warnings)}`,
-  );
-  const body = posted[0] as {
-    embeds: Array<{
-      fields: Array<{ name: string; value: string }>;
-      footer: { text: string };
-    }>;
-  };
-  assert.ok(!body.embeds[0]?.fields.some((field) => field.name === 'Capper'));
-  assert.equal(body.embeds[0]?.footer.text, 'Unit Talk');
+const PICK_POST = '1588029971996352746';
+/** The pick's own post, as the delivery receipt records it. */
+const withPickPost = (h: ReturnType<typeof recapHarness>, externalId: string | null = PICK_POST) => {
+  h.repositories.receipts = {
+    findLatestByOutboxId: async () => ({
+      channel: '123456789012345678',
+      external_id: externalId,
+      payload: { channelId: '123456789012345678' },
+    }),
+  } as never;
+};
+
+test('a result is one line of text, as a reply under the post of its pick, and pings nobody', async () => {
+  const { posted } = await runRecap(2, withPickPost);
+  assert.deepEqual(posted, [
+    {
+      content: '✅ **WIN** +2 units · Over 24.5 points',
+      message_reference: { message_id: PICK_POST, fail_if_not_exists: false },
+      allowed_mentions: { parse: [], replied_user: false },
+    },
+  ]);
+});
+
+test('without a real Discord post to reply to, the result goes out on its own', async () => {
+  for (const id of [null, '', 'discord-dry:outbox-1']) {
+    const { posted } = await runRecap(2, (h) => withPickPost(h, id));
+    assert.equal(posted.length, 1);
+    assert.ok(!('message_reference' in (posted[0] as object)), String(id));
+  }
+});
+
+test('a refused reply is posted once more without the link, and nothing uncertain is sent again', async () => {
+  for (const [status, sends] of [[400, 2], [403, 2], [404, 2], [429, 1], [500, 1], [200, 1]] as const) {
+    const { posted } = await runRecap(2, withPickPost, status);
+    assert.equal(posted.length, sends, String(status));
+    if (sends === 2) assert.ok(!('message_reference' in (posted[1] as object)), String(status));
+  }
+  const { posted } = await runRecap(2, withPickPost, 'dropped').catch(() => ({ posted: [1] as unknown[] }));
+  assert.equal(posted.length, 1, 'a dropped request may have arrived');
 });
 
 // ---------------------------------------------------------------------------
@@ -6852,19 +6865,8 @@ test('WORK-2026121529: a failed closing-line lookup does not block the result', 
   assert.equal(typeof payload?.profitLossUnits, 'number');
 });
 
-function noticeFields(posted: unknown[]) {
-  const embed = (
-    posted[0] as {
-      embeds: Array<{
-        title: string;
-        fields: Array<{ name: string; value: string }>;
-      }>;
-    }
-  ).embeds[0]!;
-  return {
-    title: embed.title,
-    ...Object.fromEntries(embed.fields.map((field) => [field.name, field.value])),
-  } as Record<string, string>;
+function noticeText(posted: unknown[]) {
+  return (posted[0] as { content: string }).content;
 }
 
 test('a voided pick gets a notice with no units won or lost', async () => {
@@ -6872,9 +6874,7 @@ test('a voided pick gets a notice with no units won or lost', async () => {
     const { posted } = await runRecap(2, (h) => {
       h.settlementRecord.result = result;
     });
-    const notice = noticeFields(posted);
-    assert.equal(notice['title'], 'Void · Over 24.5');
-    assert.equal(notice['P/L'], '0.0u');
+    assert.equal(noticeText(posted), '⚪ **VOID** 0 units · Over 24.5 points');
   }
 });
 
@@ -6886,11 +6886,7 @@ test('a corrected result is labelled a correction, with the old and the new resu
       listByPick: async () => [{ id: 'settlement-old', status: 'settled', result: 'win' }],
     } as never;
   });
-  const notice = noticeFields(posted);
-  assert.equal(notice['title'], 'Correction · Over 24.5');
-  assert.equal(notice['Previous result'], 'Win');
-  assert.equal(notice['Corrected result'], 'Loss');
-  assert.equal(notice['P/L'], '-2.0u');
+  assert.equal(noticeText(posted), '✏️ **CORRECTION** Posted as WIN, now ❌ **LOSS** -2 units · Over 24.5 points');
 });
 
 test('the first result after a manual review is a plain result, not a correction', async () => {
@@ -6913,10 +6909,7 @@ test('a correction is still labelled when the old result cannot be read', async 
       },
     } as never;
   });
-  const notice = noticeFields(posted);
-  assert.equal(notice['title'], 'Correction · Over 24.5');
-  assert.equal(notice['Previous result'], undefined);
-  assert.equal(notice['Corrected result'], 'Win');
+  assert.equal(noticeText(posted), '✏️ **CORRECTION** Now ✅ **WIN** +2 units · Over 24.5 points');
   assert.ok(warnings.some((warning) => warning.includes('could not be read')));
 });
 
