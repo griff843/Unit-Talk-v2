@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,9 @@ export interface ParlayPanelProps {
 interface BetSlipPanelProps {
   artwork?: ParticipantArtworkProps;
   submissionBlocked?: boolean;
+  /** The chosen game's listed start has passed. */
+  started?: boolean;
+  sportsbookName?: string | undefined;
   values: Partial<BetFormValues>;
   isSubmitting: boolean;
   onSubmit: () => void;
@@ -204,6 +208,8 @@ export function BetSlipPanel({
   isSubmitting,
   onSubmit,
   submissionBlocked = false,
+  started = false,
+  sportsbookName,
   legs = [],
   onRemoveLeg,
   onMoveLeg,
@@ -229,22 +235,49 @@ export function BetSlipPanel({
     odds: 'Odds', units: 'Units', capperConviction: 'Conviction',
     team: 'Team', playerName: 'Player', statType: 'Stat', line: 'Line',
     direction: 'Over or under', gameDate: 'Date', capper: 'Capper',
+    trackOnly: 'Official or Track Only',
   };
   const goodDownTo = validation.success ? resolveGoodDownTo(validation.data) : null;
   const remaining = validation.success ? [] : [...new Set(validation.error.issues.map(
     issue => labels[String(issue.path[0])] ?? 'Selection',
   ))];
 
+  // On a phone the slip is a sheet behind the bar. It opens by itself when it has something to say.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => {
+    if (slipRefusal || legs.length > 0) setSheetOpen(true);
+  }, [slipRefusal, legs.length]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setSheetOpen(false); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [sheetOpen]);
+
+  const mode = values.trackOnly === undefined ? 'unset' : values.trackOnly ? 'track-only' : 'official';
+  const noun = parlay ? 'Parlay' : 'Pick';
+  const nextField = parlay ? (mode === 'unset' ? labels.trackOnly : null) : remaining[0] ?? null;
+  // The button says what pressing it does, so a pick is never sent as the wrong kind.
+  const needsLeg = Boolean(parlay) && legs.length < 2;
+  const submitLabel = needsLeg ? 'Add another leg' : nextField ? `Add: ${nextField}`
+    : mode === 'official' ? `Post Official ${noun}` : `Save as Track Only`;
+  const barPick = parlay
+    ? `${legs.length} ${legs.length === 1 ? 'leg' : 'legs'}${parlay.odds === null ? '' : ` at ${formatOdds(parlay.odds)}`}`
+    : selection || (values.sport ? marketLabel ?? (values.eventName ? 'Choose a market' : 'Choose a game') : 'Choose a sport to start');
+  const barTerms = [
+    !parlay && values.odds ? formatOdds(Number(values.odds)) : null,
+    values.units ? `${values.units}u` : null,
+    payout !== null && Number.isFinite(payout) ? `wins ${payout.toFixed(2)}u` : null,
+  ].filter(Boolean).join(' · ');
+
   return (
     <>
-      {/* Desktop sticky panel */}
-      <div className="flex flex-col lg:sticky lg:top-6 h-fit">
+      {sheetOpen && <button type="button" className="slip-scrim lg:hidden" aria-label="Close slip" onClick={() => setSheetOpen(false)} />}
+      <div id="slip-sheet" className="slip-sheet lg:sticky lg:top-6 h-fit" data-open={sheetOpen}>
         <div className="bet-slip-panel rounded-2xl p-5 space-y-4">
           {/* Header */}
           <div className="slip-heading">
-            <div className="slip-eyebrow"><span>YOUR BET SLIP</span><span aria-hidden="true">↗</span></div>
-            <h2>The final read<span>.</span></h2>
-            <p className="slip-subtitle">A second look before you lock it in.</p>
+            <h2>Your slip</h2>
             {values.capper && (
               <p className="text-sm font-semibold text-foreground">{values.capper}</p>
             )}
@@ -286,7 +319,7 @@ export function BetSlipPanel({
               {values.eventName && <LineItem label="Game" value={values.eventName} />}
               {selection && <LineItem label="Pick" value={selection} />}
               {manualPlayerName && <LineItem label="Player" value={`${manualPlayerName} (manually entered, unverified)`} />}
-              {values.sportsbook && <LineItem label="Book" value={values.sportsbook} />}
+              {values.sportsbook && <LineItem label="Book" value={sportsbookName ?? values.sportsbook} />}
               {values.odds && <LineItem label="Odds" value={Number(values.odds) > 0 ? `+${Number(values.odds)}` : Number(values.odds)} />}
               {goodDownTo && validation.success && <LineItem label="Good down to" value={formatGoodDownTo(goodDownTo, validation.data.marketType)} />}
               {values.units && <LineItem label="Units" value={`${values.units}u`} />}
@@ -330,14 +363,15 @@ export function BetSlipPanel({
 
           {/* UTV2-1925: this is pre-submission, so it describes the REQUEST. The
               outcome is the server's to determine and is stated on the receipt. */}
-          <p className="track-only-pill rounded-lg px-3 py-2.5 text-xs leading-relaxed">{values.trackOnly ? 'Track Only — this pick will be saved to your record and never delivered to members.' : 'Delivery requested. Permission is checked when you submit; your receipt confirms the outcome.'}</p>
+          <p className="slip-mode" data-mode={mode}>{mode === 'unset' ? 'Choose Official pick or Track Only.' : mode === 'track-only' ? 'Track Only: saved to your record, never posted.' : 'Official pick: posts to members if you have permission. The receipt confirms it.'}</p>
 
           <Button
             data-testid="smart-form-submit-button"
             type="submit"
             onClick={onSubmit}
             disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
-            className="hidden lg:flex w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold py-5"
+            data-mode={nextField || needsLeg ? 'unset' : mode}
+            className="submit-button hidden lg:flex w-full"
           >
             {isSubmitting ? (
               <>
@@ -345,63 +379,37 @@ export function BetSlipPanel({
                 Submitting…
               </>
             ) : (
-              <span className="submit-label">{parlay ? 'Submit Parlay' : 'Submit Pick'} <span aria-hidden="true">↗</span></span>
+              submitLabel
             )}
           </Button>
         </div>
       </div>
 
-      {/* Mobile sticky bottom bar */}
-      <div
-        className={cn(
-          'lg:hidden fixed bottom-0 left-0 right-0 z-50',
-          'mobile-slip-bar border-t border-border bg-card/95 backdrop-blur-sm px-4 py-3',
-        )}
-      >
-        <div className="flex items-center justify-between gap-4 max-w-lg mx-auto">
-          <div className="min-w-0">
-            <p className="mb-1 text-[10px] uppercase tracking-widest text-primary">{values.trackOnly ? 'Track Only' : 'Delivery requested'}</p>
-            {legs.length > 0 && (
-              <p className="text-xs font-medium text-foreground truncate">
-                {legs.length === 1 ? '1 leg on slip' : `${legs.length} legs on slip`}
-              </p>
-            )}
-            {hasMinimum ? (
-              <>
-                <p className="text-xs font-medium text-foreground truncate">
-                  {values.sport} · {marketLabel}
-                </p>
-                {selection && (
-                  <p className="text-xs text-muted-foreground truncate">{selection}</p>
-                )}
-                {hasMinimum && (
-                  <p className="text-xs text-muted-foreground truncate">
-                    Conviction {values.capperConviction ? `${values.capperConviction}/10` : 'not selected'}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {parlay
-                  ? parlay.odds === null ? 'Not ready to send' : `Parlay ${formatOdds(parlay.odds)} · ${parlay.units}u`
-                  : values.sport ? 'Choose your market' : 'Choose a sport to start'}
-              </p>
-            )}
-          </div>
-          {payout !== null && (
-            <p className="text-xs font-bold text-primary shrink-0">+{payout.toFixed(2)}u</p>
-          )}
-          <Button
-            data-testid="smart-form-submit-button"
-            type="submit"
-            onClick={onSubmit}
-            disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
-            size="sm"
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shrink-0"
-          >
-            {isSubmitting ? <Spinner className="h-4 w-4" /> : 'Submit'}
-          </Button>
-        </div>
+      {/* Phone: the pick so far, and the button that sends it, always in reach. */}
+      <div className="mobile-slip-bar lg:hidden">
+        <button
+          type="button"
+          className="slip-peek"
+          aria-expanded={sheetOpen}
+          aria-controls="slip-sheet"
+          onClick={() => setSheetOpen((open) => !open)}
+        >
+          <span>
+            <strong>{barPick}</strong>
+            <small>{started && <em>Game started. </em>}{barTerms || 'See your slip'}</small>
+          </span>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 11.5 9 6.5l5 5" /></svg>
+        </button>
+        <Button
+          data-testid="smart-form-submit-button"
+          type="submit"
+          onClick={() => { setSheetOpen(false); onSubmit(); }}
+          disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
+          data-mode={nextField || needsLeg ? 'unset' : mode}
+          className="submit-button w-full"
+        >
+          {isSubmitting ? <><Spinner className="mr-2 h-4 w-4" />Sending…</> : submitLabel}
+        </Button>
       </div>
     </>
   );

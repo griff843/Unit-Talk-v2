@@ -41,6 +41,9 @@ import {
   formatObservedAt,
   easternDateIso,
   describeInvalidFields,
+  describeStartedGame,
+  distributionModeFor,
+  findPlayerSide,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
   getStatTypesForSport,
@@ -140,6 +143,8 @@ const DEFAULT_OPERATOR_SPORTSBOOK_ID = 'fanatics';
 const PRIMARY_SPORTSBOOKS = ['fanatics', 'fanduel', 'draftkings', 'bet365', 'betmgm', 'pinnacle', 'bovada'] as const;
 const CONVICTION_PRESETS = [6, 7, 8, 9, 10] as const;
 const SPORTSBOOK_SESSION_KEY = 'ut_last_sportsbook';
+/** Remembers on this device whether the capper last browsed games or typed them in. */
+const ENTRY_MODE_KEY = 'ut_entry_mode';
 const CAPPER_SESSION_KEY = 'ut_last_capper';
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'Soccer']);
 
@@ -392,6 +397,50 @@ function normalizeConvictionValue(value: string) {
   }
 
   return clampNumber(Math.round(parsed), 1, 10);
+}
+
+function readEntryMode(): BrowseMode {
+  try {
+    return localStorage.getItem(ENTRY_MODE_KEY) === 'manual' ? 'manual' : 'live-offer';
+  } catch {
+    return 'live-offer';
+  }
+}
+
+function shiftDate(isoDate: string, days: number) {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Over and under as two buttons, one tap each. */
+function DirectionField({ form }: { form: UseFormReturn<BetFormValues> }) {
+  return (
+    <FormField
+      control={form.control}
+      name="direction"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>Over / Under</FormLabel>
+          <div role="group" aria-label="Over / Under" className="choice-row">
+            {(['over', 'under'] as const).map((side, index) => (
+              <button
+                key={side}
+                ref={index === 0 ? field.ref : undefined}
+                type="button"
+                className="choice"
+                aria-pressed={field.value === side}
+                onClick={() => field.onChange(side)}
+              >
+                {side === 'over' ? 'Over' : 'Under'}
+              </button>
+            ))}
+          </div>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
 }
 
 function matchupTeamKey(team: MatchupBrowseResult['teams'][number]) {
@@ -888,7 +937,7 @@ export function BetForm({
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [referenceAvailability, setReferenceAvailability] = useState<ReferenceDataAvailability | null>(null);
   const [referenceAvailabilityError, setReferenceAvailabilityError] = useState<string | null>(null);
-  const [browseMode, setBrowseMode] = useState<BrowseMode>('manual');
+  const [browseMode, setBrowseMode] = useState<BrowseMode>(readEntryMode);
   const [liveEntryMode, setLiveEntryMode] = useState<LiveEntryMode>('browse');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successResult, setSuccessResult] = useState<SubmitPickResult | null>(null);
@@ -906,7 +955,9 @@ export function BetForm({
   // capper has left is dropped.
   const [offerRecheckNotice, setOfferRecheckNotice] = useState<string | null>(null);
   const offerRecheckRef = useRef(0);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [, setOfferAgeTick] = useState(0);
+  const [fallbackStart, setFallbackStart] = useState<string | null>(null);
   const submissionGuardRef = useRef<ReturnType<typeof createSessionSubmissionGuard> | null>(null);
   if (submissionGuardRef.current === null) {
     submissionGuardRef.current = createSessionSubmissionGuard();
@@ -927,6 +978,7 @@ export function BetForm({
   const [manualPlayerCandidates, setManualPlayerCandidates] = useState<ManualPlayerCandidate[] | null>(null);
   // The candidates the operator ruled out, sent once with the next submission and then cleared.
   const manualPlayerConfirmationRef = useRef<ManualPlayerCandidate[] | null>(null);
+  const [submittedStartedNotice, setSubmittedStartedNotice] = useState<string | null>(null);
   const [submittedRejectedCandidateCount, setSubmittedRejectedCandidateCount] = useState(0);
   const [selectedOffer, setSelectedOffer] = useState<SelectedOfferState | null>(null);
   const selectedOfferRef = useRef(selectedOffer);
@@ -966,7 +1018,7 @@ export function BetForm({
       goodDownToOdds: undefined,
       line: undefined,
       gameDate: easternDateIso(new Date()),
-      trackOnly: true,
+      trackOnly: undefined,
     },
   });
 
@@ -999,7 +1051,7 @@ export function BetForm({
   );
 
   function handleAddLeg() {
-    const result = addLeg(slipLegs, form.getValues(), buildLegPayload, () => crypto.randomUUID());
+    const result = addLeg(slipLegs, { ...form.getValues(), trackOnly: form.getValues('trackOnly') ?? true }, buildLegPayload, () => crypto.randomUUID());
     if (!result.ok) {
       // `result.legs` is the unchanged list: a refusal never discards the legs
       // the operator has already committed.
@@ -1025,6 +1077,21 @@ export function BetForm({
 
   const selectedSport = watchedValues.sport;
   const isTeamSport = TEAM_SPORTS.has(selectedSport);
+  const startedNotice = describeStartedGame(
+    identityMode === 'structured-fallback'
+      ? fallbackStart
+      : matchups.find((matchup) => matchup.eventId === selectedMatchupId)?.startTime,
+    Date.now(),
+  );
+  // Every sport on the ticket must be open for official picks. Unknown means the API decides.
+  const ticketSports = slipLegs.length > 0 ? slipLegs.map((leg) => leg.values.sport) : selectedSport ? [selectedSport] : [];
+  const closedSport = catalog?.officialPickSports
+    ? ticketSports.find((sport) => !catalog.officialPickSports?.includes(sport.toUpperCase())) ?? null
+    : null;
+  // The choice is never carried to another sport: it is made for the pick in front of the capper.
+  useEffect(() => {
+    form.setValue('trackOnly', closedSport ? true : undefined as never);
+  }, [closedSport, form, selectedSport]);
   const onePersonSides = hasOnePersonSides(selectedSport);
   // Fighters are searched only once the catalog has some. Until then the event is typed by hand.
   const searchesSides = isTeamSport || (onePersonSides && referenceAvailability?.playersAvailable === true);
@@ -1132,6 +1199,12 @@ export function BetForm({
     () => Array.from(new Set([...availableMarketTypes, ...availableOfferFamilies])),
     [availableMarketTypes, availableOfferFamilies],
   );
+  const matchupTeams = useMemo(
+    () => [...(selectedMatchup?.teams ?? [])].sort(
+      (left, right) => roleSortOrder(left.role) - roleSortOrder(right.role),
+    ),
+    [selectedMatchup],
+  );
   const groupedPlayers = useMemo(() => {
     if (!eventBrowse) {
       return [] as Array<{
@@ -1147,7 +1220,7 @@ export function BetForm({
     const groups = new Map<string, typeof playerParticipants>();
 
     for (const player of playerParticipants) {
-      const teamName = player.teamName ?? 'Unassigned';
+      const teamName = player.teamName ?? findPlayerSide(player.teamId, matchupTeams)?.displayName ?? 'Team not listed';
       const existing = groups.get(teamName) ?? [];
       existing.push(player);
       groups.set(teamName, existing);
@@ -1156,7 +1229,7 @@ export function BetForm({
     return Array.from(groups.entries())
       .map(([teamName, players]) => ({ teamName, players }))
       .sort((left, right) => left.teamName.localeCompare(right.teamName));
-  }, [eventBrowse, selectedTeamId]);
+  }, [eventBrowse, matchupTeams, selectedTeamId]);
   const marketScopedOffers = useMemo(() => {
     if (!eventBrowse || !selectedMarketType) {
       return [] as EventOfferBrowseResult[];
@@ -1214,12 +1287,6 @@ export function BetForm({
     Boolean(selectedMarketType) &&
     marketScopedOffers.length > 0 &&
     filteredOffers.length === 0;
-  const matchupTeams = useMemo(
-    () => [...(selectedMatchup?.teams ?? [])].sort(
-      (left, right) => roleSortOrder(left.role) - roleSortOrder(right.role),
-    ),
-    [selectedMatchup],
-  );
   const matchupAwayTeam = matchupTeams.find((team) => team.role === 'away');
   const matchupHomeTeam = matchupTeams.find((team) => team.role === 'home');
   // A player can be chosen before a price is, and only the price sets the team field.
@@ -1228,7 +1295,7 @@ export function BetForm({
       (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId))
     : undefined;
   const slipPlayerTeam = slipPlayer?.teamId
-    ? matchupTeams.find((team) => matchupTeamKey(team) === slipPlayer.teamId)
+    ? findPlayerSide(slipPlayer.teamId, matchupTeams) ?? undefined
     : undefined;
   const moneylineOfferMap = useMemo(() => {
     const offers = new Map<string, EventOfferBrowseResult>();
@@ -1329,8 +1396,10 @@ export function BetForm({
     filteredOffers.length === 0;
   const shouldRenderPickDetailsSection =
     browseMode === 'manual' ||
-    !selectedMatchup ||
-    (shouldShowManualFallback && !hasInlineGuidedMarket);
+    // Listed games come first. Building a matchup by hand is for when the game is not among them.
+    (!selectedMatchup && (liveEntryMode === 'search' || (!isLoadingMatchups && matchups.length === 0))) ||
+    // With the game's markets on screen, there is nothing to type until one is chosen.
+    (Boolean(selectedMatchup) && shouldShowManualFallback && !hasInlineGuidedMarket && !(eventBrowse && !selectedMarketType));
 
   useEffect(() => {
     getCatalog()
@@ -1515,11 +1584,29 @@ export function BetForm({
   }, [browseMode, browseSearchQuery, selectedSport, watchedValues.gameDate]);
 
   // A form left open must not keep showing an old price as recent.
+  // Nor must a game that starts while the form is open look like one that hasn't.
   useEffect(() => {
-    if (!eventBrowse) return;
     const interval = window.setInterval(() => setOfferAgeTick((tick) => tick + 1), 30_000);
     return () => window.clearInterval(interval);
-  }, [eventBrowse]);
+  }, []);
+
+  // A matchup built from two teams carries no start time, so look for the listed game. This only
+  // informs the capper: a failed or empty answer changes nothing.
+  useEffect(() => {
+    setFallbackStart(null);
+    if (identityMode !== 'structured-fallback' || !selectedSport || !watchedValues.gameDate || !awayParticipantId || !homeParticipantId) {
+      return;
+    }
+    let active = true;
+    getMatchups(selectedSport, watchedValues.gameDate)
+      .then((results) => {
+        const game = results.find((matchup) =>
+          teamMatchesMatchup(matchup, awayParticipantId) && teamMatchesMatchup(matchup, homeParticipantId));
+        if (active) setFallbackStart(game?.startTime ?? null);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [awayParticipantId, homeParticipantId, identityMode, selectedSport, watchedValues.gameDate]);
 
   useEffect(() => {
     offerRecheckRef.current += 1;
@@ -1633,6 +1720,7 @@ export function BetForm({
     const home = matchup.teams.find((team) => team.role === 'home') ?? null;
     upsertMatchup(matchup);
     setSelectedMatchupId(matchup.eventId);
+    setSetupOpen(false);
     setEventBrowse((current) => (current?.eventId === matchup.eventId ? current : null));
     setSelectedOffer(null);
     setSelectedOfferParticipantId(null);
@@ -1738,8 +1826,9 @@ export function BetForm({
         shouldTouch: true,
         shouldValidate: true,
       });
-      if (result.teamName) {
-        form.setValue('team', result.teamName, {
+      const teamName = result.teamName ?? findPlayerSide(result.teamId, result.matchup.teams)?.displayName;
+      if (teamName) {
+        form.setValue('team', teamName, {
           shouldDirty: true,
           shouldTouch: true,
           shouldValidate: true,
@@ -1838,8 +1927,9 @@ export function BetForm({
       shouldTouch: true,
       shouldValidate: true,
     });
-    if (browseResult.teamName) {
-      form.setValue('team', browseResult.teamName, {
+    const teamName = browseResult.teamName ?? findPlayerSide(browseResult.teamId, browseResult.matchup.teams)?.displayName;
+    if (teamName) {
+      form.setValue('team', teamName, {
         shouldDirty: true,
         shouldTouch: true,
         shouldValidate: true,
@@ -1964,6 +2054,10 @@ export function BetForm({
 
     setOfferRecheckNotice(null);
     setSelectedOffer({ offer, side });
+    // On a phone the rest of the pick is below the prices.
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      window.setTimeout(() => document.getElementById('pick-review')?.scrollIntoView({ block: 'start', behavior: 'instant' }), 60);
+    }
     if (selectedMarketType !== derivedMarketType) {
       setSuspendMarketReset(true);
     }
@@ -1998,9 +2092,7 @@ export function BetForm({
         participant.participantType === 'player' &&
         (participant.participantId === offer.participantId || participant.canonicalId === offer.participantId)
       )) ?? null;
-      const playerTeam = playerParticipant?.teamId
-        ? matchupTeams.find((team) => matchupTeamKey(team) === playerParticipant.teamId)
-        : null;
+      const playerTeam = findPlayerSide(playerParticipant?.teamId, matchupTeams);
       form.setValue('playerName', offer.participantName ?? '', {
         shouldDirty: true,
         shouldTouch: true,
@@ -2022,7 +2114,7 @@ export function BetForm({
         shouldValidate: true,
       });
       setSelectedPlayerId(playerParticipant?.canonicalId ?? offer.participantId);
-      setSelectedTeamId(playerParticipant?.teamId ?? null);
+      setSelectedTeamId(playerTeam ? matchupTeamKey(playerTeam) : playerParticipant?.teamId ?? null);
       setSelectedOfferParticipantId(offer.participantId);
       return;
     }
@@ -2101,7 +2193,7 @@ export function BetForm({
       return participantKey === currentPlayerKey || canonicalKey === currentPlayerKey;
     });
 
-    if (selectedParticipant && selectedParticipant.teamId === teamKey) {
+    if (selectedParticipant && (!selectedParticipant.teamId || findPlayerSide(selectedParticipant.teamId, [team]))) {
       return;
     }
 
@@ -2375,6 +2467,10 @@ export function BetForm({
       return { title: 'Invalid matchup', description: 'Event sides must be different.' };
     }
 
+    if (selectedMarketType === 'player-prop' && isTeamSport && !values.team?.trim()) {
+      return { title: 'Choose the player’s team', description: `We couldn’t tell which team ${values.playerName?.trim() || 'this player'} is on. Tap the team, then send the pick.` };
+    }
+
     // UTV2-1786: refuse the payload shapes the API's Smart Form contract
     // rejects, before submitting rather than after a 400. Each rule is stated
     // once, in `evaluateSubmissionGuards`, next to the server rule it mirrors.
@@ -2391,7 +2487,7 @@ export function BetForm({
       isPlayerProp: selectedMarketType === 'player-prop',
       manualPlayerRequested,
       playerSearchResolution,
-      distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
+      distributionMode: distributionModeFor(values.trackOnly),
     });
   }
 
@@ -2422,7 +2518,7 @@ export function BetForm({
           ? ['sportsbook']
           : [],
       selectedOffer: selectedOffer ? buildOfferQuote(selectedOffer.offer, selectedOffer.side) : null,
-      distributionMode: values.trackOnly ? 'track-only' : 'delivery-eligible',
+      distributionMode: distributionModeFor(values.trackOnly),
       participantResolution: buildParticipantResolution(values),
       playerProvenance: manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null,
     });
@@ -2474,6 +2570,11 @@ export function BetForm({
       toast({ title: 'Parlay not submitted', description: slipProblem ?? '', variant: 'destructive' });
       return;
     }
+    if (form.getValues('trackOnly') === undefined) {
+      onInvalid({ trackOnly: { type: 'required', message: 'Choose Official pick or Track Only' } });
+      form.setError('trackOnly', { type: 'required', message: 'Choose Official pick or Track Only' });
+      return;
+    }
     if (!beginSubmission()) return;
     try {
       const { units, trackOnly, capper } = form.getValues();
@@ -2509,6 +2610,7 @@ export function BetForm({
       const result = await submitPick(payload);
       dismiss();
       setSubmittedValues(submissionValues);
+      setSubmittedStartedNotice(startedNotice);
       setSubmittedPlayerProvenance(manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null);
       setSubmittedRejectedCandidateCount(
         manualPlayerActive ? (manualPlayerConfirmationRef.current?.length ?? 0) : 0,
@@ -2532,6 +2634,25 @@ export function BetForm({
     }
   }
 
+  /** Another pick on the game just used: the game, date and book stay, the pick itself doesn't. */
+  function startSameGame() {
+    setSuccessResult(null);
+    setSubmittedValues(null);
+    setSelectedOffer(null);
+    setSelectedOfferParticipantId(null);
+    setSelectedPlayerId(null);
+    setSelectedTeamId(null);
+    setPlayerSearchResolution('idle');
+    setSubmittedPlayerProvenance(null);
+    const { sport, gameDate, sportsbook, eventName, awayParticipantName, homeParticipantName } = form.getValues();
+    form.reset({
+      sport, gameDate, sportsbook, eventName, awayParticipantName, homeParticipantName,
+      playerName: '', statType: '', team: '', units: 1,
+      capper: effectiveCapper?.capperId,
+      trackOnly: closedSport ? true : undefined,
+    });
+  }
+
   if (successResult && submittedParlay) {
     return (
       <main className="receipt-shell min-h-screen flex items-center justify-center p-6">
@@ -2543,7 +2664,7 @@ export function BetForm({
             setSubmittedParlay(null);
             setSlipLegs([]);
             form.setValue('units', 1.0);
-            form.setValue('trackOnly', true);
+            form.setValue('trackOnly', undefined as never);
             setSportsbookOdds(undefined);
           }}
         />
@@ -2556,7 +2677,10 @@ export function BetForm({
       <main className="receipt-shell min-h-screen flex items-center justify-center p-6">
         <SuccessReceipt
           result={successResult}
+          startedNotice={submittedStartedNotice}
+          onSameGame={selectedMatchup ? startSameGame : undefined}
           submittedValues={submittedValues}
+          sportsbookName={catalog?.sportsbooks.find((book) => book.id === submittedValues.sportsbook)?.name}
           playerProvenance={submittedPlayerProvenance}
           rejectedCandidateCount={submittedRejectedCandidateCount}
           onSubmitAnother={() => {
@@ -2577,8 +2701,8 @@ export function BetForm({
             setManualPlayerCandidates(null);
             setSubmittedRejectedCandidateCount(0);
             setSubmittedPlayerProvenance(null);
-            setIdentityMode('canonical');
-            setBrowseMode('manual');
+            setIdentityMode(searchesSides ? 'structured-fallback' : 'manual');
+            setBrowseMode(readEntryMode());
             setLiveEntryMode('browse');
             setBrowseSearchQuery('');
             setBrowseSearchResults([]);
@@ -2586,7 +2710,7 @@ export function BetForm({
             setHasSearchedBrowse(false);
             const savedBook = (() => { try { return sessionStorage.getItem(SPORTSBOOK_SESSION_KEY); } catch { return null; } })();
             form.reset({
-              sport: '',
+              sport: submittedValues.sport,
               eventName: '',
               awayParticipantName: '',
               homeParticipantName: '',
@@ -2595,7 +2719,7 @@ export function BetForm({
               team: '',
               sportsbook: savedBook ?? DEFAULT_OPERATOR_SPORTSBOOK_ID,
               capperConviction: undefined,
-              gameDate: easternDateIso(new Date()),
+              gameDate: submittedValues.gameDate,
               units: 1.0,
               odds: undefined,
               goodDownToLine: undefined,
@@ -2603,7 +2727,7 @@ export function BetForm({
               line: undefined,
               direction: undefined,
               capper: effectiveCapper?.capperId,
-              trackOnly: true,
+              trackOnly: closedSport ? true : undefined,
             });
           }}
         />
@@ -2644,17 +2768,15 @@ export function BetForm({
     }
 
     return (
-      <section className="space-y-4">
+      <section className="offers-section space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Available games
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {searchesSides
-                ? `Choose an available ${isTeamSport ? 'game' : 'fight'}, or build your matchup with the ${sideNoun} fields below.`
-                : 'Choose an available event, or enter the event and competitors below.'}
-            </p>
+            <h2>{selectedMatchup ? formatMatchup(selectedMatchup) : 'Games'}</h2>
+            {selectedMatchup && (
+              <p className="text-sm text-muted-foreground">
+                {formatTimestampLabel(selectedMatchup.startTime ?? selectedMatchup.eventDate)}
+              </p>
+            )}
           </div>
           <div
             data-testid="offer-status"
@@ -2669,34 +2791,26 @@ export function BetForm({
           </div>
         </div>
 
-        <div className="entry-mode inline-flex rounded-full border border-border bg-background p-1">
+        {!selectedMatchup ? (
+        <div className="entry-mode">
           <button
             type="button"
-            className={cn(
-              'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-              liveEntryMode === 'browse'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
+            aria-pressed={liveEntryMode === 'browse'}
             onClick={() => setLiveEntryMode('browse')}
           >
             Browse slate
           </button>
           <button
             type="button"
-            className={cn(
-              'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-              liveEntryMode === 'search'
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
+            aria-pressed={liveEntryMode === 'search'}
             onClick={() => setLiveEntryMode('search')}
           >
             Search
           </button>
         </div>
+        ) : null}
 
-        {liveEntryMode === 'search' ? (
+        {liveEntryMode === 'search' && !selectedMatchup ? (
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
             <div className="space-y-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -2724,7 +2838,7 @@ export function BetForm({
               </div>
             ) : null}
             {browseSearchResults.length > 0 ? (
-              <div className="grid max-h-80 gap-2 overflow-y-auto pr-1">
+              <div className="grid gap-2">
                 {browseSearchResults.map((result) => {
                   const isSelected = result.matchup.eventId === selectedMatchupId;
                   const isLive = isLiveGame(result.matchup);
@@ -2783,7 +2897,7 @@ export function BetForm({
           </div>
         ) : null}
         {liveEntryMode === 'browse' && matchups.length > 0 && !selectedMatchup ? (
-          <div className="grid max-h-80 gap-2 overflow-y-auto pr-1">
+          <div className="grid gap-2">
             {matchups.map((matchup) => {
               const isSelected = matchup.eventId === selectedMatchupId;
               const isLive = isLiveGame(matchup);
@@ -2803,7 +2917,7 @@ export function BetForm({
                     <div>
                       <p className="font-medium text-foreground">{formatMatchup(matchup)}</p>
                       <p className="text-xs text-muted-foreground">
-                        {formatTimestampLabel(matchup.startTime ?? matchup.eventDate)} · {matchup.status}
+                        {formatTimestampLabel(matchup.startTime ?? matchup.eventDate)}
                         {isLive ? (
                           <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
                             LIVE
@@ -2824,30 +2938,17 @@ export function BetForm({
         ) : null}
 
         {selectedMatchup ? (
-          <div className="rounded-xl border border-border bg-card p-4 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold text-foreground">{formatMatchup(selectedMatchup)}</p>
-                <p className="text-xs text-muted-foreground">
-                  {formatTimestampLabel(selectedMatchup.startTime ?? selectedMatchup.eventDate)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {isLoadingEventBrowse ? (
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Spinner className="h-3 w-3" />
-                    Loading offers…
-                  </span>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearSelectedMatchup}
-                >
-                  Change game
-                </Button>
-              </div>
+          <div className="chosen-game space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <Button type="button" variant="outline" onClick={clearSelectedMatchup}>
+                Change game
+              </Button>
+              {isLoadingEventBrowse ? (
+                <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <Spinner className="h-3 w-3" />
+                  Loading offers…
+                </span>
+              ) : null}
             </div>
 
             {eventBrowseError ? <p className="text-sm text-destructive">{eventBrowseError}</p> : null}
@@ -2870,9 +2971,7 @@ export function BetForm({
             {eventBrowse ? (
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Market Family
-                  </p>
+                  <p className="sr-only">Market family</p>
                   {eventBrowse.offers.length === 0 ? (
                     <p className="rounded-lg border border-dashed border-border bg-background/60 px-4 py-3 text-sm text-muted-foreground">
                       No live odds available — enter manually
@@ -2892,10 +2991,10 @@ export function BetForm({
 
                 {selectedMarketType === 'player-prop' ? (
                   <div className="space-y-3">
-                    <div className="grid gap-3 md:grid-cols-3">
+                    <div className="prop-filters">
                       <div className="space-y-2">
                         <p className="text-sm font-medium leading-none">Team</p>
-                        <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="grid grid-cols-2 gap-2">
                           {matchupTeams.map((team) => {
                             const teamKey = matchupTeamKey(team);
                             const isSelected = selectedTeamId === teamKey;
@@ -2904,17 +3003,10 @@ export function BetForm({
                                 key={team.participantId}
                                 type="button"
                                 onClick={() => applyPlayerPropTeamSelection(team)}
-                                className={cn(
-                                  'rounded-xl border px-4 py-3 text-left transition-colors',
-                                  isSelected
-                                    ? 'border-primary bg-primary/10'
-                                    : 'border-border bg-background hover:border-primary/50',
-                                )}
+                                aria-pressed={isSelected}
+                                className="choice team-choice"
                               >
-                                <p className="font-semibold text-foreground">{team.displayName}</p>
-                                <p className="text-xs text-muted-foreground">
-                                  {isSelected ? 'Selected team' : 'Filter players to this team'}
-                                </p>
+                                {team.displayName}
                               </button>
                             );
                           })}
@@ -2963,11 +3055,12 @@ export function BetForm({
                         )}
                       />
                     </div>
+                    {filteredOffers.length === 0 ? (<>
                     <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       Player
                     </p>
                     {groupedPlayers.length > 0 ? (
-                      <div className="max-h-52 space-y-3 overflow-y-auto pr-1">
+                      <div className="space-y-3">
                         {groupedPlayers.map((group) => (
                           <div key={group.teamName} className="space-y-2">
                             <p className="text-xs text-muted-foreground">{group.teamName}</p>
@@ -3000,6 +3093,7 @@ export function BetForm({
                         Live player listings are unavailable for this game right now. Search by team or player name to finish the prop ticket manually.
                       </div>
                     )}
+                    </>) : null}
                   </div>
                 ) : null}
 
@@ -3054,9 +3148,6 @@ export function BetForm({
                       <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         {selectedMarketLabel ?? 'Spread'}
                       </p>
-                      <span className="text-xs text-muted-foreground">
-                        Tap the side to preload line and odds
-                      </span>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       {spreadOffers.map((offer) => {
@@ -3102,17 +3193,14 @@ export function BetForm({
                       <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         {selectedMarketLabel ?? 'Total'}
                       </p>
-                      <span className="text-xs text-muted-foreground">
-                        Tap over or under to preload the total
-                      </span>
                     </div>
                     <div className="space-y-2">
                       {totalOffers.map((offer) => (
                         <div
                           key={`${offer.marketTypeId ?? offer.providerMarketKey}:${offer.line ?? 'line'}`}
-                          className="rounded-xl border border-border bg-background px-4 py-4"
+                          className="price-row rounded-xl border border-border bg-background"
                         >
-                          <div className="mb-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center justify-between gap-3">
                             <div>
                               <p className="font-semibold text-foreground">{selectedMarketLabel ?? 'Game Total'}</p>
                               <p className="text-xs text-muted-foreground">
@@ -3124,7 +3212,7 @@ export function BetForm({
                               {offer.line != null ? String(offer.line) : 'Line pending'}
                             </span>
                           </div>
-                          <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="price-sides">
                             <Button
                               type="button"
                               variant={selectedOffer?.offer === offer && selectedOffer.side === 'over' ? 'default' : 'outline'}
@@ -3153,14 +3241,9 @@ export function BetForm({
                 {selectedMarketType === 'player-prop' && filteredOffers.length > 0 ? (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Player Prop Offers
-                      </p>
-                      <span className="text-xs text-muted-foreground">
-                        Tap over or under to preload the prop
-                      </span>
+                      <p className="text-sm font-medium text-muted-foreground">Player prop offers</p>
                     </div>
-                    <div className="max-h-[24rem] space-y-2 overflow-y-auto pr-1">
+                    <div className="space-y-2">
                       {filteredOffers.map((offer) => {
                         const statLabel =
                           inferStatTypeFromMarketTypeId(offer.marketTypeId, offer.marketDisplayName) ??
@@ -3176,9 +3259,9 @@ export function BetForm({
                               offer.participantId ?? 'participant',
                               offer.line ?? 'line',
                             ].join(':')}
-                            className="rounded-xl border border-border bg-background px-4 py-4"
+                            className="price-row rounded-xl border border-border bg-background"
                           >
-                            <div className="mb-3 flex items-center justify-between gap-3">
+                            <div className="flex items-center justify-between gap-3">
                               <div>
                                 <p className="font-semibold text-foreground">{participantLabel}</p>
                                 <p className="text-xs text-muted-foreground">
@@ -3193,7 +3276,7 @@ export function BetForm({
                                 {lineLabel}
                               </span>
                             </div>
-                            <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="price-sides">
                               <Button
                                 type="button"
                                 variant={selectedOffer?.offer === offer && selectedOffer.side === 'over' ? 'default' : 'outline'}
@@ -3222,14 +3305,10 @@ export function BetForm({
 
                 {selectedMarketType ? (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Offers
-                      </p>
+                    <div className="flex justify-end">
                       <Button
                         type="button"
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
                         disabled={isRefreshingOffers}
                         onClick={recheckOffers}
                       >
@@ -3702,27 +3781,7 @@ export function BetForm({
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <FormField
-              control={form.control}
-              name="direction"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Over / Under</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value ?? ''}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Over or Under" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="over">Over</SelectItem>
-                      <SelectItem value="under">Under</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <DirectionField form={form} />
             <FormField
               control={form.control}
               name="line"
@@ -4146,27 +4205,7 @@ export function BetForm({
                 )}
               />
               <div className="grid grid-cols-2 gap-3">
-                <FormField
-                  control={form.control}
-                  name="direction"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Over / Under</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value ?? ''}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Over or Under" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="over">Over</SelectItem>
-                          <SelectItem value="under">Under</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                <DirectionField form={form} />
                 <FormField
                   control={form.control}
                   name="line"
@@ -4375,27 +4414,7 @@ export function BetForm({
                     disabledOverride={structuredSideIds.size < 2}
                   />
                 )}
-                <FormField
-                  control={form.control}
-                  name="direction"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Over / Under</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value ?? ''}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Over or Under" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="over">Over</SelectItem>
-                          <SelectItem value="under">Under</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                <DirectionField form={form} />
               </div>
               <FormField
                 control={form.control}
@@ -4428,10 +4447,10 @@ export function BetForm({
   }
 
   return (
-    <main id="main-content" className="smart-form-shell min-h-screen px-4 pb-36 sm:px-6 lg:px-8 lg:pb-12">
+    <main id="main-content" className="smart-form-shell min-h-screen px-4 pb-40 sm:px-6 lg:px-8 lg:pb-12">
       <header className="smart-form-brand mx-auto flex max-w-7xl items-center justify-between gap-4">
         <BrandLogo />
-        <div className="workspace-status"><span className="workspace-edition">SMART FORM <span aria-hidden="true">/</span> PICK INTAKE</span><span className="track-only-pill rounded-full px-3 py-1.5 text-xs font-semibold"><span className="status-dot" aria-hidden="true" />{watchedValues.trackOnly ? 'Track Only requested' : 'Delivery eligible requested'}</span></div>
+        <h1 className="workspace-title">New pick</h1>
       </header>
       {missingQaIdentity && (
         <div role="note" data-testid="missing-qa-identity" className="qa-preview-note mx-auto max-w-7xl rounded-xl border border-border px-4 py-3 text-sm">
@@ -4441,54 +4460,39 @@ export function BetForm({
       )}
       <div className="workspace-layout mx-auto flex w-full max-w-7xl flex-col gap-8 lg:flex-row">
         <div className="entry-column w-full space-y-6">
-          <div className="workspace-intro">
-            <p className="eyebrow"><span aria-hidden="true" /> EVERY DETAIL. EVERY EDGE.</p>
-            <h1 className="text-3xl font-semibold tracking-tight text-foreground">Build your pick<span className="title-period">.</span></h1>
-            <p className="intro-description">Your read on the game. A clear record of the call.</p>
-            <nav className="workflow-nav" aria-label="Pick entry sections">
-              <a href="#pick-setup"><span>01</span> Setup</a>
-              {selectedSport && <>{shouldRenderPickDetailsSection && <a href="#pick-selection"><span>02</span> Selection</a>}<a href="#pick-review"><span>03</span> Review</a></>}
-            </nav>
-          </div>
-
           <Form {...form}>
             <form
               className="space-y-6"
               onSubmit={form.handleSubmit(onSubmit, onInvalid)}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
-                <div className="section-heading flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <h2 className="text-lg font-semibold text-foreground"><span className="step-number">01</span> Set the stage</h2><p className="section-description">Choose your sport, date, and book.</p>
-                  </div>
-                  <div className="entry-mode inline-flex rounded-full border border-border bg-background p-1">
+                <h2 className="sr-only">Game setup</h2>
+                {selectedMatchup && (
+                  <button
+                    type="button"
+                    className="setup-summary lg:hidden"
+                    aria-expanded={setupOpen}
+                    onClick={() => setSetupOpen((open) => !open)}
+                  >
+                    <span>{[selectedSport, watchedValues.gameDate === easternDateIso(new Date()) ? 'Today' : watchedValues.gameDate, selectedCatalogSportsbook?.name ?? watchedValues.sportsbook].filter(Boolean).join(' · ')}</span>
+                    <span>{setupOpen ? 'Done' : 'Change'}</span>
+                  </button>
+                )}
+                <div className={cn('setup-body', selectedMatchup && !setupOpen && 'setup-collapsed')}>
+                <div className="entry-mode" role="group" aria-label="How to enter the game">
+                  {([['live-offer', 'Browse offers'], ['manual', 'Manual entry']] as const).map(([mode, label]) => (
                     <button
+                      key={mode}
                       type="button"
-                      className={cn(
-                        'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-                        browseMode === 'manual'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                      onClick={() => setBrowseMode('manual')}
-                      aria-pressed={browseMode === 'manual'}
+                      aria-pressed={browseMode === mode}
+                      onClick={() => {
+                        setBrowseMode(mode);
+                        try { localStorage.setItem(ENTRY_MODE_KEY, mode); } catch { /* ignore */ }
+                      }}
                     >
-                      Manual entry
+                      {label}
                     </button>
-                    <button
-                      type="button"
-                      className={cn(
-                        'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-                        browseMode === 'live-offer'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                      onClick={() => setBrowseMode('live-offer')}
-                      aria-pressed={browseMode === 'live-offer'}
-                    >
-                      Browse offers
-                    </button>
-                  </div>
+                  ))}
                 </div>
 
                 <div className="setup-fields grid">
@@ -4499,7 +4503,7 @@ export function BetForm({
                       <FormItem className="sport-field">
                         <FormLabel>Sport</FormLabel>
                         <FormControl>
-                          <div data-testid="smart-form-sport-select" className="sport-grid grid grid-cols-3 gap-2">
+                          <div data-testid="smart-form-sport-select" className="sport-grid">
                             {catalog.sports.map((sport: SportDefinition) => {
                               const isSelected = field.value === sport.id;
                               return (
@@ -4532,15 +4536,26 @@ export function BetForm({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Date</FormLabel>
-                        <FormControl>
-                          <Input type="date" {...field} value={field.value ?? easternDateIso(new Date())} />
-                        </FormControl>
+                        <div className="date-row">
+                          {([['Today', 0], ['Tomorrow', 1]] as const).map(([label, days]) => {
+                            const date = shiftDate(easternDateIso(new Date()), days);
+                            return (
+                              <button key={label} type="button" className="choice" aria-pressed={field.value === date} onClick={() => field.onChange(date)}>
+                                {label}
+                              </button>
+                            );
+                          })}
+                          <FormControl>
+                            <Input type="date" {...field} value={field.value ?? easternDateIso(new Date())} />
+                          </FormControl>
+                        </div>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
 
                   <SportsbookPillField form={form} sportsbooks={catalog.sportsbooks} />
+                </div>
                 </div>
               </section>
 
@@ -4551,7 +4566,7 @@ export function BetForm({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="text-lg font-semibold text-foreground">
-                      <span className="step-number">02</span>{selectedMatchup ? 'Market and selection' : searchesSides ? 'Matchup and selection' : 'Event and selection'}
+                      {selectedMatchup ? 'Market and selection' : searchesSides ? 'Matchup and selection' : 'Event and selection'}
                     </h2>
                     <span className="text-xs text-muted-foreground">
                       {shouldShowManualFallback ? 'Manual entry' : 'Selected offer'}
@@ -4729,8 +4744,14 @@ export function BetForm({
                 </section>
               ) : null}
 
+              {startedNotice && (
+                <p role="status" data-testid="started-notice" className="started-notice">
+                  <strong>Already started.</strong> {startedNotice} Check that you can still get this price.
+                </p>
+              )}
+
               {selectedSport && <section id="pick-review" className="review-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
-                <h2 className="text-lg font-semibold text-foreground"><span className="step-number">03</span> Price your conviction</h2><p className="section-description">Set your odds, stake, and confidence in the pick.</p>
+                <h2 className="sr-only">Price, stake and conviction</h2>
                 <div className="grid gap-4 md:grid-cols-2">
                   <FormField
                     control={form.control}
@@ -4759,8 +4780,8 @@ export function BetForm({
                   />
 
                   {selectedMarketType ? (
-                    <fieldset className="space-y-3 rounded-xl border border-border bg-background/60 p-4 md:col-span-2">
-                      <legend className="px-1 text-sm font-semibold text-foreground">Good down to (optional)</legend>
+                    <details className="limit-field md:col-span-2" open={Boolean(form.formState.errors.goodDownToLine || form.formState.errors.goodDownToOdds) || undefined}>
+                      <summary>Good down to (optional)</summary>
                       <p className="text-xs leading-relaxed text-muted-foreground">
                         {getMarketTypeFamily(selectedMarketType) === 'moneyline'
                           ? 'The worst odds you would still take.'
@@ -4811,51 +4832,47 @@ export function BetForm({
                           )}
                         />
                       </div>
-                    </fieldset>
+                    </details>
                   ) : null}
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-3">
+                <div className="grid gap-4 md:grid-cols-2">
                   <FormField
                     control={form.control}
                     name="units"
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Units</FormLabel>
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
+                        <div className="units-field">
+                          <div className="units-step">
                             <button
                               type="button"
                               aria-label="Decrease units"
                               onClick={() => field.onChange(clampUnits(((field.value as number | undefined) ?? 1) - UNITS_STEP))}
-                              className="rounded-md border border-border px-3 py-1 text-sm font-bold leading-none hover:bg-muted"
+                              className="choice"
                             >
                               −
                             </button>
-                            <span className="min-w-[2.5rem] text-center text-sm font-semibold">
-                              {field.value ?? 1}
+                            <span className="units-value" aria-live="polite">
+                              {field.value ?? 1}u
                             </span>
                             <button
                               type="button"
                               aria-label="Increase units"
                               onClick={() => field.onChange(clampUnits(((field.value as number | undefined) ?? 1) + UNITS_STEP))}
-                              className="rounded-md border border-border px-3 py-1 text-sm font-bold leading-none hover:bg-muted"
+                              className="choice"
                             >
                               +
                             </button>
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="choice-row">
                             {UNITS_PRESETS.map((v) => (
                               <button
                                 key={v}
                                 type="button"
                                 onClick={() => field.onChange(v)}
-                                className={cn(
-                                  'rounded-md border px-2 py-0.5 text-xs font-semibold transition-colors',
-                                  field.value === v
-                                    ? 'border-primary bg-primary/10 text-primary'
-                                    : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
-                                )}
+                                className="choice"
+                                aria-pressed={field.value === v}
                               >
                                 {v}u
                               </button>
@@ -4873,18 +4890,14 @@ export function BetForm({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Conviction</FormLabel>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div role="group" aria-label="Conviction" className="choice-row">
                           {CONVICTION_PRESETS.map((v) => (
                             <button
                               key={v}
                               type="button"
                               onClick={() => field.onChange(v)}
-                              className={cn(
-                                'rounded-md border px-3 py-1 text-xs font-semibold transition-colors',
-                                field.value === v
-                                  ? 'border-primary bg-primary/10 text-primary'
-                                  : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
-                              )}
+                              className="choice"
+                              aria-pressed={field.value === v}
                             >
                               {v}
                             </button>
@@ -4900,51 +4913,30 @@ export function BetForm({
                     name="trackOnly"
                     render={({ field }) => (
                       <FormItem className="md:col-span-2">
-                        <fieldset className="space-y-3 rounded-xl border border-border bg-background/60 p-4">
-                          <legend className="px-1 text-sm font-semibold text-foreground">
-                            Delivery choice
-                          </legend>
-                          <p className="text-xs leading-relaxed text-muted-foreground">
-                            Keep this pick in your record, or request delivery to members.
-                          </p>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <label className={cn(
-                              'flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors',
-                              field.value ? 'border-primary bg-primary/10' : 'border-border hover:border-primary/50',
-                            )}>
-                              <input
-                                type="radio"
-                                name={field.name}
-                                value="track-only"
-                                checked={field.value === true}
-                                onChange={() => field.onChange(true)}
-                                onBlur={field.onBlur}
-                                ref={field.ref}
-                                className="mt-1"
-                              />
-                              <span>
-                                <span className="block text-sm font-semibold text-foreground">Track Only</span>
-                                <span className="block text-xs text-muted-foreground">Internal tracking; no delivery requested.</span>
-                              </span>
-                            </label>
-                            <label className={cn(
-                              'flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors',
-                              field.value === false ? 'border-primary bg-primary/10' : 'border-border hover:border-primary/50',
-                            )}>
-                              <input
-                                type="radio"
-                                name={field.name}
-                                value="delivery-eligible"
-                                checked={field.value === false}
-                                onChange={() => field.onChange(false)}
-                                onBlur={field.onBlur}
-                                className="mt-1"
-                              />
-                              <span>
-                                <span className="block text-sm font-semibold text-foreground">Request Official Pick Delivery</span>
-                                <span className="block text-xs text-muted-foreground">Subject to your permissions. Check the receipt for the delivery outcome.</span>
-                              </span>
-                            </label>
+                        <fieldset className="mode-field">
+                          <legend>Official or Track Only</legend>
+                          <div className="mode-options">
+                            {([
+                              { value: false, name: 'Official pick', detail: 'Posts to members' },
+                              { value: true, name: 'Track Only', detail: 'Your record only, never posted' },
+                            ] as const).map((option) => {
+                              const closed = option.value === false && closedSport !== null;
+                              return (
+                                <label key={option.name} data-mode={option.value ? 'track-only' : 'official'} data-closed={closed || undefined}>
+                                  <input
+                                    type="radio"
+                                    name={field.name}
+                                    value={option.value ? 'track-only' : 'delivery-eligible'}
+                                    checked={field.value === option.value}
+                                    disabled={closed}
+                                    onChange={() => { field.onChange(option.value); form.clearErrors('trackOnly'); }}
+                                    onBlur={field.onBlur}
+                                    ref={option.value ? field.ref : undefined}
+                                  />
+                                  <span><strong>{option.name}</strong><small>{closed ? `Not open for ${closedSport} yet` : option.detail}</small></span>
+                                </label>
+                              );
+                            })}
                           </div>
                         </fieldset>
                         <FormMessage />
@@ -4957,7 +4949,7 @@ export function BetForm({
                       <div>
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Capper</p>
                         <p className="text-sm font-medium text-foreground">{effectiveCapper.displayName}</p>
-                        <p className="text-xs text-muted-foreground">{effectiveCapper.capperId}</p>
+                        {effectiveCapper.capperId !== effectiveCapper.displayName && <p className="text-xs text-muted-foreground">{effectiveCapper.capperId}</p>}
                       </div>
                       <button
                         type="button"
@@ -4973,7 +4965,7 @@ export function BetForm({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+                <div className="add-leg">
                   <Button
                     type="button"
                     variant="outline"
@@ -4982,9 +4974,7 @@ export function BetForm({
                   >
                     Add leg to slip
                   </Button>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    For a parlay, add each leg. One price and one stake cover the whole slip.
-                  </p>
+                  <p className="text-xs text-muted-foreground">Building a parlay? Add each leg, then send once.</p>
                 </div>
               </section>}
             </form>
@@ -5014,6 +5004,8 @@ export function BetForm({
               secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
             submissionBlocked={missingQaIdentity}
+            started={startedNotice !== null}
+            sportsbookName={selectedCatalogSportsbook?.name}
             values={watchedValues}
             isSubmitting={isSubmitting}
             onSubmit={() => void (slipLegs.length > 0 ? submitParlay() : form.handleSubmit(onSubmit, onInvalid)())}
@@ -5034,8 +5026,7 @@ export function BetForm({
         </aside>
       </div>
 
-      <footer className="workspace-footer mx-auto max-w-7xl"><span>UNIT TALK</span><span>Every pick has a point of view.</span></footer>
-      <div className="h-20 lg:hidden" />
+      <footer className="workspace-footer mx-auto max-w-7xl"><span>UNIT TALK</span></footer>
       <Separator className="sr-only" />
     </main>
   );

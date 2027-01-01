@@ -31,7 +31,7 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2">
         {visibleTypes.map((type) => {
           const isSelected = selected === type;
           const abbr = isMLB && type === 'spread' ? MLB_SPREAD_OVERRIDES.abbr : getMarketTypeAbbreviation(type);
@@ -41,18 +41,18 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
           <button
             key={type}
             type="button"
+            aria-pressed={isSelected}
             onClick={() => onSelect(type)}
             className={cn(
-              'flex flex-col items-center gap-1.5 rounded-lg border px-3 py-3 text-center',
+              'market-choice flex flex-col items-center justify-center rounded-lg border px-2 text-center',
               'transition-colors duration-150 cursor-pointer',
-              'min-h-[72px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
               isSelected
                 ? 'border-primary bg-primary/10 text-primary'
                 : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground',
             )}
           >
-            <span className="text-xs font-mono font-bold tracking-wider text-current opacity-60">{abbr}</span>
-            <span className="text-xs font-medium leading-tight">{label}</span>
+            <span className="text-sm font-medium leading-tight" title={abbr}>{label}</span>
           </button>
         );
       })}
@@ -60,7 +60,7 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
       {(hiddenCount > 0 || availableTypes.length >= 5) ? (
         <button
           type="button"
-          className="text-xs font-semibold uppercase tracking-wider text-primary transition-colors hover:text-primary/80"
+          className="text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
           onClick={() => setShowAll((current) => !current)}
         >
           {showAll ? 'Show less' : hiddenCount > 0 ? `More markets (${hiddenCount})` : 'More markets'}

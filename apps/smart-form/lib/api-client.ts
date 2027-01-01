@@ -136,6 +136,10 @@ export interface SubmitPickResult {
   deliveryRefusedReason?: string;
   /** The governed member-facing target, present whenever a human delivery was attempted. */
   deliveryTarget?: string;
+  /** The same pick was already saved, so nothing new was. */
+  duplicate?: boolean;
+  savedAt?: string;
+  savedUnits?: number;
 }
 
 function normalizeCatalogData(data: unknown): CatalogData {
@@ -200,6 +204,9 @@ function normalizeCatalogData(data: unknown): CatalogData {
     sportsbooks: dedupedSportsbooks,
     ticketTypes: Array.isArray(catalog.ticketTypes) ? catalog.ticketTypes : [],
     cappers,
+    ...(Array.isArray(catalog.officialPickSports)
+      ? { officialPickSports: catalog.officialPickSports.filter((sport): sport is string => typeof sport === 'string') }
+      : {}),
   };
 }
 
