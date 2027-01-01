@@ -254,18 +254,19 @@ export interface BreakdownPresentation {
   risk?: string | undefined;
   goodDownTo?: string | null | undefined;
 }
-const BREAKDOWN_TITLE = 'Why we like it';
+const breakdownTitle = (stakeUnits: number | null | undefined) =>
+  finiteMetric(stakeUnits) && stakeUnits >= BEST_BET_UNITS ? 'Best Bet · Why we like it' : 'Why we like it';
 const breakdownDetails = (breakdown: BreakdownPresentation) => [
   { name: 'Good down to', value: knownText(breakdown.goodDownTo), inline: false },
   { name: 'What would change our mind', value: knownText(breakdown.risk), inline: false },
 ];
-/** What stays under the pick card once the card has replaced the text post. */
+/** What goes under the pick card, in the same post. */
 export function buildBreakdownPresentation(
   breakdown: BreakdownPresentation,
   stakeUnits: number | null,
 ): PresentationEmbed {
   return buildPresentationEmbed('official-pick', {
-    title: stakeUnits !== null && stakeUnits >= BEST_BET_UNITS ? `Best Bet · ${BREAKDOWN_TITLE}` : BREAKDOWN_TITLE,
+    title: breakdownTitle(stakeUnits),
     description: breakdown.why,
     fields: breakdownDetails(breakdown),
   });
@@ -351,7 +352,7 @@ export function buildPickPresentation(
       },
       { name: 'Thesis', value: knownText(input.notes), inline: false },
       ...(input.breakdown
-        ? [{ name: BREAKDOWN_TITLE, value: knownText(input.breakdown.why), inline: false }, ...breakdownDetails(input.breakdown)]
+        ? [{ name: breakdownTitle(input.stakeUnits), value: knownText(input.breakdown.why), inline: false }, ...breakdownDetails(input.breakdown)]
         : []),
     ],
     timestamp: input.timestamp,

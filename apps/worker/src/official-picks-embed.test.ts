@@ -103,7 +103,7 @@ test('official picks show Market, Odds, Units and Capper', () => {
   assert.equal(field(embed, 'Thesis'), 'Bullpen edge.');
 });
 
-test('a breakdown is under the card, with the limit in words, and in the text post until then', () => {
+test('a breakdown is under the card, with the limit in words, and in the text post without a card', () => {
   const why = 'Boston starts a rookie.';
   const outbox = officialOutbox({
     stakeUnits: 4, line: 27.5, odds: -115,
@@ -113,7 +113,8 @@ test('a breakdown is under the card, with the limit in words, and in the text po
     },
   });
   const { embed } = embedOf(outbox);
-  assert.equal(field(embed, 'Why we like it'), why);
+  assert.equal(field(embed, 'Best Bet · Why we like it'), why);
+  assert.equal(field(embedOf(officialOutbox({ stakeUnits: 3, metadata: { breakdown: { why } } })).embed, 'Why we like it'), why);
   assert.equal(field(embed, 'Good down to'), 'Over 28.5 at -120');
   const [under, ...more] = buildCardEmbeds(outbox);
   assert.equal(more.length, 0);
