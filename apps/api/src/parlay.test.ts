@@ -222,20 +222,22 @@ test('a parlay is one pick, one delivery and a row for each leg', async (t) => {
   assert.deepEqual(rows.map((row) => row.target), [`discord:${TARGET}`]);
 });
 
-test('an official parlay of 3 units needs a breakdown, and its post carries it', async (t) => {
+test('an official parlay of any size posts without a breakdown, and with one its post carries it', async (t) => {
   const w = await world(t);
   const legs = [w.moneyline(w.games.a, 150), w.over(w.games.b, 210.5)];
   const why = 'Both starters are on a second night.';
   const send = (extra: Parameters<typeof w.submit>[1]) => w.submit(legs, { stakeUnits: 3, ...extra });
-  for (const breakdown of [undefined, 'text', { why: '  ' }, { why: 'Too short.' }]) {
-    await assert.rejects(send({ metadata: { breakdown } }), refused('BREAKDOWN_REQUIRED'));
-  }
   await assert.rejects(send({ metadata: { breakdown: { why: 'x'.repeat(601) } } }), refused('BREAKDOWN_TOO_LONG'));
   assert.equal((await w.repos.picks.listByLifecycleState('validated')).length, 0);
-  assert.equal((await send({ mode: 'track-only' })).deliveryPosture, 'track-only');
-  const { pickId } = await send({ metadata: { breakdown: { why: ` ${why} `, risk: ' ', other: 'dropped' } } });
-  const [row] = await w.repos.outbox.listByPickId(pickId);
-  assert.deepEqual((row!.payload as { metadata: Record<string, unknown> }).metadata['breakdown'], { why });
+  const posted = async (stakeUnits: number, breakdown: unknown) => {
+    const data = await send({ stakeUnits, metadata: { breakdown } });
+    assert.equal(data.deliveryPosture, 'delivered');
+    const [row] = await w.repos.outbox.listByPickId(data.pickId);
+    return (row!.payload as { metadata: Record<string, unknown> }).metadata;
+  };
+  assert.equal('breakdown' in (await posted(3, undefined)), false);
+  assert.equal('breakdown' in (await posted(5, { why: '  ' })), false);
+  assert.deepEqual((await posted(4, { why: ` ${why} `, risk: ' ', other: 'dropped' }))['breakdown'], { why });
 });
 
 test('sending the same parlay again, with its legs in another order, saves and posts nothing', async (t) => {

@@ -33,13 +33,11 @@ export function isValidPickUnits(value: unknown): value is number {
 }
 
 /**
- * From this size an official pick needs a written breakdown, and from BEST_BET_UNITS it is a
- * Best Bet (owner decision, 2027-01-01). Stated once, here: Smart Form asks for the breakdown,
- * the API refuses the pick without it and the Discord post shows it.
+ * A written breakdown is optional on every pick and parlay, whatever its size: none is ever
+ * refused or held for lacking one (owner decision, 2027-01-01). From BEST_BET_UNITS, a
+ * breakdown that is written says Best Bet.
  */
-export const BREAKDOWN_UNITS = 3;
 export const BEST_BET_UNITS = 4;
-export const BREAKDOWN_WHY_MIN = 20;
 export const BREAKDOWN_WHY_MAX = 600;
 export const BREAKDOWN_RISK_MAX = 300;
 
