@@ -32,6 +32,34 @@ export function isValidPickUnits(value: unknown): value is number {
   );
 }
 
+/**
+ * From this size an official pick needs a written breakdown, and from BEST_BET_UNITS it is a
+ * Best Bet (owner decision, 2027-01-01). Stated once, here: Smart Form asks for the breakdown,
+ * the API refuses the pick without it and the Discord post shows it.
+ */
+export const BREAKDOWN_UNITS = 3;
+export const BEST_BET_UNITS = 4;
+export const BREAKDOWN_WHY_MIN = 20;
+export const BREAKDOWN_WHY_MAX = 600;
+export const BREAKDOWN_RISK_MAX = 300;
+
+/** Saved as `metadata.breakdown`. Not `thesis`: grading reads a game's name out of that one. */
+export interface PickBreakdown {
+  why: string;
+  /** What would change the capper's mind. */
+  risk?: string;
+}
+
+/** The breakdown saved with a pick, trimmed, or null when there is none that members could read. */
+export function readPickBreakdown(metadata: unknown): PickBreakdown | null {
+  const saved = isRecord(metadata) ? metadata['breakdown'] : undefined;
+  if (!isRecord(saved)) return null;
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const why = text(saved['why']);
+  const risk = text(saved['risk']);
+  return why ? { why, ...(risk ? { risk } : {}) } : null;
+}
+
 /** One leg of a parlay as submitted. It carries what a single pick would, except a stake. */
 export interface SubmissionLeg {
   market: string;

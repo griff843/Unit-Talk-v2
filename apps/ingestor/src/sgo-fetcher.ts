@@ -77,6 +77,8 @@ export interface SGOFetchResult {
   lineDrops: SgoLineDrops;
   /** What the answer left out, or null when it was whole. */
   gap?: SGOFetchGap | null;
+  /** SGO answered in full with an empty list. Absent when nothing was asked or the reply was unreadable. */
+  listedNoGames?: boolean;
 }
 
 /** Why a fetch can't be read as "this is everything". (WORK-2026122707) */
@@ -378,9 +380,11 @@ export async function fetchAndPairSGOProps(
   const pairedProps: SGOPairedProp[] = [];
   const lineDrops = createEmptyLineDrops();
   const scope = createRequestScope(url, { startWindow: true });
+  let onlyEmptyLists = true;
   // One page at a time: each is read and paired, then released. (WORK-2026121527)
   // Yield after every event, so the per-league timeout can fire mid-page. (UTV2-1283)
   const readPage = async (payload: unknown) => {
+    onlyEmptyLists &&= isEmptyEventList(payload);
     const rawEvents = extractEvents(payload).filter(scope.accept);
     eventsCount += rawEvents.length;
     await mapCooperatively(
@@ -415,6 +419,7 @@ export async function fetchAndPairSGOProps(
       : {}),
   });
 
+  const gap = scope.gap(stoppedEarly);
   return {
     eventsCount,
     events,
@@ -423,7 +428,8 @@ export async function fetchAndPairSGOProps(
     rawBodies,
     requestTelemetry: telemetry,
     lineDrops,
-    gap: scope.gap(stoppedEarly),
+    gap,
+    listedNoGames: onlyEmptyLists && gap === null,
   };
 }
 
@@ -1548,6 +1554,12 @@ function extractEvents(payload: unknown) {
   }
 
   return [];
+}
+
+/** A readable reply that lists nothing, as opposed to one whose games could not be read. */
+function isEmptyEventList(payload: unknown) {
+  const list = isRecord(payload) ? payload.data : payload;
+  return Array.isArray(list) && list.length === 0;
 }
 
 function extractTeams(value: unknown): SGOResolvedEvent['teams'] {

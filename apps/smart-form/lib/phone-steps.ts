@@ -6,7 +6,7 @@ import { betFormSchema, type BetFormValues } from './form-schema';
 export type PhoneStep = 'game' | 'pick' | 'ticket';
 
 /** What the ticket screen asks for. Everything else is chosen before it. */
-const TICKET_FIELDS = new Set(['odds', 'units', 'capperConviction', 'trackOnly', 'goodDownToLine', 'goodDownToOdds', 'capper']);
+const TICKET_FIELDS = new Set(['odds', 'units', 'capperConviction', 'trackOnly', 'goodDownToLine', 'goodDownToOdds', 'capper', 'breakdownWhy', 'breakdownRisk']);
 export const isTicketField = (name: string) => TICKET_FIELDS.has(name);
 
 /** What is missing before the ticket. The schema checks the selection only once the ticket's own fields are valid. */

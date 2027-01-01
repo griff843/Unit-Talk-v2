@@ -688,6 +688,18 @@ test('pick cards: the pick is one post of one image with its alt text', async ()
   assert.deepEqual(image.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 });
 
+test('pick cards: a breakdown is posted under the card, in the same post', async () => {
+  const sample = realCards.queuedSample(realCards.DECEMBER_16[0]!) as Json;
+  const payload = { ...sample, stakeUnits: 5, metadata: { ...(sample['metadata'] as Json), breakdown: { why: 'Boston starts a rookie.' } } };
+  const r = await rig({ payload });
+  await r.run();
+  assert.equal(posts(r.requests).length, 1);
+  const [under, ...more] = (await cardParts(cardPosts(r.requests)[0]!)).json['embeds'] as Json[];
+  assert.equal(more.length, 0);
+  assert.equal(under?.['title'], 'Best Bet · Why we like it');
+  assert.equal(under?.['description'], 'Boston starts a rookie.');
+});
+
 test('pick cards: the card says what the text post would say, for every bet type', async () => {
   const all = [...realCards.DECEMBER_16, ...realCards.LAYOUT_SAMPLES].filter((entry) => !entry.noLogo);
   for (const entry of all) {

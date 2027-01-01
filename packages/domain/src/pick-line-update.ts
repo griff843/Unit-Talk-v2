@@ -220,6 +220,25 @@ export function readGoodDownTo(position: PublishedPickPosition, metadata: unknow
   return byLine < 0 || (byLine === 0 && price <= 0) ? { line, odds } : null;
 }
 
+/**
+ * The capper's own limit in words, such as `Over 28.5 at -120`, for a pick as it is delivered.
+ * Null when the pick has none or it can't be used.
+ */
+export function goodDownToText(pick: { line: unknown; odds: unknown; metadata: unknown }): string | null {
+  const { marketType, overUnder } = (pick.metadata ?? {}) as { marketType?: unknown; overUnder?: unknown };
+  if (typeof marketType !== 'string' || typeof pick.odds !== 'number') return null;
+  const family = /moneyline$/u.test(marketType) ? 'moneyline' : /spread$/u.test(marketType) ? 'spread' : 'total';
+  if (family === 'total' && overUnder !== 'over' && overUnder !== 'under') return null;
+  const position: PublishedPickPosition = {
+    marketType: family,
+    side: overUnder === 'under' ? 'under' : 'over',
+    line: family === 'moneyline' || typeof pick.line !== 'number' ? null : pick.line,
+    odds: pick.odds,
+  };
+  const limit = readGoodDownTo(position, pick.metadata);
+  return limit ? showQuote(position, limit) : null;
+}
+
 /** `within`: a book still offers the limit, the posted number, or better. `past`: every book is worse than the limit. */
 export type GoodDownToStatus =
   | { state: 'within' | 'past'; limit: string; best: string; book: string; books: number }
