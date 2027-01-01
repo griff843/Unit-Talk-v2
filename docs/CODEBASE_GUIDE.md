@@ -2,7 +2,7 @@
 
 Technical reference for the Unit Talk V2 monorepo. This document covers architecture, packages, conventions, and build/run commands as confirmed from actual source files. The execution and governance instructions live in the root `CLAUDE.md`.
 
-> **Starting a new session?** Read `docs/START_HERE.md` first — it provides a 10-minute orientation sequence, skills quick-reference, and common pitfalls before you open any code.
+> **Starting a new session?** Read `docs/START_HERE.md` first — it says what the product is, what to read and how work merges.
 
 ---
 
@@ -20,11 +20,14 @@ Unit Talk V2 is a sports-betting pick management system. It accepts bet picks fr
 
 ```
 apps/
-  api/             The only canonical DB writer. Node HTTP server, port 4000.
+  api/             Creates and settles picks. Node HTTP server, port 4000. The worker and ingestor write their own records.
   worker/          Outbox drain daemon. Polls distribution_outbox, delivers to Discord.
-  discord-bot/     Discord slash command bot (9 commands). Reads via API, no direct DB.
+  discord-bot/     Discord slash command bot (14 commands). Reads via API, no direct DB.
   smart-form/      Browser pick intake form. Next.js, port 4100.
-  alert-agent/     Line movement detection daemon. Thin wrapper around API alert services.
+  alert-agent/     Whole-market line movement daemon. Thin wrapper around packages/alert-runtime. Not deployed.
+  web/             Public website. Next.js, port 4400.
+  qa-agent/        Checks Discord and the web apps in a test server.
+  operator-web/    Deprecated. In no deploy path.
   ingestor/        SGO + Odds API feed ingestion. Polling daemon for provider_offers/game_results.
   command-center/  Operator intelligence dashboard. Next.js, port 4300.
 
@@ -34,8 +37,9 @@ packages/
   db/              Supabase client, repository interfaces and implementations, pick FSM.
   config/          Env file loader. Three-layer merge (local.env > .env > .env.example).
   observability/   Structured JSON logging, Loki shipping, metrics, correlation IDs.
-  events/          DomainEvent<T> type contract. Stub — single interface.
-  intelligence/    IntelligenceEnvelope type contract. Stub — single interface.
+  alert-runtime/   Whole-market line, steam, hedge and injury detectors. Switched off. Alerts on a published pick are in apps/worker/src/pick-notices.ts.
+  presentation-cards/  Pick and recap pictures.
+  invariants/      Shared invariant checks.
   verification/    Shadow mode, fault injection, replay, run history. R1-R5 architecture.
 ```
 
@@ -58,11 +62,9 @@ apps/* (import packages; never import from each other)
 Supporting packages imported by apps:
 - `@unit-talk/config` — used by api, worker, ingestor, discord-bot
 - `@unit-talk/observability` — used by all apps including alert-agent
-- `@unit-talk/events` — used by api, worker, discord-bot
-- `@unit-talk/intelligence` — used by api, worker
 - `@unit-talk/verification` — used by api
 
-Cross-app imports are prohibited. [CONFIRMED — AGENTS.md, app CLAUDE.md files. Note: alert-agent currently violates this with direct imports from apps/api/src/]
+Cross-app imports are prohibited. [CONFIRMED — AGENTS.md, app CLAUDE.md files.]
 
 ---
 
@@ -152,7 +154,7 @@ Each package and app has its own `tsconfig.json` with a `references` array point
 - `submission_events.event_name` (NOT `event_type`)
 - `settlement_records.corrects_id` = correction FK; original rows are never mutated; audit_log is append-only
 
-**Pick lifecycle FSM:** `validated → queued → posted → settled` (terminal). Any state → `voided` (terminal). Enforced by `packages/db/src/lifecycle.ts`. [CONFIRMED — AGENTS.md, packages/db/CLAUDE.md]
+**Pick lifecycle FSM:** `validated → queued → posted → settled` (terminal). Any state except `settled` → `voided` (terminal). Enforced by `packages/db/src/lifecycle.ts`. [CONFIRMED — AGENTS.md, packages/db/CLAUDE.md]
 
 ---
 
@@ -221,15 +223,15 @@ Services receive a `RepositoryBundle` or individual repos — they never create 
 
 **Library:** discord.js ^14.25.1 [CONFIRMED — apps/discord-bot/package.json]
 
-**Targets:** the registry is `docs/02_architecture/DISTRIBUTION_TARGETS.md`. Corrected 2026-12-16: no pick target is live.
+**Targets:** the registry is `docs/02_architecture/DISTRIBUTION_TARGETS.md`. Corrected 2027-01-01 from the live switches.
 
 | Target | Channel ID | Status |
 |---|---|---|
 | `discord:canary` | `1296531122234327100` | Live |
-| `discord:official-picks` | Set per capper | Kill-switched |
+| `discord:official-picks` | Set per capper | Live since 2026-12-27 |
 | `discord:best-bets` | `1288613037539852329` | Kill-switched |
 | `discord:trader-insights` | `1356613995175481405` | Kill-switched |
-| `discord:recaps` | `1300411261854547968` | Switched off outside approved windows |
+| `discord:recaps` | `1300411261854547968` | Live since 2026-12-28 |
 | `discord:exclusive-insights` | `1288613114815840466` | Kill-switched — activation deferred |
 | `discord:game-threads` | — | Not implemented; planned for launch |
 | `discord:strategy-room` | — | Not implemented |
@@ -248,7 +250,7 @@ Services receive a `RepositoryBundle` or individual repos — they never create 
 - **The Odds API** (`ODDS_API_KEY`): Pinnacle, DraftKings, FanDuel, BetMGM. Multi-book consensus + sharp line (Pinnacle CLV).
 - **OpenAI** (`OPENAI_API_KEY`): Used in `packages/intelligence` and `apps/alert-agent`. [CONFIRMED — .env.example, packages/contracts/CLAUDE.md note]
 
-Supported leagues: `['NBA', 'NFL', 'MLB', 'NHL']` by default, plus `NCAAF` and `NCAAB` when `UNIT_TALK_INGESTOR_LEAGUES` names them. [CONFIRMED — apps/ingestor/CLAUDE.md]
+Supported leagues: `['NBA', 'NFL', 'MLB', 'NHL']` by default, plus `NCAAF`, `NCAAB` and `UFC` when `UNIT_TALK_INGESTOR_LEAGUES` names them. Official picks are allowed in `NBA` and `NFL` only (`apps/api/src/official-pick-sports.ts`). [CONFIRMED — apps/ingestor/CLAUDE.md]
 
 ---
 
@@ -352,7 +354,7 @@ Key categories (from `.env.example`): [CONFIRMED]
 
 [CONFIRMED — app CLAUDE.md files]
 
-1. `apps/alert-agent` imports directly from `apps/api/src/` — cross-app import violation. Alert logic should migrate to a shared package.
+1. Fixed: `apps/alert-agent` now imports from `packages/alert-runtime`, not from `apps/api`.
 2. Rate limiting in `apps/api` is in-memory, per-process — not distributed.
 3. Circuit breaker state is in-memory — resets on process restart.
 4. `packages/verification` has pre-existing type errors in `shadow-pipeline-runner.ts` and `divergence-classifier.ts`.

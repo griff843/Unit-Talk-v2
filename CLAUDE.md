@@ -46,7 +46,7 @@ SGO purchase and activation is a separate Griff gate.
 7. Changes to merge authority itself — the merge gate, its policy inputs, CODEOWNERS, branch protection
 8. Dispatching a production deployment (`deploy.yml` is `workflow_dispatch`-only and nothing promotes on its own)
 
-**Standing holds (until Griff changes them):** all four delivery targets (`official-picks`, `best-bets`, `trader-insights`, `exclusive-insights`) stay kill-switched; Track Only never creates delivery, and `human-capper` containment cannot deliver on its own; do not requeue or alter pick `706b136b`; never unpark anything on your own initiative (no provider or syndicate-machine unparking, containment change or member delivery); no clearing of stranded canary `processing` rows or re-enabling cron job 5; no direct-`main` bypass (all work lands by PR on green CI). Manual-fallback picks are labeled and claim neither provider verification nor CLV; never fabricate provider evidence. `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md` is the only readiness threshold. PRs #1491, #1492 and #1495 are frozen pending PM architecture review (do not commit to, resume or design against them); #1451 is production DDL.
+**Standing holds (until Griff changes them):** `best-bets`, `trader-insights` and `exclusive-insights` stay kill-switched. Griff opened `official-picks` on 2026-12-27 and the recaps on 2026-12-28, and only Griff opens or widens anything else; Track Only never creates delivery, and `human-capper` containment cannot deliver on its own; do not requeue or alter pick `706b136b`; never unpark anything on your own initiative (no provider or syndicate-machine unparking, containment change or member delivery); no clearing of stranded canary `processing` rows or re-enabling cron job 5; no direct-`main` bypass (all work lands by PR on green CI). Manual-fallback picks are labeled and claim neither provider verification nor CLV; never fabricate provider evidence. `docs/05_operations/T1_PRODUCTION_READINESS_CONTRACT.md` is the only readiness threshold. PRs #1491, #1492 and #1495 are frozen pending PM architecture review (do not commit to, resume or design against them); #1451 is production DDL.
 
 **Operating model:** changes to execution authority, merge authority, tiering, agent routing or the lane/dispatch system are PM architecture decisions, proposed in their own PR and never adopted unilaterally or bundled into a PR about something else.
 
@@ -138,13 +138,14 @@ Older documents and skills still describe lanes, tiers, `t1-approved`, `pm-verdi
 
 ## Where to look
 
+- What is live, off or not built, which channel gets what, and which documents are out of date: `docs/06_status/CURRENT_STATE.md`. Read it before advising on or changing what members see. If it is silent, check the code and the live setting, or say you don't know. Don't guess.
 - What Command Center is and must do: `docs/03_product/COMMAND_CENTER_PRODUCT_CONTRACT.md` (the only authority; read it before changing Command Center).
 - Smart Form behavior, including backend work that changes what it does or records: `docs/03_product/smart-form/intent.md` and the contracts it indexes.
 - Architecture, packages and boundaries: `docs/CODEBASE_GUIDE.md`.
 - Recaps: what each one contains and when it posts: `docs/05_operations/RECAP_CONTRACT.md`.
 - Phases and modeling order: `docs/05_operations/EXECUTION_MAP.md`, `docs/05_operations/MODELING_SEQUENCE.md`.
 - SGO and providers: `docs/05_operations/PROVIDER_KNOWLEDGE_BASE.md`. Known debt: `docs/06_status/KNOWN_DEBT.md`.
-- Which doc owns what: `docs/05_operations/docs_authority_map.md`. Dated status snapshot: `docs/06_status/CURRENT_STATE.md` (live evidence and `plan.md` override it).
+- Which doc owns what: `docs/05_operations/docs_authority_map.md`.
 
 Product intent documents are required reading, not gates: they add no check, approval artifact or lane type.
 

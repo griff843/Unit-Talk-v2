@@ -108,6 +108,9 @@ Discord role allows can combine across roles and overwrites. Removing one entitl
 
 ## 4. Channel catalog
 
+> **Names in use on 2027-01-01** differ from this catalog: `capper-corner` for `cappers-space`, `free-picks` for
+> `free-daily-picks`, and `notification-preferences` for `self-roles`. The jobs and audiences below are unchanged.
+
 All target states below are **Future target / migration required**, except Black Label **Parked**. An existing channel or historic bot message is not an independently proven Live implementation of its final job. The evidence-qualified component states appear in the migration plan's automation matrix. Each row inherits the complete action profile in §3, including Capper, Moderator and Operator/Admin behavior.
 
 | Canonical surface | Category | Type | Audience / profile | Unique purpose and recurring content | Content / automation owner and safe failure |

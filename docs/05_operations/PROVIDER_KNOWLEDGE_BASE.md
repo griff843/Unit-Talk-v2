@@ -666,6 +666,9 @@ Chronological record of capabilities discovered. Each entry = something that cha
 
 ### 2026-05-11: SGO has no player injury/status endpoint — confirmed gap
 
+> **Changed 2027-01-01.** There is still no separate injury endpoint, but the game reply can carry a player status. A test
+> read that day found it for NFL players and not for NBA or NHL. Check it against official reports before relying on it.
+
 **Source:** MCP `get_players` schema inspection + docs search (2026-05-11). Verified during UTV2-890 / UTV2-897 pre-check.  
 **Finding:** SGO does not provide player injury status, availability, or health data. The `GET /v2/players` (MCP: `get_players`) endpoint returns roster/identity data only: `playerID`, `names`, `position`, `jerseyNumber`, `aliases`, `teamID`, `leagueID`, `playerTeams`. No `availability`, `injuryStatus`, `status`, or health fields exist in the schema. SGO docs search returned "no indexed docs." This is a platform-level gap, not a plan-tier restriction.  
 **Impact:** The injury notification chain (UTV2-878, UTV2-897, UTV2-898, UTV2-899, UTV2-900) cannot be built on SGO alone. An alternative data source (FantasyData, SportsDataIO, RapidAPI sports feeds, or manual feed) is required for player health status.  

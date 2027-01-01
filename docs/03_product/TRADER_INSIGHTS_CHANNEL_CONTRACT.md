@@ -6,6 +6,10 @@
 > **Conflict to fix before this channel is switched on.** "Priority Routing" below sends a pick that qualifies
 > for both boards *only* here. VIP and Trial members would then miss an official pick that they were promised.
 > A baseline delivery that they can see is required first. The same applies to updates on a published pick.
+>
+> **Second conflict, 2027-01-01.** This page and the routing code treat the channel as a board for top-scoring picks.
+> `DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` is newer and makes it market intelligence for VIP+, not picks. Follow the
+> Discord contract for what the channel is for. "Live since" below is history: the switch has been closed since 2026-08-01.
 
 ## Metadata
 

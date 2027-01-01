@@ -15,15 +15,17 @@ This file defines how Unit Talk V2 documentation is ranked, what is current auth
 
 Docs are authority for contracts, policies, and historical proof. Docs are not automatically proof that the runtime is currently healthy.
 
-When current state is disputed, `docs/05_operations/EXECUTION_TRUTH_MODEL.md` §1 (canonical, T0) is the authority and wins over this file. Its order is:
+When current state is disputed, `docs/05_operations/EXECUTION_TRUTH_MODEL.md` §1 (canonical, T0) set this order.
+
+> **Changed 2026-12-30:** lanes, tiers and proof bundles are retired, so the order is the one in `CLAUDE.md`:
 
 1. GitHub `main`: shipped code, merge SHAs, CI on the merge.
-2. The proof bundle tied to the merge SHA.
-3. The lane manifest in `docs/06_status/lanes/*.json`, active statuses only.
-4. Linear issue state: workflow intent, ownership and tier label; never proof that code is merged.
+2. Check runs on the exact commit: completion evidence.
+3. Open pull requests: work in progress.
+4. Linear: workflow intent and ownership.
 5. Chat, memory and agent claims: context only, never authoritative.
 
-Runtime commands such as `pnpm runtime:health`, `pnpm pipeline:health` and `pnpm readiness:report` establish current runtime state and override any status snapshot. `docs/06_status/CURRENT_STATE.md` is the dated status snapshot (its "Last verified" line states when; it is not current runtime or readiness truth, and `docs/mission/plan.md` plus the readiness ledger are newer); `docs/06_status/PROGRAM_STATUS.md` is superseded (its first line says so, and `docs/mission/spec.md` agrees) and is audit history only, as are `ISSUE_QUEUE.md`, closed proof bundles, dated audits, archived phase evidence, and superseded schemas.
+Runtime commands such as `pnpm runtime:health`, `pnpm pipeline:health` and `pnpm readiness:report` establish current runtime state and override any status snapshot. `docs/06_status/CURRENT_STATE.md` is the first page to read: what is live, off or not built, which channel gets what, and which documents are out of date (its "Last verified" line says when, and a live reading overrides it); `docs/06_status/PROGRAM_STATUS.md` is superseded (its first line says so, and `docs/mission/spec.md` agrees) and is audit history only, as are `ISSUE_QUEUE.md`, closed proof bundles, dated audits, archived phase evidence, and superseded schemas.
 
 If a status doc says something is green but a live command fails, the live command wins until the status doc is regenerated.
 
@@ -121,7 +123,7 @@ defines no product behaviour and points at the contract.
 
 | File | Purpose | Owner |
 | ---- | ------- | ----- |
-| `docs/START_HERE.md` | Canonical 10-minute agent onboarding entry point — orientation sequence, skills quick-reference, invariants checklist, common pitfalls | Program Owner |
+| `docs/START_HERE.md` | First page for every agent: what Unit Talk is, what to read and how work merges | Program Owner |
 
 ## Tier 4 - Operational Docs
 
@@ -130,8 +132,8 @@ defines no product behaviour and points at the contract.
 | `docs/05_operations/AGENT_OPERATING_MODEL.md`                                                         | Active agent operating model                                                                           | Program Owner |
 | `docs/05_operations/DISCORD_SERVER_MIGRATION_PLAN.md` | Discord architecture implementation plan: 65-channel migration accounting, role/access reconciliation, automation ownership, rollback waves and unexecuted acceptance; no production mutation authority | Discord Operations |
 | `docs/05_operations/DELEGATION_POLICY.md`                                                             | Delegation and sensitive-path policy                                                                   | Program Owner |
-| `docs/05_operations/LANE_MANIFEST_SPEC.md`                                                            | Lane manifest lifecycle and schema                                                                     | Program Owner |
-| `docs/05_operations/TRUTH_CHECK_SPEC.md`                                                              | Truth-check gate contract                                                                              | Program Owner |
+| `docs/05_operations/LANE_MANIFEST_SPEC.md`                                                            | Retired 2026-12-30. Lane manifest lifecycle and schema                                                                     | Program Owner |
+| `docs/05_operations/TRUTH_CHECK_SPEC.md`                                                              | Retired 2026-12-30. Truth-check gate contract                                                                              | Program Owner |
 | `docs/05_operations/EVIDENCE_BUNDLE_TEMPLATE.md`                                                      | Canonical full evidence-bundle template                                                                | Program Owner |
 | `docs/05_operations/R1_R5_OPERATING_RULE.md` and `docs/05_operations/r1-r5-rules.json`                | R-level verification rules                                                                             | Program Owner |
 | `docs/05_operations/DB_*.md` and `docs/05_operations/SUPABASE_*.md`                                   | Database operation, migration, rollback, and Supabase policy                                           | Platform      |

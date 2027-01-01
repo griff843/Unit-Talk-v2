@@ -39,8 +39,8 @@ The full text is in [`intent.md`](intent.md), "Founder direction — 2026-12-30"
 
 In force until Griff changes them:
 
-- All four delivery targets (`official-picks`, `best-bets`, `trader-insights`, `exclusive-insights`) stay
-  kill-switched outside a window Griff has approved. The last window closed 2026-12-15 14:33Z.
+- `best-bets`, `trader-insights` and `exclusive-insights` stay kill-switched. Griff opened `official-picks` on
+  2026-12-27, for picks to each capper's own thread, and the recaps on 2026-12-28.
 - Track Only never creates delivery. `human-capper` containment cannot deliver on its own (§8).
 - Do not requeue or alter pick `706b136b`.
 - No provider unparking, containment change or member delivery. No clearing of the stranded canary
@@ -50,6 +50,9 @@ In force until Griff changes them:
 ---
 
 ## 2. Where we are
+
+> **Out of date.** This table and the "State" columns in section 4 describe 2026-12-16. Today's state is in
+> [`CURRENT_STATE.md`](../06_status/CURRENT_STATE.md).
 
 | Question | Reading, 2026-12-16 |
 |---|---|

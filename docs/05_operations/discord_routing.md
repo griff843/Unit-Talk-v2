@@ -2,7 +2,8 @@
 
 > **PARTLY SUPERSEDED, 2026-12-16.** Use this page only as a record of target names and earlier routing. Access
 > and what each area is for: `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md`. Target state:
-> `docs/02_architecture/DISTRIBUTION_TARGETS.md`. No pick target is live: all four are kill-switched.
+> `docs/02_architecture/DISTRIBUTION_TARGETS.md`. Since 2026-12-27 `official-picks` is live, to each capper's own thread;
+> the other three pick targets are kill-switched.
 
 ## Guild
 
@@ -23,7 +24,7 @@ The worker resolves each string to a Discord channel ID via `UNIT_TALK_DISCORD_T
 | `discord:exclusive-insights` | `1288613114815840466` | plain channel post | S/A-tier pick analysis only (VIP+). |
 | `discord:trader-insights` | `1356613995175481405` | plain channel post | Market movement, steam, sharp money alerts (VIP+). |
 | `discord:game-threads` | `1291234713213734912` | thread post, not plain channel | Live game discussion. See architectural gap below. |
-| `discord:strategy-room` | `1356624758485287105` | DM plus public acknowledgment | Personal AI coaching. See architectural gap below. |
+| `discord:strategy-room` | `1356624758485287105` | DM plus public acknowledgment | Personal AI coaching. See architectural gap below. This id is the `strategy-lab` channel; the channel named `strategy-room` is a different one. |
 | `discord:recaps` | `1300411261854547968` | plain channel post | Dedicated scheduled recap destination (daily/weekly/monthly). Not for pick delivery. |
 
 ## Approved Target Map

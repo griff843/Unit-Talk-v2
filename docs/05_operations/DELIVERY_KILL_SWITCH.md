@@ -4,6 +4,10 @@
 **Linear:** UTV2-1427
 **Scope:** internal/canary control mechanism only. No member-visible activation under this lane; the AC's default-disable flip for `best-bets`/`trader-insights` is gated separately (see §5).
 
+> **State on 2027-01-01, read from production.** Open: `official-picks` (2026-12-27), `human-capper-recaps` and
+> `recap-cards` (2026-12-28), all opened by Griff. Closed: `best-bets`, `trader-insights`, `exclusive-insights`, and
+> `pick-updates`, which has no row and so reads as closed. The tables in sections 2 and 8.1 are history.
+
 ---
 
 ## 1. What this is

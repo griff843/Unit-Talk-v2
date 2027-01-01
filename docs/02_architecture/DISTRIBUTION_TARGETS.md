@@ -8,8 +8,8 @@ This document replaces the Discord target table previously embedded in `CLAUDE.m
 
 ---
 
-> **Corrected 2026-12-16.** Three targets were marked "Live — production". They are built but **kill-switched**,
-> and so is `discord:official-picks`, which was missing from this list. Read the switch itself for its state at
+> **Corrected 2027-01-01** from the live switches. `discord:official-picks` opened on 2026-12-27 and the recaps on
+> 2026-12-28, both by Griff. The other pick targets are built but **kill-switched**. Read the switch itself for its state at
 > any moment; this page can't show it.
 
 ---
@@ -35,10 +35,10 @@ Changing a target identifier requires migrating historical outbox rows — do no
 | Target | Channel ID | Status | Purpose |
 |---|---|---|---|
 | `discord:canary` | `1296531122234327100` | **Live** — permanent control lane | Dry-run / control lane. All new delivery paths smoke-test here first. Never deactivated. |
-| `discord:official-picks` | Set per capper, never one fixed channel | **Kill-switched** | Official picks from human cappers, posted to each capper's own thread. Used for two real picks on 2026-12-12. |
+| `discord:official-picks` | Set per capper, never one fixed channel | **Live** since 2026-12-27 | Official picks from allow-listed human cappers, posted to each capper's own thread, with a one-line result once settled. NBA and NFL only. |
 | `discord:best-bets` | `1288613037539852329` | **Kill-switched** | Promoted picks that clear the Best Bets promotion gate (`promotionScore ≥ 70`, `promotion_target = 'best-bets'`). Distribution is gated — unqualified picks never reach this target. |
-| `discord:trader-insights` | `1356613995175481405` | **Kill-switched** | Premium-tier promoted picks clearing the Trader Insights gate (`promotionScore ≥ 80`, `edge ≥ 85`, `trust ≥ 85`). Takes priority over Best Bets when a pick qualifies for both. |
-| `discord:recaps` | `1300411261854547968` | **Switched off** outside approved windows | Recap deliveries (daily, weekly and monthly summaries). Not gated by the promotion pipeline. |
+| `discord:trader-insights` | `1356613995175481405` | **Kill-switched** | In code: premium-tier promoted picks clearing the Trader Insights gate (`promotionScore ≥ 80`, `edge ≥ 85`, `trust ≥ 85`). Takes priority over Best Bets when a pick qualifies for both. The Discord contract makes this channel market intelligence, not picks, so settle that before opening it. |
+| `discord:recaps` | `1300411261854547968` | **Live** since 2026-12-28 | Recap deliveries (daily, weekly and monthly summaries). Not gated by the promotion pipeline. |
 | `discord:exclusive-insights` | `1288613114815840466` | **Kill-switched** — activation deferred | Routing code exists and the channel exists. Live activation is deferred pending PM sign-off. Treat as inactive for new work. |
 | `discord:game-threads` | — | **Not implemented — planned for launch** | One thread for each game with a published pick. Rules: `docs/03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md` §5. No channel ID is canonical. Do not route outbox rows here until it is built and Griff approves delivery. |
 | `discord:strategy-room` | — | **Not implemented — deferred** | Intended strategy-room delivery. No channel ID is canonical. Do not route outbox rows here. |

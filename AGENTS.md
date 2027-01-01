@@ -5,6 +5,10 @@ it. The assigned work packet remains the bounded implementation authority.
 
 ## Start with current state
 
+Read `docs/06_status/CURRENT_STATE.md` before advising on or changing anything members see. It says what is live, off or
+not built, which Discord channel gets what, and which documents are out of date. If it is silent, check the code and
+the live setting, or say you don't know.
+
 Run `pnpm ops:brief -- --static` at session start and after context loss. Use full `pnpm ops:brief`
 only for work that needs tracker, PR, runtime, database, or production truth.
 
@@ -79,7 +83,8 @@ Dependency direction is strict:
 - `packages/domain` is pure business logic with no I/O.
 - Services use repository interfaces and must work with InMemory and Database implementations.
   Services never call Supabase directly.
-- `apps/api` is the only canonical DB writer.
+- Only `apps/api` code creates and settles picks. The worker and ingestor write their own records: delivery and
+  receipts, prices and results.
 - Add no package without explicit issue justification.
 
 Persistent-data invariants:
@@ -122,8 +127,9 @@ Paths in `.github/CODEOWNERS` also need Griff before they merge:
 - `apps/api/src/auth.ts`
 - `apps/worker/**`
 
-Never activate blocked Discord targets. Currently blocked: `discord:trader-insights`,
-`discord:exclusive-insights`, `discord:game-threads`, and `discord:strategy-room`. Approval and
+Never activate blocked Discord targets. Blocked in code: `discord:exclusive-insights`,
+`discord:game-threads` and `discord:strategy-room`. Kill-switched: `discord:best-bets`, `discord:trader-insights` and
+`discord:exclusive-insights`. Approval and
 promotion remain separate concepts; never collapse them.
 
 ## Done when

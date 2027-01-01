@@ -5,7 +5,7 @@
 | Field | Value |
 | --- | --- |
 | Owner | Discord operations; Griff owns product ratification and reserved activation |
-| Status | Proposed execution plan for PM review, UTV2-1945; **not executed** |
+| Status | Proposed execution plan for PM review, UTV2-1945. **Partly carried out** by 2026-10-15, with no record here: a read on 2027-01-01 found renamed and new channels, listed in [`CURRENT_STATE.md`](../06_status/CURRENT_STATE.md). Read the server before acting on any row. Rows M30 to M33 are on hold, see below |
 | Product authority | [Discord Server Architecture Contract](../03_product/DISCORD_SERVER_ARCHITECTURE_CONTRACT.md), subordinate to [Membership Product Contract](../03_product/MEMBERSHIP_PRODUCT_CONTRACT.md) for tier promises/prices |
 | Input | Completed read-only `Unit-Talk-Discord-Audit-2026-09-19.md`, observed September 19, 2026, America/New_York; guild `1284478946171293736` |
 | Audit baseline | `61871231560d5f2fd5eb1ddd83636179f4312423` |
@@ -19,6 +19,14 @@ Observed: 10 categories, 65 channels (53 text, seven forums, four voice, one ann
 Since the audit baseline, main integrated the Command Center authority consolidation (#1616), readiness bookkeeping and UTV2-1943 closeout repair (#1617 plus sanctioned closeout). No intervening Discord runtime/product implementation change was found in that reviewed range. Preserve the new sole Command Center authority; no redesign or additional Discord discovery audit was performed.
 
 **This PR edits documentation only.** No production channel/role/permission, message, command, Whop, pricing, runtime/configuration, kill switch or governance implementation is changed. The tables specify a future authorized migration; they do not authorize one.
+
+**On hold, 2027-01-01: M30 (`alerts-feed`), M31 (`steam-alerts`), M32 (`injuries-shockwave`) and M33 (`hedge-lab`).** These
+rows merge the alert channels into `trader-insights`, which only VIP+ can see. That conflicts with two things:
+
+- Griff, 2027-01-01: alerts on published picks go to the alerts channel, and the steam channel is to be used.
+- The membership contract promises updates on a published pick to Trial, VIP and VIP+.
+
+Don't archive or merge any of the four until Griff decides what each is for and who can see it.
 
 ## 2. Matrix conventions and preservation rules
 

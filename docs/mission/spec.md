@@ -122,10 +122,11 @@ No competing readiness threshold may be introduced anywhere else.
 | Postgres roles / privileges | `docs/05_operations/POSTGRES_ROLE_MODEL.md` |
 | Live schema types | `packages/db/src/database.types.ts` (generated — `pnpm supabase:types`) |
 
-## Execution and governance — in force
+## Execution and governance — mostly history
 
-These are **current authority**, not history. Work proceeds through them unless and until PM
-ratifies a replacement.
+**Changed 2026-12-30:** lanes, tiers and proof bundles are retired. `CLAUDE.md`, "Merging", decides how work merges. The
+lane, truth-check, closeout, three-lane, delegation, operating-model, evidence-bundle, R-level and concurrency documents
+below are history. The roadmap, the modeling sequence and the docs authority map still apply.
 
 | Concern | Canonical doc |
 |---|---|

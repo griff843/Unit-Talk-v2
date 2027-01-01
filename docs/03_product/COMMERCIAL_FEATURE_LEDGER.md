@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Owner | Griff (product decisions); the workstream named on each row (evidence) |
-| Status | Active. Evidence read on 2026-12-16 from `main` at `7e18cef6f` |
+| Status | Active. Evidence read on 2026-12-16 from `main` at `7e18cef6f`. Rows marked 2027-01-01 were read again that day, from `main` at `d941fa363`, the deploy log and the live switches. Where another row disagrees with [`CURRENT_STATE.md`](../06_status/CURRENT_STATE.md), that page is newer |
 | Purpose | What each promised capability has behind it today, and how it compares with direct competitors |
 | Entitlements | [`MEMBERSHIP_PRODUCT_CONTRACT.md`](MEMBERSHIP_PRODUCT_CONTRACT.md), whose section 9 item 5 requires this ledger |
 | Roadmap | [`docs/mission/plan.md`](../mission/plan.md). This file holds evidence and gaps, never a second backlog |
@@ -25,11 +25,11 @@ This ledger grants nothing. It approves no deploy, delivery, provider, spending,
 
 Rules:
 
-- Code on `main` is not deployed. The live release is `f93394e1e` (promoted 2026-12-16 by deploy run
-  49841615876, which failed afterwards; see `docs/06_status/CURRENT_STATE.md`).
+- Code on `main` is not deployed. The live release on 2027-01-01 is `e532c9e8a` (deploy run 53185423204). See
+  `docs/06_status/CURRENT_STATE.md`.
 - "Deployed" is not "available to members". Only the membership contract's activation states, backed by
   live evidence, decide what may be advertised.
-- Production was not read for this edition. Facts about it come from existing records.
+- Production was read only for the rows marked 2027-01-01. Other facts about it come from existing records.
 - Update a row in the PR that changes it, with the new evidence. Re-measure before relying on an old row.
 
 **Priority:** `Launch` is needed for the first commercial launch. `Later` is wanted, but not needed for
@@ -44,37 +44,38 @@ launch. `Future` has no schedule.
 
 | Capability | Tier | State | Evidence | Gap | Priority | Workstream |
 | --- | --- | --- | --- | --- | --- | --- |
-| Official pick posted to the capper's Discord thread, with a receipt | Trial, VIP, VIP+ | **Accepted** for two picks in one private channel, 2026-12-12 | `apps/worker/src/runner.ts`, `delivery-adapters.ts`; `official-picks-exactly-once.test.ts`; issue #1747 comments 7654600935 and 7655677716 | Not acceptance of the full lifecycle. The switch is off again, and one capper is on the delivery list | Launch | Release |
+| Official pick posted to the capper's Discord thread, with a receipt | Trial, VIP, VIP+ | **Live** since 2026-12-27 (read 2027-01-01): 17 posted and receipted | `apps/worker/src/runner.ts`, `delivery-adapters.ts`; `official-picks-exactly-once.test.ts`; `official-picks` switch opened by Griff, 2026-12-27 | NBA and NFL only. One capper has posted so far | Launch | Release |
 | Pick submission on a phone | Cappers | Deployed | `apps/smart-form/e2e/phase-one.spec.ts`, `multi-leg-slip.spec.ts` | Two props could not be entered on 2026-12-12 because the players were missing from the catalog | Launch | Release |
 | Capper sign-in with an allow-list | Cappers | Deployed | `apps/smart-form/auth.ts`, `lib/auth-allowlist.ts`, `test/allowlist.test.ts` | Each added capper needs Griff | Launch | Release |
-| Unit size, 1 to 5 in half steps | Cappers | Deployed as 0.5 to 5 in half steps | `apps/smart-form/lib/form-schema.ts`, `apps/api/src/smart-form-validation.ts` | Decided by Griff, 2026-12-16. To fix in code: the form and server minimum must be 1, not 0.5, and Discord `/pick` accepts 0.01 to 1,000 | Launch | Commerce and cappers |
-| AI-assisted analysis checked by the capper | Trial, VIP, VIP+ | Not built | No analysis field in the form | Field, draft step, capper confirmation and a record of both | Launch | Commerce and cappers |
-| Automated grading | All | Deployed, **old version: don't rely on it** until PR #1945 is deployed. Nothing new to grade while odds collection is off | `apps/api/src/grading-service.ts`, `grading-service.test.ts` | #1945 makes a finished game settle the right pick for every bet type. It is merged, not in the live release. Then needs live results | Launch | Release |
+| Unit size, 1 to 5 in half steps | Cappers | Deployed (read 2027-01-01). The form, the server and Discord `/pick` share one rule | `PICK_UNITS_MIN` and `PICK_UNITS_MAX` in `packages/contracts/src/submission.ts`; `apps/discord-bot/src/commands/pick.ts` | None known | Launch | Commerce and cappers |
+| Written breakdown on a pick | Trial, VIP, VIP+ | Written by the capper: on `main`, not deployed (2027-01-01). An AI draft is not built | PRs #2149 and #2154; `metadata.breakdown` | Always optional, whatever the stake (Griff, 2027-01-01). First check in real Discord after release. Later: an AI draft that the capper checks | Launch | Commerce and cappers |
+| Automated grading | All | Deployed and settling real picks (read 2027-01-01): 13 of the 14 official picks settled since 2026-12-10 had no operator step | `apps/api/src/grading-service.ts`, `grading-service.test.ts`; live `settlement_records` | Shown on NBA and NFL. Other sports: read [`CURRENT_STATE.md`](../06_status/CURRENT_STATE.md) | Launch | Release |
 | Manual settlement and corrections | Operators | Deployed. Two real settlements recorded 2026-12-13 | `apps/api/src/settlement-service.ts`, `settlement-service.test.ts` | A corrected result isn't labelled as corrected for members | Launch | Release |
-| Result notice for each settled pick | Trial, VIP, VIP+ | Deployed. Two posted 2026-12-13 | `grading-service.ts`, `human-capper-recap-gate.ts`; issue #1747 comment 7666398930 | Switched off | Launch | Release |
-| Pick update, correction or withdrawal after posting | Trial, VIP, VIP+ | Not built | No code edits or follows up a sent pick | Part of section 2.2 | Launch | Alerts |
-| Live (in-game) official picks | Trial, VIP, VIP+ | Not built as a pick type | The form badges started games, `BetForm.tsx`. No live label, score or clock is stored, and no start-time check was found on submission | A live label and rule before any live pick is delivered | Later. Check at launch that no unlabelled live pick can go out | Release |
+| Result notice for each settled pick | Trial, VIP, VIP+ | **Live** as a one-line reply under the pick (2027-01-01). A mark on the pick itself is on `main`, not deployed | `grading-service.ts`; PRs #2146, #2147 | The mark is unproven in real Discord | Launch | Release |
+| Pick update, correction or withdrawal after posting | Trial, VIP, VIP+ | Updates: built, see section 2.2. Correction messages: deployed, off. Withdrawal: not checked on 2027-01-01 | `apps/worker/src/pick-notices.ts`; PR #2132 | Each kind needs its own yes from Griff | Launch | Alerts |
+| Live (in-game) official picks | Trial, VIP, VIP+ | Allowed after a warning (read 2027-01-01). Not a pick type | The form warns and asks the capper to confirm once the listed start has passed | No live label is stored. Whether such picks count in recaps is open | Later | Release |
 | Selected free picks | Free | Not built | No Free destination exists in code | Free label and its own destination | Launch | Game day |
 | Complete public settled record | All | Discord `/results` deployed. Website not built | `settlements-query.ts`; `apps/web` pages are static | Settled records on the website, with losses and corrections | Launch | Game day |
-| Daily, weekly and monthly recaps | All | Deployed with US Eastern times since 2026-12-16. Result of the first live test: not recorded here | `recap-scheduler.ts`, `recap-service.ts`, `recap-service.test.ts`; PR #1935 | The monthly time in code is 11 AM; the decision is 8 PM ET. Voids aren't counted | Launch | Alerts |
-| Discord `/recap` | All | Deployed but **broken** | `apps/discord-bot/src/commands/recap.ts:120` calls `/api/operator/capper-recap`. No route in `apps/api` serves it | Add the route or change the call | Launch | Alerts |
-| Pick, result and recap graphics | All | Tested, and **not connected** to delivery | `packages/presentation-cards`, `cards.test.ts`; PRs #1929, #1932 | Connect them. Text must still post if a card fails | Launch | Game day |
+| Daily, weekly and monthly recaps | All | **Live** since 2026-12-28, in the recaps channel, with pictures (read 2027-01-01). Daily 11 AM, weekly Monday 6 PM, monthly the 1st at 8 PM, all ET. Voids are counted | `recap-scheduler.ts`, `recap-service.ts`, `recap-service.test.ts` | Should a pick posted after the listed start count? Open | Launch | Alerts |
+| Discord `/recap` | All | Deployed. The missing route now exists (read 2027-01-01) | `apps/discord-bot/src/commands/recap.ts`; `/api/operator/capper-recap` in `apps/api/src/server.ts` | Not tried in real Discord for this reading | Launch | Alerts |
+| Pick and recap graphics | All | **Live** (read 2027-01-01). Text still posts if a picture fails | `packages/presentation-cards`, `cards.test.ts` | Alert cards are in an open PR | Launch | Game day |
 | Player or team picture on a pick | All | Deployed | `pick-asset-resolver.ts`, `pick-asset-resolver.test.ts`; PR #1848 | None known | Launch | Game day |
 
 ### 2.2 Pick-aware intelligence
 
-This is the product's main commercial difference. Today **no running process connects an alert to a
-published pick**.
+This is the product's main commercial difference. On 2027-01-01 **the code connects alerts to published picks, and no
+member has received one yet**. Alerts on a published pick go to the alerts channel, not the capper's pick thread (Griff,
+2027-01-01). The code still sends them to the pick's own thread, so that changes before they are switched on.
 
 | Capability | Tier | State | Evidence | Gap | Priority | Workstream |
 | --- | --- | --- | --- | --- | --- | --- |
-| Update on a published pick: line move | Trial, VIP, VIP+ | Not built | `packages/alert-runtime/src/alert-agent-service.ts` never refers to a pick. Its alerts hold event, market and player ids | Match to delivered picks, say whether the move helps or hurts, send once | Launch | Alerts |
-| Update on a published pick: injury or status | Trial, VIP, VIP+ | Not built. Parts are tested | `packages/alert-runtime/src/injury-notification-pass.ts:50` filters to players on open picks, but nothing calls it. Its source, `injury-placeholder-source.ts:8`, returns an empty list | A live source and something that runs it. Which leagues our provider covers is unknown. **Open launch blocker:** a league launches only when its source is proven, and at least one is needed | Launch | Alerts |
+| Update on a published pick: line move | Trial, VIP, VIP+ | Deployed, **off** (read 2027-01-01) | `packages/domain/src/pick-line-update.ts`, `apps/worker/src/pick-notices.ts` | Send to the alerts channel, decide who is notified, then a silent trial and Griff's yes | Launch | Alerts |
+| Update on a published pick: injury or status | Trial, VIP, VIP+ | The message path is deployed. A check that every book stopped moving a player's prices is deployed for NBA: it saves and posts nothing (read 2027-01-01) | `apps/api/src/pick-availability-updates.ts` | It asks members to check the player's status and is not an injury report. No injury source is connected. **Open launch blocker:** a league launches only when its source is proven, and at least one is needed | Launch | Alerts |
 | Update on a published pick: lineup | Trial, VIP, VIP+ | Not built | No collector, table or alert | Source unknown. **Open launch blocker**, same rule | Launch | Alerts |
-| Hedge on a published pick | Trial, VIP, VIP+ | Not built for picks | Whole-market detector only, below | Link to a pick, and validation before any member sees one | Launch, if validated | Alerts |
+| Hedge on a published pick | Trial, VIP, VIP+ | Deployed, **off**, before the game only (read 2027-01-01) | The line check above; PR #2142 | Validation before any member sees one | After launch | Alerts |
 | General line-movement alerts | Free gets general ones; VIP+ customizes | Tested. A scheduled GitHub job looks for moves. Since PR #1949 (2026-12-16) it saves and posts nothing unless `UNIT_TALK_LINE_ALERTS_LIVE` is `true`, and that isn't set | `packages/alert-runtime/src/alert-agent-service.ts`; `.github/workflows/ingestor-staleness-alert.yml` | Scheduled every 5 minutes, but the last 60 runs were about 10 hours apart on average. NBA, NHL and MLB only. Reads at most 10,000 rows, less than one full NBA save. Compares with the oldest price inside the hour, so a move can look small | Later | Alerts |
 | Hedge, middle and arbitrage detection | VIP+ | Tested, not running | `packages/domain/src/hedge-detection.ts`, `hedge-detection-service.test.ts` | Looks back 15 minutes and compares providers, so one provider can't produce a match | Later | Alerts |
-| Steam moves | VIP+ | Tested, same job as line movement, also switched off | `alert-agent-service.ts` | Same limits | Later | Alerts |
+| Steam moves | VIP+ for the whole market. On a published pick: Trial, VIP, VIP+ | The old detector is tested and off. A new one is in progress (2027-01-01) | `alert-agent-service.ts` needs three books in ten minutes but counts price feeds, not books, and we have one feed, so it can't fire | Every alert must name what moved, at how many books and when. We store no share of bets or money, so never call it "sharp money" | Wanted now (Griff, 2027-01-01) | Alerts |
 | Customizable alerts and filters | VIP+ | Not built | The builder in Command Center saves in the browser and sends nothing | Preferences, entitlement check, delivery | Later | Alerts |
 | Email, SMS or other external alerts | VIP+ | Not built | Code search | Everything | Future | Alerts |
 
@@ -257,5 +258,6 @@ For PM review. These follow the founder direction of 2026-12-16 and change no fo
    number of alerts is never a goal.
 8. **For everyone who can see the pick.** Trial, VIP and VIP+ get the same material facts at the same time.
 
-Before line alerts go live: compare with the price in force 60 minutes earlier, cover every saved price
-whatever the volume, and prove with a test that a move is caught at its full size.
+**Updated 2027-01-01.** A line alert says when the bet is no longer worth taking, or when the market turned against it. It
+judges the line and the price together and is never just "the price changed" (Griff, 2027-01-01). Estimates say "we
+estimate" and name their source. This replaces the earlier idea of comparing with the price 60 minutes before.
