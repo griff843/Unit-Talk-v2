@@ -116,6 +116,8 @@ export function mountRuler(root: HTMLElement, start: number, startScale: RulerSc
 
   const down = (event: PointerEvent) => {
     if (drag || event.button) return;
+    // Hears the release wherever it happens, so a press that wandered off can't be picked up by a later hover.
+    root.setPointerCapture(event.pointerId);
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, from: at, told, moving: false, lastX: event.clientX, time: event.timeStamp };
   };
   const move = (event: PointerEvent) => {
@@ -123,7 +125,6 @@ export function mountRuler(root: HTMLElement, start: number, startScale: RulerSc
     if (!drag.moving) {
       const across = Math.abs(event.clientX - drag.x);
       if (across < SLOP || across < Math.abs(event.clientY - drag.y)) return;
-      root.setPointerCapture(event.pointerId);
       Object.assign(drag, { moving: true, x: event.clientX, lastX: event.clientX, from: at, time: event.timeStamp });
       speed = 0;
       return;

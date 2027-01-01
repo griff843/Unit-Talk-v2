@@ -127,6 +127,15 @@ test('the ruler steps the odds, and scrolling past it never changes them', async
   await page.mouse.up();
   await expect(odds).toHaveValue('-105');
 
+  // A press near the edge that is let go outside is over: hovering back changes nothing.
+  await page.mouse.move(middle.x, box.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(middle.x, box.y - 20);
+  await page.mouse.up();
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
+  await expect(odds).toHaveValue('-105');
+
   await page.mouse.move(middle.x, middle.y);
   await page.mouse.down();
   await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
