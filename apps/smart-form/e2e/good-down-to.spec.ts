@@ -104,3 +104,32 @@ test('choosing the other team clears the limit', async ({ page }) => {
   await expect(limitLine(page)).toHaveValue('');
   await expect(limitOdds(page)).toHaveValue('');
 });
+
+test('the ruler steps the odds, and scrolling past it never changes them', async ({ page }) => {
+  await openSpread(page);
+  await price(page, 'Fixture Away').click();
+  const odds = page.getByLabel('Odds', { exact: true });
+  const track = page.getByRole('slider', { name: 'Slide odds' });
+  await expect(odds).toHaveValue('-110');
+  await page.getByRole('button', { name: 'Raise odds' }).click();
+  await expect(odds).toHaveValue('-105');
+  await page.getByRole('button', { name: 'Raise odds' }).click();
+  await expect(odds).toHaveValue('+100');
+  await track.press('ArrowLeft');
+  await expect(odds).toHaveValue('-105');
+
+  await track.scrollIntoViewIfNeeded();
+  const box = (await track.boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 4, middle.y - 60, { steps: 6 });
+  await page.mouse.up();
+  await expect(odds).toHaveValue('-105');
+
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(odds).toHaveValue(/^\+1\d\d$/);
+});

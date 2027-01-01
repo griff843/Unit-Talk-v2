@@ -562,10 +562,94 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
   .slip-sheet .bet-slip-panel { border-radius: 22px 22px 0 0; padding-top: 22px; }
   .mobile-slip-bar { grid-template-columns: minmax(0, 1fr); border-top: 0; background: linear-gradient(100deg, color-mix(in srgb, var(--team, #16181d) 46%, #0d0e11), #0d0e11 70%); box-shadow: 0 -14px 40px rgb(0 0 0 / .55); }
   .slip-progress { position: absolute; inset: 0 0 auto; height: 3px; background: hsl(var(--foreground)); transform-origin: 0 0; transition: transform var(--dur-base) var(--ease-out); }
-  .slip-peek strong { font-family: var(--condensed); font-size: 22px; font-weight: 700; line-height: 1.15; text-transform: uppercase; }
-  .slip-peek strong:has(b) { display: flex; gap: 7px; }
-  .slip-peek strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .slip-peek > span { flex: 1; }
-  .slip-peek strong b { flex: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; color: hsl(var(--mode, 220 8% 82%)); }
-  .slip-peek small { color: #c3c7ce; }
+}
+
+/* The card is there from the first touch and fills in with every choice. */
+.slip-stack { display: grid; gap: 12px; }
+.pick-kicker em { padding-inline: 7px; border-radius: 4px; background: #c8232c; color: #fff; font-style: normal; letter-spacing: .04em; }
+.pick-prompt { margin-top: 6px; font-size: 25px; font-weight: 600; color: #b9bdc4; animation: rise 160ms var(--ease-out); }
+.pick-prompt:first-child { font-size: 38px; color: #e6e7ea; }
+.smart-form-shell { position: relative; isolation: isolate; }
+.team-glow { position: absolute; inset: 0 0 auto; z-index: -1; height: 620px; opacity: .5; pointer-events: none; background: radial-gradient(90% 100% at 85% 0, var(--team, var(--home)), transparent 72%), radial-gradient(90% 100% at 10% 0, var(--team, var(--away)), transparent 72%); -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent); animation: glow var(--dur-base) ease-out; }
+@keyframes glow { from { opacity: 0; } }
+
+/* Numbers: big, typed or slid. */
+.signed-number[data-ruler] { border-radius: 14px; background: hsl(var(--fill)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); overflow: hidden; }
+.smart-form-shell .signed-number[data-ruler] input { height: 60px; padding-inline: 16px 60px; background: none; font-family: var(--condensed); font-size: 40px; font-weight: 700; line-height: 1; }
+.smart-form-shell .signed-number[data-ruler] input::placeholder { font-size: 20px; font-weight: 500; }
+.signed-number[data-ruler] > button { inset: 6px 6px auto auto; width: 48px; height: 48px; border: 0; border-radius: 10px; background: hsl(var(--fill-2)); }
+.signed-number[data-ruler]:focus-within { outline: 2px solid hsl(var(--primary)); outline-offset: 1px; }
+.smart-form-shell .signed-number[data-ruler] :is(input, input:focus-within) { outline: none; }
+.number-ruler { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; padding: 0 6px 6px; }
+.signed-number .number-ruler button { position: static; width: 48px; height: 48px; border: 0; border-radius: 10px; background: hsl(var(--fill-2)); font-size: 24px; }
+.signed-number .number-ruler button:active { transform: scale(.94); }
+.ruler-track { height: 58px; font-family: var(--condensed); cursor: grab; touch-action: pan-y; border-radius: 8px; user-select: none; -webkit-user-select: none; }
+.ruler-track:active { cursor: grabbing; }
+.ruler-track canvas { display: block; width: 100%; height: 100%; }
+.number-ruler:not([data-set]) canvas { opacity: .5; }
+
+/* Over and under are two halves: the side can't be missed. */
+.smart-form-shell .choice-row[aria-label="Over / Under"] .choice { min-height: 64px; border-radius: 14px; font-family: var(--condensed); font-size: 26px; font-weight: 700; text-transform: uppercase; }
+.price-sides button { min-height: 60px; border-radius: 12px; }
+.price-sides button > span:first-child { font-family: var(--condensed); font-size: 21px; font-weight: 700; text-transform: uppercase; }
+.price-sides button > span:last-child { font-size: 25px; }
+.price-sides button { gap: 8px; }
+@media (max-width: 360px) { .price-sides button { padding-inline: 11px; } .price-sides button > span:first-child { font-size: 18px; } .price-sides button > span:last-child { font-size: 22px; } }
+.price-row { background: linear-gradient(115deg, color-mix(in srgb, var(--team, hsl(220 12% 10%)) 62%, hsl(220 12% 10%)), hsl(220 12% 10%) 62%); }
+.smart-form-shell .price-row .price-sides button:not(.bg-primary) { background: rgb(255 255 255 / .1); }
+.price-row :is(.text-xs, .text-xs *) { color: #d3d6db; }
+
+.smart-form-shell button.team-price.team-price:not([aria-pressed="true"]) { background: linear-gradient(105deg, color-mix(in srgb, var(--team, hsl(var(--fill))) 62%, hsl(var(--fill))), hsl(var(--fill)) 68%); }
+.smart-form-shell .team-price:not([aria-pressed="true"]) :is(.text-xs, .text-xs *) { color: #d3d6db; }
+
+/* Saved: the card settles with one pass of light, then the next action. */
+.receipt-card { position: relative; overflow: hidden; border-radius: 14px; }
+.receipt-card::after { content: ''; position: absolute; inset: -10% -60%; background: linear-gradient(102deg, transparent 42%, rgb(255 255 255 / .4) 50%, transparent 58%); transform: translateX(70%); pointer-events: none; animation: sweep 700ms 120ms cubic-bezier(.4, 0, .2, 1) backwards; }
+@keyframes sweep { from { transform: translateX(-70%); } }
+.receipt-details summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; font-family: var(--condensed); font-size: 17px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+.receipt-details summary::after { content: '+'; font-size: 22px; }
+.receipt-details[open] summary::after { content: '−'; }
+.receipt-details > * + * { margin-top: 10px; }
+.receipt-actions button:first-child { background: hsl(var(--foreground)); color: hsl(var(--background)); font-weight: 600; }
+
+@media (min-width: 1024px) {
+  .slip-stack { position: sticky; top: 24px; }
+}
+@media (max-width: 1023px) {
+  html:has(.slip-stack) { scroll-padding: 178px 0 96px; }
+  .smart-form-shell section { scroll-margin-top: 0; }
+  .slip-column, .slip-stack { display: contents; }
+  .workspace-layout { gap: 20px; }
+  .live-card { order: -1; position: sticky; top: 0; z-index: 30; width: 100%; border-radius: 14px; box-shadow: 0 16px 36px rgb(0 0 0 / .6); }
+  .live-card .pick-card { padding: 11px 14px 9px; }
+  .live-card .pick-words { display: grid; align-content: center; min-height: 72px; margin-top: 4px; }
+  .live-card .pick-who { font-size: 38px; }
+  .live-card .pick-who[data-long] { font-size: 25px; }
+  .live-card .pick-who small { display: inline; font-size: .62em; }
+  .live-card :is(.pick-what, .pick-prompt) { margin-top: 2px; font-size: 26px; }
+  .live-card .pick-prompt:first-child { font-size: 38px; }
+  .live-card .pick-facts { margin: 4px -14px 0; padding: 7px 14px 0; }
+  .live-card .pick-facts div { display: grid; }
+  .live-card .pick-facts dd { font-size: 22px; line-height: 1.05; }
+  .live-card .pick-where { display: none; }
+  /* Before there is a game, its room goes to the list of games. */
+  .live-card .pick-card:has(.pick-prompt:first-child) .pick-facts { display: none; }
+  .live-card .pick-card:has(.pick-prompt:first-child) .pick-words { min-height: 52px; }
+  /* The card names the game, so the chosen game is one quiet line here. */
+  .smart-form-shell .offers-section[data-chosen] .offers-heading { min-height: 0; padding: 0; border-radius: 0; background: none; align-items: center; flex-wrap: wrap; }
+  .offers-section[data-chosen] .offers-heading::before { display: none; }
+  .smart-form-shell .offers-section[data-chosen] h2 { display: block; min-height: 0; font-size: 19px; line-height: 1.2; text-shadow: none; }
+  .offers-section[data-chosen] .game-side, .offers-section[data-chosen] .game-side:last-child { display: inline; text-align: left; line-height: inherit; }
+  .smart-form-shell .offers-section[data-chosen] h2 .sr-only { position: static; width: auto; height: auto; clip: auto; margin: 0; }
+  .offers-section[data-chosen] .offers-heading p { margin-top: 0; }
+  .offers-section[data-chosen] .offers-heading > div:first-child { flex: 1 1 190px; width: auto; }
+  .offers-section[data-chosen] [data-testid="offer-status"] { position: static; flex: none; }
+  .mobile-slip-bar { grid-template-columns: auto minmax(0, 1fr); align-items: stretch; padding-top: 11px; }
+  .slip-peek { justify-content: center; gap: 6px; min-width: 76px; min-height: 54px; padding-inline: 12px; border-radius: 12px; background: rgb(255 255 255 / .1); font-family: var(--condensed); font-size: 19px; font-weight: 600; }
+  .slip-peek > span { flex: none; }
+  .slip-sheet .bet-slip-panel { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 1023px) and (max-height: 700px) {
+  html:has(.slip-stack) { scroll-padding-top: 124px; }
+  .live-card .pick-facts { display: none; }
 }

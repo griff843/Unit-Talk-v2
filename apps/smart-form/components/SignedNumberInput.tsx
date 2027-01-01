@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { NumberRuler, type NumberRulerProps } from './NumberRuler';
 
 export const SIGNED_INTEGER_PATTERN = '[+-]?[0-9]+';
 export const SIGNED_DECIMAL_PATTERN = '[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)';
@@ -42,7 +43,15 @@ export interface SignedNumberInputProps
   integerOnly?: boolean;
   value?: number | string | undefined;
   onValueChange: (value: number | string | undefined) => void;
+  /** Adds a ruler with minus and plus under the field. It rests on `from`, or on the placeholder's example. */
+  ruler?: Pick<NumberRulerProps, 'kind' | 'name'> & { from?: number | undefined };
 }
+
+/** "e.g. -3.5" is also where an empty ruler rests. */
+const example = (placeholder: string | undefined) => {
+  const found = placeholder?.match(/[+-]?\d+(\.\d+)?/)?.[0];
+  return found === undefined ? undefined : Number(found);
+};
 
 /**
  * Phone number pads have no minus key, so the field carries its own plus/minus button. The two go
@@ -50,8 +59,8 @@ export interface SignedNumberInputProps
  * The form schema remains authoritative for numeric ranges.
  */
 export const SignedNumberInput = React.forwardRef<HTMLInputElement, SignedNumberInputProps>(
-  ({ className, integerOnly = false, onValueChange, value, ...props }, ref) => (
-    <div className="signed-number">
+  ({ className, integerOnly = false, onValueChange, value, ruler, ...props }, ref) => (
+    <div className="signed-number" data-ruler={ruler ? true : undefined}>
       <input
         {...props}
         ref={ref}
@@ -84,6 +93,7 @@ export const SignedNumberInput = React.forwardRef<HTMLInputElement, SignedNumber
       >
         ±
       </button>
+      {ruler && <NumberRuler {...ruler} from={ruler.from ?? example(props.placeholder)} value={value} onPick={onValueChange} />}
     </div>
   ),
 );

@@ -2,7 +2,6 @@
 
 import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import type { SubmitPickResult } from '@/lib/api-client';
 import type { LegSummary } from '@/lib/bet-slip';
 import type { BetFormValues } from '@/lib/form-schema';
@@ -48,12 +47,14 @@ function formatOdds(odds: number): string {
 }
 
 /** What both receipts share: the server's outcome, the pick's id and the way back to the form. */
-function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, card, children }: {
+function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, card, note, children }: {
   result: SubmitPickResult;
   onSubmitAnother: () => void;
   onSameGame?: (() => void) | undefined;
   startedNotice?: string | null;
   card?: React.ReactNode;
+  /** Anything the capper has to know about this pick, never hidden. */
+  note?: React.ReactNode;
   children: React.ReactNode;
 }) {
   // UTV2-1925: read from `result` -- what the SERVER determined -- never from
@@ -65,7 +66,7 @@ function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, card, chi
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, []);
   return (
     <div className="bet-slip-panel rounded-2xl p-6 sm:p-8 max-w-md w-full mx-auto space-y-6">
-      {card}
+      {card && <div className="receipt-card">{card}</div>}
       <div className="receipt-outcome" data-outcome={disposition.kind} role="status">
         {!card && (result.deliveryPosture === 'track-only' || result.deliveryPosture === 'delivered') && (
           <p className="receipt-mode" data-mode={result.deliveryPosture === 'track-only' ? 'track-only' : 'official'}>
@@ -86,16 +87,17 @@ function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, card, chi
         {onSameGame && <Button onClick={onSameGame} variant="outline">Another on this game</Button>}
       </div>
 
-      <Separator className="bg-border/50" />
+      {note}
 
-      {children}
-
-      <Separator className="bg-border/50" />
-
-      <div className="space-y-2.5">
-        <Row label="Pick ID" value={result.pickId} />
-        <Row label="Status" value={result.lifecycleState} />
-      </div>
+      {/* The card already says what the pick is, so the full record waits behind one tap. */}
+      <details className="receipt-details" open={!card || undefined}>
+        <summary>Full record</summary>
+        {children}
+        <div className="space-y-2.5">
+          <Row label="Pick ID" value={result.pickId} />
+          <Row label="Status" value={result.lifecycleState} />
+        </div>
+      </details>
     </div>
   );
 }
@@ -150,30 +152,32 @@ export function SuccessReceipt({
 
   return (
     <Receipt result={result} onSubmitAnother={onSubmitAnother} onSameGame={onSameGame} startedNotice={startedNotice}
-      card={<PickCard values={v} mode={mode} kicker={mode === 'unset' ? 'Your pick' : undefined} sportsbookName={sportsbookName ?? v.sportsbook} units={stake} wins={calcPayout(stake, v.odds)} />}>
+      card={<PickCard values={v} mode={mode} kicker={mode === 'unset' ? 'Your pick' : undefined} sportsbookName={sportsbookName ?? v.sportsbook} units={stake} wins={calcPayout(stake, v.odds)} />}
+      note={<>
+        {goodDownTo && <Row label="Good down to" value={formatGoodDownTo(goodDownTo, v.marketType)} />}
+        {playerProvenance === MANUAL_PLAYER_PROVENANCE && v.playerName && (
+        <div data-testid="receipt-manual-player" data-player-provenance={playerProvenance} className="space-y-1">
+          <Row label="Player" value={`${v.playerName} (manually entered, unverified)`} />
+          <p className="text-xs text-muted-foreground text-right">
+            Unverified identity: no reference player matched the name search (not proof of absence); no provider verification, no CLV.
+          </p>
+          {rejectedCandidateCount > 0 && (
+            <p className="text-xs text-muted-foreground text-right" data-testid="receipt-manual-player-confirmed">
+              You confirmed this is none of the {rejectedCandidateCount} suggested catalog player
+              {rejectedCandidateCount === 1 ? '' : 's'}.
+            </p>
+          )}
+        </div>
+        )}
+      </>}>
       <div className="space-y-2.5">
         {v.capper && <Row label="Capper" value={v.capper} />}
         <Row label="Sport" value={v.sport.toUpperCase()} />
         <Row label="Market" value={marketLabel} />
         {selection && <Row label="Selection" value={selection} />}
-        {playerProvenance === MANUAL_PLAYER_PROVENANCE && v.playerName && (
-          <div data-testid="receipt-manual-player" data-player-provenance={playerProvenance} className="space-y-1">
-            <Row label="Player" value={`${v.playerName} (manually entered, unverified)`} />
-            <p className="text-xs text-muted-foreground text-right">
-              Unverified identity: no reference player matched the name search (not proof of absence); no provider verification, no CLV.
-            </p>
-            {rejectedCandidateCount > 0 && (
-              <p className="text-xs text-muted-foreground text-right" data-testid="receipt-manual-player-confirmed">
-                You confirmed this is none of the {rejectedCandidateCount} suggested catalog player
-                {rejectedCandidateCount === 1 ? '' : 's'}.
-              </p>
-            )}
-          </div>
-        )}
         {v.eventName && <Row label="Matchup" value={v.eventName} />}
         {v.sportsbook && <Row label="Sportsbook" value={sportsbookName ?? v.sportsbook} />}
         <Row label="Odds" value={oddsDisplay} />
-        {goodDownTo && <Row label="Good down to" value={formatGoodDownTo(goodDownTo, v.marketType)} />}
         <Row label="Units" value={unitsDisplay} />
         {!result.duplicate && <Row label="Conviction" value={`${v.capperConviction}/10`} />}
         <Row label="Date" value={v.gameDate} />

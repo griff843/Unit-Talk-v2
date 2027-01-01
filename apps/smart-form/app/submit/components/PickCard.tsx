@@ -30,17 +30,23 @@ interface PickCardProps {
   wins?: number | null;
   /** Says what the card is when the server's answer, not the form, decided it. */
   kicker?: string | undefined;
+  /** What to choose next, shown where the pick will appear. */
+  prompt?: string | null;
+  /** The game's listed start has passed. */
+  started?: boolean;
 }
 
 /** The pick drawn like the card members get, filling in as it is entered. */
-export function PickCard({ values, mode, artwork, sportsbookName, units, wins, kicker }: PickCardProps) {
+export function PickCard({ values, mode, artwork, sportsbookName, units, wins, kicker, prompt = null, started = false }: PickCardProps) {
   const words = pickWords(values);
+  // Until there is a player or team, the card is about the game.
+  const named = words.who || values.eventName || '';
   // A total is about the game, so it is named by its two teams, away first.
-  const who = artwork?.secondaryTeamName && artwork.teamName && words.who === values.eventName ? `${artwork.teamName} @ ${artwork.secondaryTeamName}` : words.who;
+  const who = artwork?.secondaryTeamName && artwork.teamName && named === values.eventName ? `${artwork.teamName} @ ${artwork.secondaryTeamName}` : named;
   const { what } = words;
-  const split = values.marketType && getMarketTypeFamily(values.marketType) === 'player-prop' ? who.indexOf(' ') : -1;
+  const split = values.marketType && getMarketTypeFamily(values.marketType) === 'player-prop' && words.who ? who.indexOf(' ') : -1;
   // A game total belongs to both teams, so it wears both colours.
-  const sides = what && who.includes(' @ ') ? who.split(' @ ').map((team) => teamColor(values.sport, team) ?? '#2b3038') : null;
+  const sides = who.includes(' @ ') ? who.split(' @ ').map((team) => teamColor(values.sport, team) ?? '#2b3038') : null;
   const color = teamColor(values.sport, values.team || artwork?.teamName);
   const facts: Array<[string, string | null]> = [
     ['Odds', values.odds ? signed(Number(values.odds)) : null],
@@ -55,12 +61,14 @@ export function PickCard({ values, mode, artwork, sportsbookName, units, wins, k
       <p className="pick-kicker">
         <b>{kicker ?? (mode === 'official' ? 'Official pick' : mode === 'track-only' ? 'Track Only' : 'New pick')}</b>{' '}
         <span>{[values.sport, values.marketType && getMarketTypeLabel(values.marketType)].filter(Boolean).join(' ')}</span>
+        {started && <em>Started</em>}
       </p>
       <div className="pick-words" data-slip-label="Pick">
         {who && (split > 0
           ? <p className="pick-who"><small>{who.slice(0, split)}</small>{' '}{who.slice(split + 1)}</p>
           : <p className="pick-who" data-long={who.length > 16 || undefined}>{who}</p>)}
         {what && <p key={what} className="pick-what">{what}</p>}
+        {prompt && <p key={prompt} className="pick-prompt">{prompt}</p>}
       </div>
       <dl className="pick-facts">
         {facts.map(([label, value]) => (
@@ -68,7 +76,7 @@ export function PickCard({ values, mode, artwork, sportsbookName, units, wins, k
         ))}
       </dl>
       {(values.eventName || sportsbookName) && (
-        <p className="pick-where">{[words.who !== values.eventName && values.eventName, sportsbookName].filter(Boolean).join(' · ')}</p>
+        <p className="pick-where">{[named !== values.eventName && values.eventName, sportsbookName].filter(Boolean).join(' · ')}</p>
       )}
     </div>
   );

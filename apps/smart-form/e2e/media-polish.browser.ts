@@ -178,7 +178,6 @@ for (const sport of ['NHL', 'NBA'] as const) {
     await page.getByRole('option').first().waitFor();
     await contrast(page, '[role="option"][data-state="unchecked"]');
     await page.keyboard.press('Escape');
-    if (sport === 'NHL') await page.locator('.slip-peek').click();
     const artwork = page.getByTestId('participant-artwork');
     assert.equal(await artwork.getAttribute('data-player-id'), playerId(sport));
     // Player photos stay on the emblem until the API can verify the person pictured.
@@ -262,7 +261,6 @@ for (const mode of ['wrong-id', 'failed', 'broken'] as const) {
     await chooseMatchup(page, 'NHL');
     await completeProp(page, 'NHL');
     const artwork = page.getByTestId('participant-artwork');
-    await page.locator('.slip-peek').click();
     await artwork.locator('.participant-initials').waitFor();
     assert.equal(await artwork.locator('img').count(), 0);
     await noOverflow(page);
@@ -289,7 +287,6 @@ test('delayed artwork for the previous player is ignored after switching teams',
   release();
   await choosePlayer(page, 'NHL', 1);
   const artwork = page.getByTestId('participant-artwork');
-  await page.locator('.slip-peek').click();
   // Player photos stay on the emblem until the API can verify the person pictured.
     await artwork.locator('.participant-initials').waitFor();
   assert.equal(await artwork.getByRole('img', { name: `${playerNames.NHL[0]} headshot` }).count(), 0);
@@ -340,7 +337,6 @@ test('live browse maps legacy team IDs to canonical participant IDs for player s
   const request = page.waitForRequest(value => value.url().includes('/search/players?'));
   await choosePlayer(page, 'NHL');
   assert.equal(new URL((await request).url()).searchParams.get('teamId'), teamId('NHL'));
-  await page.locator('.slip-peek').click();
   const artwork = page.getByTestId('participant-artwork');
   assert.equal(await artwork.getAttribute('data-team-id'), teamId('NHL'));
   // Player photos stay on the emblem until the API can verify the person pictured.
@@ -376,7 +372,6 @@ test('NHL game total shows both canonical team logos and preserves the entered t
   await page.getByLabel('Odds', { exact: true }).fill('-115');
   await page.getByRole('button', { name: '8', exact: true }).click();
   await chooseTrackOnly(page);
-  await page.locator('.slip-peek').click();
   const artwork = page.getByTestId('participant-artwork');
   for (const side of [0, 1]) {
     await artwork.getByRole('img', { name: `${teams.NHL[side]} logo` }).waitFor();

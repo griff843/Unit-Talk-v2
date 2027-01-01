@@ -191,6 +191,10 @@ criteria 1 and 13). Payout is computed from American odds and units (`calcPayout
 Conviction (1–10, required) is entered here and mapped to submission `confidence` — see §6.2 for the
 contradiction this resolves.
 
+The pick is drawn as the card members get, and that card is on screen from the first touch: at the
+top of a phone, at the top of the slip on a computer. It asks for the next choice and fills in as
+choices are made. It is a preview only. The receipt draws it again from the server's answer.
+
 **Parlays** (rules agreed by Griff, 2026-12-31). The slip takes 2 to 12 legs and is sent as one pick:
 
 - The combined odds are worked out from the legs, or the capper types the sportsbook's price. With two
@@ -418,6 +422,8 @@ field away. Decimal *odds* keep `decimal` — that range is genuinely unsigned.
 **Updated 2027-01-01.** Both signed fields now use the number keypad together with a `±` button in
 the field (`components/SignedNumberInput.tsx`), so the sign no longer depends on the keyboard. The
 keypad may not be used on a signed field without that button.
+Lines and odds also have a ruler with minus and plus (`components/NumberRuler.tsx`). It never fills in
+or changes a number until it is moved sideways or pressed, so scrolling past it is safe. Typing always works.
 
 ### 6.2 Confidence on the operator form — CORRECTED
 

@@ -339,7 +339,7 @@ test('desktop MLB structured canonical event entry remains available', async ({ 
   await page.getByRole('button', { name: 'MLB', exact: true }).click();
   await page.getByLabel('Date').fill('2026-09-01');
   await page.getByRole('button', { name: /Yankees @ Red Sox/i }).click();
-  await expect(page.getByText('Yankees @ Red Sox', { exact: true })).toBeVisible();
+  await expect(page.locator('.live-card .pick-who').getByText('Yankees @ Red Sox', { exact: true })).toBeVisible();
   await page.screenshot({ path: '../../.out/smart-form-preview/regression/06-mlb-structured-desktop.png', fullPage: true });
   await page.getByRole('button', { name: /Moneyline/i }).first().click();
   await page.getByRole('button', { name: /Yankees.*fanatics.*Manual odds/i }).click();
@@ -425,7 +425,7 @@ test('structured fallback persists canonical side IDs with signed spread values 
   await page.getByRole('button', { name: /Celtics\s+team/i }).click();
   await page.getByLabel('Home Team').fill('Knicks');
   await page.getByRole('button', { name: /Knicks\s+team/i }).click();
-  await expect(page.getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: /Spread/i }).first().click();
   await expect(page.getByLabel('Matchup')).toHaveValue('Celtics @ Knicks');
@@ -907,7 +907,7 @@ async function openManualNbaMatchup(page: Page) {
   await page.getByRole('button', { name: /Celtics\s+team/i }).first().click();
   await page.getByLabel('Home Team').fill('Knicks');
   await page.getByRole('button', { name: /Knicks\s+team/i }).first().click();
-  await expect(page.getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Celtics @ Knicks', { exact: true })).toBeVisible();
 }
 
 async function submitAndReadPersistedPick(page: Page, request: APIRequestContext) {
@@ -996,7 +996,7 @@ test('structured NHL Shots on Goal player prop persists a hockey market and no d
   await page.getByRole('button', { name: /Bruins\s+team/i }).first().click();
   await page.getByLabel('Home Team').fill('Maple Leafs');
   await page.getByRole('button', { name: /Maple Leafs\s+team/i }).first().click();
-  await expect(page.getByText('Bruins @ Maple Leafs', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('canonical-matchup-builder').getByText('Bruins @ Maple Leafs', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Player Prop/i }).first().click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Bruins', exact: true }).click();
   await page.getByLabel('Player', { exact: true }).fill('Bruins Starter');

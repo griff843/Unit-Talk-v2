@@ -3319,6 +3319,7 @@ export function BetForm({
                           watchedValues.statType ??
                           'Prop';
                         const lineLabel = offer.line != null ? String(offer.line) : 'Line pending';
+                        const propPlayer = eventBrowse.participants.find((participant) => participant.participantType === 'player' && (participant.participantId === offer.participantId || participant.canonicalId === offer.participantId));
                         const participantLabel = offer.participantName ?? watchedValues.playerName ?? 'Player';
                         return (
                           <div
@@ -3328,6 +3329,7 @@ export function BetForm({
                               offer.participantId ?? 'participant',
                               offer.line ?? 'line',
                             ].join(':')}
+                            style={teamStyle(selectedSport, findPlayerSide(propPlayer?.teamId, matchupTeams)?.displayName ?? propPlayer?.teamName)}
                             className="price-row rounded-xl border border-border bg-background"
                           >
                             <div className="flex items-center justify-between gap-3">
@@ -3544,6 +3546,7 @@ export function BetForm({
                                 <FormLabel>Line</FormLabel>
                                 <FormControl>
                                   <SignedNumberInput
+                                    ruler={{ kind: 'line', name: 'line' }}
                                     step="0.5"
                                     placeholder={lineInputExample(selectedSport, 'player-prop', watchedValues.statType)}
                                     name={field.name}
@@ -3866,6 +3869,7 @@ export function BetForm({
                   <FormLabel>Line</FormLabel>
                   <FormControl>
                     <SignedNumberInput
+                      ruler={{ kind: 'line', name: 'line' }}
                       step="0.5"
                       placeholder={lineInputExample(selectedSport, 'player-prop', watchedValues.statType)}
                       name={field.name}
@@ -4080,6 +4084,7 @@ export function BetForm({
                         <FormLabel>{selectedMarketLabel ?? 'Spread'}</FormLabel>
                         <FormControl>
                           <SignedNumberInput
+                            ruler={{ kind: 'spread', name: 'line' }}
                             step="0.5"
                             placeholder="e.g. -3.5"
                             name={field.name}
@@ -4143,6 +4148,7 @@ export function BetForm({
                       <FormLabel>{selectedMarketLabel ?? 'Spread'}</FormLabel>
                       <FormControl>
                         <SignedNumberInput
+                          ruler={{ kind: 'spread', name: 'line' }}
                           step="0.5"
                           placeholder="e.g. -3.5"
                           name={field.name}
@@ -4247,6 +4253,7 @@ export function BetForm({
                         <FormLabel>{selectedMarketLabel ?? 'Total'}</FormLabel>
                         <FormControl>
                           <SignedNumberInput
+                            ruler={{ kind: 'line', name: 'line' }}
                             step="0.5"
                             placeholder={lineInputExample(selectedSport, 'total')}
                             name={field.name}
@@ -4292,6 +4299,7 @@ export function BetForm({
                       <FormLabel>{selectedMarketLabel ?? 'Total'}</FormLabel>
                       <FormControl>
                         <SignedNumberInput
+                          ruler={{ kind: 'line', name: 'line' }}
                           step="0.5"
                           placeholder={lineInputExample(selectedSport, 'total')}
                           name={field.name}
@@ -4441,6 +4449,7 @@ export function BetForm({
                         <FormLabel>Team Total</FormLabel>
                         <FormControl>
                           <SignedNumberInput
+                            ruler={{ kind: 'line', name: 'line' }}
                             step="0.5"
                             placeholder={lineInputExample(selectedSport, 'team-total')}
                             name={field.name}
@@ -4502,6 +4511,7 @@ export function BetForm({
                     <FormLabel>Team Total</FormLabel>
                     <FormControl>
                       <SignedNumberInput
+                        ruler={{ kind: 'line', name: 'line' }}
                         step="0.5"
                         placeholder={lineInputExample(selectedSport, 'team-total')}
                         name={field.name}
@@ -4526,6 +4536,15 @@ export function BetForm({
 
   return (
     <main id="main-content" className="smart-form-shell min-h-screen px-4 pb-40 sm:px-6 lg:px-8 lg:pb-12">
+      {/* The room takes the colour of the team, or of both teams until there is one. */}
+      {selectedSport && (selectedMatchup || watchedValues.team) && (
+        <div
+          key={`${selectedMatchupId}:${teamColor(selectedSport, watchedValues.team) ?? ''}`}
+          aria-hidden="true"
+          className="team-glow"
+          style={{ ...(selectedMatchup ? gameColors(selectedMatchup, selectedSport) : {}), ...teamStyle(selectedSport, watchedValues.team) }}
+        />
+      )}
       <header className="smart-form-brand mx-auto flex max-w-7xl items-center justify-between gap-4">
         <BrandLogo />
         <h1 className="workspace-title">New pick</h1>
@@ -4841,6 +4860,7 @@ export function BetForm({
                         <FormLabel>Odds</FormLabel>
                         <FormControl>
                           <SignedNumberInput
+                            ruler={{ kind: 'odds', name: 'odds' }}
                             integerOnly
                             placeholder="e.g. -110"
                             name={field.name}
@@ -4877,6 +4897,7 @@ export function BetForm({
                                 <FormLabel>Worst number</FormLabel>
                                 <FormControl>
                                   <SignedNumberInput
+                                    ruler={{ kind: getMarketTypeFamily(selectedMarketType) === 'spread' ? 'spread' : 'line', name: 'worst number', from: Number(watchedValues.line) || undefined }}
                                     placeholder={lineInputExample(selectedSport, getMarketTypeFamily(selectedMarketType), watchedValues.statType)}
                                     name={field.name}
                                     ref={field.ref}
@@ -4898,6 +4919,7 @@ export function BetForm({
                               <FormLabel>Worst price</FormLabel>
                               <FormControl>
                                 <SignedNumberInput
+                                  ruler={{ kind: 'odds', name: 'worst price', from: Number(watchedValues.odds) || undefined }}
                                   integerOnly
                                   placeholder="e.g. -120"
                                   name={field.name}

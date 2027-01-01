@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/button';
 import { SignedNumberInput } from '@/components/SignedNumberInput';
 import { Spinner } from '@/components/ui/spinner';
 import { betFormSchema, type BetFormValues } from '@/lib/form-schema';
-import { calcPayout, buildSelectionString } from '@/lib/form-utils';
+import { buildSelectionString, calcPayout } from '@/lib/form-utils';
 import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
-import { getMarketTypeLabel, type MarketTypeId } from '@/lib/market-types';
+import { getMarketTypeFamily, type MarketTypeId } from '@/lib/market-types';
 import type { LegSummary } from '@/lib/bet-slip';
 import type { ParticipantArtworkProps } from './ParticipantArtwork';
 import { PickCard, pickWords } from './PickCard';
@@ -220,10 +220,6 @@ export function BetSlipPanel({
   parlay = null,
   manualPlayerName = null,
 }: BetSlipPanelProps) {
-  const marketLabel = values.marketType ? getMarketTypeLabel(values.marketType as MarketTypeId) : null;
-  const selection = values.marketType && values.sport
-    ? buildSelectionString(values as BetFormValues)
-    : null;
   const payout = !parlay && values.units && values.odds
     ? calcPayout(values.units, values.odds)
     : null;
@@ -269,23 +265,39 @@ export function BetSlipPanel({
     if (needsLeg) window.scrollTo({ top: 0 });
     else onSubmit();
   }
-  const barPick = parlay
-    ? `${legs.length} ${legs.length === 1 ? 'leg' : 'legs'}${parlay.odds === null ? '' : ` at ${formatOdds(parlay.odds)}`}`
-    : selection || (values.sport ? marketLabel ?? (values.eventName ? 'Choose a market' : 'Choose a game') : 'Choose a sport to start');
-  const words = parlay ? null : pickWords(values);
-  const barColor = parlay ? undefined : teamColor(values.sport, values.team || artwork?.teamName);
+  const words = pickWords(values);
+  const family = values.marketType ? getMarketTypeFamily(values.marketType as MarketTypeId) : null;
+  // The form keeps the leg that was just added, so the card must not offer it as another one.
+  const added = Boolean(parlay && values.sport && values.marketType) && legs.some((leg) => leg.eventName === values.eventName && leg.selection === buildSelectionString(values as BetFormValues));
+  // The card asks for the one thing it needs next, where the answer will appear.
+  const prompt = !values.sport ? 'Choose a sport'
+    : !values.eventName ? 'Choose a game'
+    : !family ? 'Choose a market'
+    : !words.who ? (family === 'player-prop' ? 'Choose a player' : 'Choose a team')
+    : family === 'moneyline' || family === 'spread' || values.direction ? null
+    : family === 'player-prop' || family === 'total' || family === 'team-total' ? 'Over or under?' : null;
+  const barColor = teamColor(values.sport, values.team || artwork?.teamName);
   // What is still missing, out of the seven things every pick needs.
   const progress = parlay ? 1 : values.sport ? Math.max(1 / 7, 1 - Math.min(remaining.length, 6) / 7) : 0;
-  const barTerms = [
-    !parlay && values.odds ? formatOdds(Number(values.odds)) : null,
-    values.units ? `${values.units}u` : null,
-    payout !== null && Number.isFinite(payout) ? `wins ${payout.toFixed(2)}u` : null,
-  ].filter(Boolean).join(' · ');
 
   return (
-    <>
+    <div className="slip-stack">
+      {/* On a phone the card stays at the top of the screen, on a computer at the top of the slip. */}
+      <div className="live-card">
+        <PickCard
+          values={values}
+          mode={mode}
+          artwork={artwork}
+          sportsbookName={sportsbookName ?? values.sportsbook}
+          units={parlay ? undefined : values.units}
+          wins={payout}
+          kicker={!parlay ? undefined : added ? 'In your slip' : `Leg ${legs.length + 1}, not added yet`}
+          prompt={prompt}
+          started={started}
+        />
+      </div>
       {sheetOpen && <button type="button" className="slip-scrim lg:hidden" aria-label="Close slip" onClick={() => setSheetOpen(false)} />}
-      <div id="slip-sheet" className="slip-sheet lg:sticky lg:top-6 h-fit" data-open={sheetOpen}>
+      <div id="slip-sheet" className="slip-sheet h-fit" data-open={sheetOpen}>
         <div className="bet-slip-panel rounded-2xl p-5 space-y-4">
           {/* Header */}
           <div className="slip-heading">
@@ -294,10 +306,6 @@ export function BetSlipPanel({
               <p className="text-sm font-semibold text-foreground">{values.capper}</p>
             )}
           </div>
-
-          {hasMinimum && (
-            <PickCard values={values} mode={mode} artwork={artwork} sportsbookName={sportsbookName ?? values.sportsbook} units={values.units} wins={payout} />
-          )}
 
           {legs.length > 0 && (
             <>
@@ -384,10 +392,7 @@ export function BetSlipPanel({
           aria-controls="slip-sheet"
           onClick={() => setSheetOpen((open) => !open)}
         >
-          <span>
-            <strong>{words?.who && words.what ? <><span>{words.who}</span>{' '}<b data-mode={mode}>{words.what}</b></> : barPick}</strong>
-            <small>{started && <em>Game started. </em>}{barTerms || 'See your slip'}</small>
-          </span>
+          <span>{parlay ? `${legs.length} ${legs.length === 1 ? 'leg' : 'legs'}` : 'Slip'}</span>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 11.5 9 6.5l5 5" /></svg>
         </button>
         <Button
@@ -401,6 +406,6 @@ export function BetSlipPanel({
           {isSubmitting ? <><Spinner className="mr-2 h-4 w-4" />Sending…</> : submitLabel}
         </Button>
       </div>
-    </>
+    </div>
   );
 }

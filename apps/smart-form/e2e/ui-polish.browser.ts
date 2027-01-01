@@ -154,7 +154,6 @@ test('mobile player-prop entry keeps long names and canonical payload identity',
   await page.getByRole('button', { name: 'Over -110', exact: true }).click();
   await page.getByRole('button', { name: '8', exact: true }).click();
   await chooseTrackOnly(page);
-  await page.locator('.slip-peek').click();
   assert.match(await page.locator('[data-slip-label="Pick"]').innerText(), /Montgomery-Washington III/i);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
   await page.screenshot({ path: screenshotPath('mobile-player-prop.png'), fullPage: true });
