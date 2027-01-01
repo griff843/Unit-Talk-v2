@@ -1,3 +1,5 @@
+import { BEST_BET_UNITS } from '@unit-talk/contracts';
+
 /**
  * Pure Discord presentation. Callers supply canonical data and retain all
  * authorization, routing, settlement and activation decisions.
@@ -246,7 +248,30 @@ function legFields(legs: readonly PresentationLeg[]): PresentationField[] {
 function oddsLabel(odds: unknown): string | undefined {
   return finiteMetric(odds) && odds !== 0 ? `${odds > 0 ? '+' : ''}${odds}` : undefined;
 }
+/** The capper's breakdown as members read it. */
+export interface BreakdownPresentation {
+  why: string;
+  risk?: string | undefined;
+  goodDownTo?: string | null | undefined;
+}
+const BREAKDOWN_TITLE = 'Why we like it';
+const breakdownDetails = (breakdown: BreakdownPresentation) => [
+  { name: 'Good down to', value: knownText(breakdown.goodDownTo), inline: false },
+  { name: 'What would change our mind', value: knownText(breakdown.risk), inline: false },
+];
+/** What stays under the pick card once the card has replaced the text post. */
+export function buildBreakdownPresentation(
+  breakdown: BreakdownPresentation,
+  stakeUnits: number | null,
+): PresentationEmbed {
+  return buildPresentationEmbed('official-pick', {
+    title: stakeUnits !== null && stakeUnits >= BEST_BET_UNITS ? `Best Bet · ${BREAKDOWN_TITLE}` : BREAKDOWN_TITLE,
+    description: breakdown.why,
+    fields: breakdownDetails(breakdown),
+  });
+}
 export interface PickPresentationInput {
+  breakdown?: BreakdownPresentation | null | undefined;
   selection?: string | null | undefined;
   market?: string | null | undefined;
   line?: number | null | undefined;
@@ -325,6 +350,9 @@ export function buildPickPresentation(
         inline: true,
       },
       { name: 'Thesis', value: knownText(input.notes), inline: false },
+      ...(input.breakdown
+        ? [{ name: BREAKDOWN_TITLE, value: knownText(input.breakdown.why), inline: false }, ...breakdownDetails(input.breakdown)]
+        : []),
     ],
     timestamp: input.timestamp,
     thumbnailUrl: input.thumbnailUrl,

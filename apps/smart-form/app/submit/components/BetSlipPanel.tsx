@@ -6,6 +6,7 @@ import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
 import { SignedNumberInput } from '@/components/SignedNumberInput';
 import { Spinner } from '@/components/ui/spinner';
+import { breakdownProblem } from '@/lib/breakdown';
 import { betFormSchema, type BetFormValues } from '@/lib/form-schema';
 import { buildSelectionString, calcPayout } from '@/lib/form-utils';
 import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
@@ -251,7 +252,7 @@ export function BetSlipPanel({
     odds: 'Odds', units: 'Units', capperConviction: 'Conviction',
     team: 'Team', playerName: 'Player', statType: 'Stat', line: 'Line',
     direction: 'Over or under', gameDate: 'Date', capper: 'Capper',
-    trackOnly: 'Official or Track Only',
+    trackOnly: 'Official or Track Only', breakdownWhy: 'Breakdown', breakdownRisk: 'What would change your mind',
   };
   const goodDownTo = validation.success ? resolveGoodDownTo(validation.data) : null;
   const remaining = validation.success ? [] : [...new Set(validation.error.issues.map(
@@ -272,7 +273,7 @@ export function BetSlipPanel({
 
   const mode = values.trackOnly === undefined ? 'unset' : values.trackOnly ? 'track-only' : 'official';
   const noun = parlay ? 'Parlay' : 'Pick';
-  const nextField = parlay ? (mode === 'unset' ? labels.trackOnly : null) : remaining[0] ?? null;
+  const nextField = parlay ? (mode === 'unset' ? labels.trackOnly : breakdownProblem(values) ? labels.breakdownWhy : null) : remaining[0] ?? null;
   // The button says what pressing it does, so a pick is never sent as the wrong kind.
   const needsLeg = Boolean(parlay) && legs.length < 2;
   const submitLabel = needsLeg ? 'Add another leg' : nextField ? `Add: ${nextField}`

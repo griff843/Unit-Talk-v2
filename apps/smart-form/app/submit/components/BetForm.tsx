@@ -61,6 +61,8 @@ import {
   type PlayerSearchResolution,
   type SmartFormIdentityMode,
 } from '@/lib/form-utils';
+import { BEST_BET_UNITS, BREAKDOWN_RISK_MAX, BREAKDOWN_WHY_MAX } from '@unit-talk/contracts/submission';
+import { breakdownProblem, needsBreakdown } from '@/lib/breakdown';
 import {
   betFormSchema,
   clampUnits,
@@ -1075,6 +1077,8 @@ export function BetForm({
       odds: undefined,
       goodDownToLine: undefined,
       goodDownToOdds: undefined,
+      breakdownWhy: '',
+      breakdownRisk: '',
       line: undefined,
       gameDate: easternDateIso(new Date()),
       trackOnly: undefined,
@@ -1088,6 +1092,8 @@ export function BetForm({
   const selectedMatchupRef = useRef(selectedMatchupId);
   selectedMatchupRef.current = selectedMatchupId;
 
+  const hasLegsRef = useRef(false);
+  hasLegsRef.current = slipLegs.length > 0;
   // A limit belongs to one pick. It never carries over to another game, market or side.
   const limitScope = JSON.stringify([
     watchedValues.sport, watchedValues.gameDate, watchedValues.marketType, watchedValues.eventName,
@@ -1097,7 +1103,15 @@ export function BetForm({
     form.setValue('goodDownToLine', undefined);
     form.setValue('goodDownToOdds', undefined);
     form.clearErrors(['goodDownToLine', 'goodDownToOdds']);
+    // So does a breakdown, unless it is the parlay's: that one stays while legs are chosen.
+    if (!hasLegsRef.current) clearBreakdown();
   }, [limitScope, form]);
+
+  function clearBreakdown() {
+    form.setValue('breakdownWhy', '');
+    form.setValue('breakdownRisk', '');
+    form.clearErrors(['breakdownWhy', 'breakdownRisk']);
+  }
 
   const legSummaries = useMemo(() => summarizeSlip(slipLegs), [slipLegs]);
   const slipProblem = parlayProblem(slipLegs, sportsbookOdds);
@@ -1110,7 +1124,7 @@ export function BetForm({
   );
 
   function handleAddLeg() {
-    const result = addLeg(slipLegs, { ...form.getValues(), trackOnly: form.getValues('trackOnly') ?? true }, buildLegPayload, () => crypto.randomUUID());
+    const result = addLeg(slipLegs, { ...form.getValues(), breakdownWhy: undefined, breakdownRisk: undefined, trackOnly: form.getValues('trackOnly') ?? true }, buildLegPayload, () => crypto.randomUUID());
     if (!result.ok) {
       // `result.legs` is the unchanged list: a refusal never discards the legs
       // the operator has already committed.
@@ -1118,6 +1132,8 @@ export function BetForm({
       setSlipRefusal(result.refusal.message);
       return;
     }
+    // What was written was about this one pick, not about the parlay it now starts.
+    if (slipLegs.length === 0) clearBreakdown();
     const added = result.legs[result.legs.length - 1];
     if (added) setLegStarts((current) => ({ ...current, [added.id]: gameStart }));
     setSlipLegs(result.legs);
@@ -1135,6 +1151,7 @@ export function BetForm({
 
   function handleRemoveLeg(id: string) {
     setSlipLegs((current) => removeLeg(current, id));
+    if (slipLegs.length === 1) clearBreakdown();
     setSlipRefusal(null);
     // The sportsbook's price was for the legs as they were.
     setSportsbookOdds(undefined);
@@ -2613,7 +2630,7 @@ export function BetForm({
       const message = [...document.querySelectorAll<HTMLElement>('[data-field-error]')].find((element) => element.offsetParent);
       message?.scrollIntoView({ block: 'center' });
       message?.parentElement
-        ?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])')
+        ?.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled])')
         ?.focus({ preventScroll: true });
     });
   }
@@ -2739,6 +2756,12 @@ export function BetForm({
       form.setError('trackOnly', { type: 'required', message: 'Choose Official pick or Track Only' });
       return;
     }
+    const missingBreakdown = breakdownProblem(form.getValues());
+    if (missingBreakdown) {
+      onInvalid({ breakdownWhy: { type: 'required', message: missingBreakdown } });
+      form.setError('breakdownWhy', { type: 'required', message: missingBreakdown });
+      return;
+    }
     const lateNotice = describeStartedLegs();
     if (lateNotice && !lateConfirmed) {
       setLateConfirm({ notice: lateNotice, official: !form.getValues('trackOnly'), send: () => void submitParlay(true) });
@@ -2746,8 +2769,8 @@ export function BetForm({
     }
     if (!beginSubmission()) return;
     try {
-      const { units, trackOnly, capper } = form.getValues();
-      const terms = { units, trackOnly, sportsbookOdds, capper: effectiveCapper?.capperId ?? capper };
+      const { units, trackOnly, capper, breakdownWhy, breakdownRisk } = form.getValues();
+      const terms = { units, trackOnly, breakdownWhy, breakdownRisk, sportsbookOdds, capper: effectiveCapper?.capperId ?? capper };
       const result = await submitPick(buildParlayPayload(slipLegs, terms));
       dismiss();
       // Awaited, so that a second tap can't send again before the receipt replaces the button.
@@ -2833,7 +2856,7 @@ export function BetForm({
     const { sport, gameDate, sportsbook, eventName, awayParticipantName, homeParticipantName } = form.getValues();
     form.reset({
       sport, gameDate, sportsbook, eventName, awayParticipantName, homeParticipantName,
-      playerName: '', statType: '', team: '', units: 1,
+      playerName: '', statType: '', team: '', units: 1, breakdownWhy: '', breakdownRisk: '',
       capper: effectiveCapper?.capperId,
       trackOnly: closedSport ? true : undefined,
     });
@@ -2851,6 +2874,7 @@ export function BetForm({
             setSubmittedParlay(null);
             setSlipLegs([]);
             form.setValue('units', 1.0);
+            clearBreakdown();
             form.setValue('trackOnly', undefined as never);
             setSportsbookOdds(undefined);
           }}
@@ -2911,6 +2935,8 @@ export function BetForm({
               odds: undefined,
               goodDownToLine: undefined,
               goodDownToOdds: undefined,
+              breakdownWhy: '',
+              breakdownRisk: '',
               line: undefined,
               direction: undefined,
               capper: effectiveCapper?.capperId,
@@ -5238,6 +5264,43 @@ export function BetForm({
                       </FormItem>
                     )}
                   />
+
+                  <details
+                    className="limit-field breakdown-field md:col-span-2"
+                    open={needsBreakdown(watchedValues) || Boolean(form.formState.errors.breakdownWhy || form.formState.errors.breakdownRisk) || undefined}
+                  >
+                    <summary>Breakdown{needsBreakdown(watchedValues) ? '' : ' (optional)'}</summary>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {watchedValues.trackOnly ? 'Saved with your pick. Track Only is never posted.'
+                        : `Members read this under the pick card.${watchedValues.units >= BEST_BET_UNITS ? ` At ${BEST_BET_UNITS}u and up it is posted as a Best Bet.` : ''}`}
+                    </p>
+                    <FormField
+                      control={form.control}
+                      name="breakdownWhy"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Why we like it</FormLabel>
+                          <FormControl>
+                            <textarea {...field} value={field.value ?? ''} rows={4} maxLength={BREAKDOWN_WHY_MAX} placeholder="Two or three sentences in your own words" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="breakdownRisk"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>What would change your mind (optional)</FormLabel>
+                          <FormControl>
+                            <textarea {...field} value={field.value ?? ''} rows={2} maxLength={BREAKDOWN_RISK_MAX} placeholder="e.g. He is ruled out, or the line passes 29.5" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </details>
 
                   {effectiveCapper && (
                     <div className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3">

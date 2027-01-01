@@ -29,7 +29,7 @@ import {
   type PlayerSearchResolution,
 } from '../lib/form-utils.ts';
 import type { CanonicalParticipantResolution } from '@unit-talk/contracts';
-import { betFormSchema, type BetFormValues } from '../lib/form-schema.ts';
+import { betFormSchema, legSchema, type BetFormValues } from '../lib/form-schema.ts';
 import type { CatalogData } from '../lib/catalog.ts';
 import type { BrowseSearchResult } from '../lib/api-client.ts';
 
@@ -1245,7 +1245,7 @@ test('a pick the form stops is described by the fields the capper sees, in form 
     'Missing or not valid: Odds, Conviction, Official pick or Track Only.',
   );
   // Every field of the form has a name to show.
-  for (const field of Object.keys(betFormSchema._def.schema.shape)) {
+  for (const field of Object.keys(legSchema._def.schema.shape)) {
     assert.match(describeInvalidFields({ [field]: true }), /^Missing or not valid: [A-Z]/u, field);
   }
   assert.equal(describeInvalidFields({}), 'Check the highlighted fields and submit again.');

@@ -96,6 +96,33 @@ test('a limit better than the pick blocks the submission and says why', async ({
   expect(submitted).toHaveLength(0);
 });
 
+test('an official 3 unit pick asks for its breakdown, sends it, and another pick starts without it', async ({ page }) => {
+  const submitted = await openSpread(page);
+  await price(page, 'Fixture Away').click();
+  await openTicket(page);
+  await page.getByRole('button', { name: '8', exact: true }).click();
+  await page.getByRole('button', { name: '3u', exact: true }).click();
+  const why = page.getByLabel('Why we like it', { exact: true });
+  await expect(why).toBeHidden();
+  await page.getByRole('radio', { name: /^Official pick/ }).check();
+  await expect(why).toBeVisible();
+  const send = page.locator('[data-testid="smart-form-submit-button"]:visible');
+  await expect(send).toHaveText('Add: Breakdown');
+  await send.click();
+  await expect(page.getByText(/units or more need a breakdown/)).toBeVisible();
+  await expect(why).toBeFocused();
+  expect(submitted).toHaveLength(0);
+  await why.fill('The away line starts two new guards this week.');
+  await leaveTicket(page);
+  await price(page, 'Fixture Home').click();
+  await openTicket(page);
+  await expect(why).toHaveValue('');
+  await why.fill('The home line starts two new guards this week.');
+  await send.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]!.metadata).toMatchObject({ breakdown: { why: 'The home line starts two new guards this week.' } });
+});
+
 test('choosing the other team clears the limit', async ({ page }) => {
   await openSpread(page);
   await price(page, 'Fixture Away').click();
