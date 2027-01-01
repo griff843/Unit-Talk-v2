@@ -791,21 +791,23 @@ test('/results leads with a mark and the units, and never shows an internal mark
   );
 });
 
-test('/results keeps the stat of a prop whose selection is only a side', () => {
+test('/results keeps the stat of a prop whose selection leaves it out', () => {
   const text = buildResultsEmbeds(
-    ['a', 'b', 'c'].map((id) => makeRecentSettlement({ id: `s-${id}`, pick_id: id })),
+    ['a', 'b', 'c', 'd'].map((id) => makeRecentSettlement({ id: `s-${id}`, pick_id: id })),
     [
       makeQueriedPick({ id: 'a', selection: 'over', market: 'player_points_ou', odds: -110, stake_units: 1 }),
       makeQueriedPick({ id: 'b', selection: 'Under 7.5', market: 'assists-all-game-ou', odds: -110, stake_units: 1 }),
+      makeQueriedPick({ id: 'd', selection: 'Aaron Judge Over 0.5', market: 'player_batting_home_runs_ou', odds: -110, stake_units: 1 }),
       makeQueriedPick({ id: 'c', selection: 'Oso Ighodaro Points O 7.5', market: 'player_points_ou', odds: -110, stake_units: 1 }),
     ],
   )[0]!.toJSON().description;
   assert.equal(
     text,
     [
-      '✅ `+0.91u` **over** · player points',
+      '✅ `+0.91u` **over** · points',
       '✅ `+0.91u` **Under 7.5** · assists',
       '✅ `+0.91u` **Oso Ighodaro Points O 7.5**',
+      '✅ `+0.91u` **Aaron Judge Over 0.5** · batting home runs',
     ].join('\n'),
   );
 });
