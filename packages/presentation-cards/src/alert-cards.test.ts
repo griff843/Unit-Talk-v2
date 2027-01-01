@@ -46,7 +46,7 @@ const moved = (now: { line: number; odds: number }, words: object = {}): Body<Pi
 });
 const steam = (now: { line: number | null; odds: number }, words: object = {}): Body<PickAlertView> => ({
   alert: 'steam', now: { ...now, book: 'DraftKings' }, books: 5,
-  words: { why: '4 books moved away from our side within about 20 minutes.', out: "Haven't bet it? Check the price before you bet. It may be gone.", ...words },
+  words: { why: '4 books moved towards our side within about 20 minutes.', out: "Haven't bet it? Check the price before you bet. It may be gone.", ...words },
 });
 const covered = (line: number | null, odds: number, over: object = {}): Body<PickAlertView> =>
   ({ alert: 'covered', other: { line, odds, book: 'DraftKings' }, against: 107, ahead: 12, push: false, ...over }) as Body<PickAlertView>;
@@ -74,6 +74,7 @@ const samples: [id: string, pick: string, body: Body<PickAlertView>, pick2?: Par
   ['moved-total', 'clippers-hornets-over', moved({ line: 206.5, odds: -110 })],
   ['steam', 'prop-photo', steam({ line: 27.5, odds: -120 })],
   ['steam-inside-limit', 'prop-photo-long', steam({ line: 50.5, odds: -125 }, { out: "Still inside the capper's limit of Over 52.5 at -120. Check the price before you bet." })],
+  ['steam-against', 'prop-photo', steam({ line: 27.5, odds: 105 }, { why: '4 books moved away from our side within about 20 minutes.', out: 'The books moved away from our side. Check the news before you bet.' })],
   ['steam-moneyline', 'warriors-ml', steam({ line: null, odds: -210 })],
   ['both', 'prop-photo', both(31.5, [28, 31])],
   ['both-under', 'prop-photo', both(23.5, [24, 27], {}), { side: 'under' }],
