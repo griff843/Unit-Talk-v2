@@ -61,7 +61,7 @@ export async function runPickAvailabilityUpdates(
         result.checked += 1;
         const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
         const save = async (key: string, message: { title: string; text: string }) => {
-          if (await pickNotices.recordUpdate({ key: `${pick.id}:availability:${key}`, kind: 'availability', pickId: pick.id, ...message, expiresAt })) {
+          if (await pickNotices.recordUpdate({ key: `${pick.id}:availability:${key}`, kind: 'availability', pickId: pick.id, ...message, expiresAt, details: { pickId: pick.id } })) {
             result.saved += 1;
           }
         };

@@ -55,7 +55,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     (pick.side && position.side !== pick.side)
   )
     return null;
-  const altText = `${title}. ${text.replace(/\s*\n\s*/gu, ' ')}`;
+  const altText = `${title}. ${text.replace(/\s*\n\s*/gu, ' ')} Pick by ${pick.capper}.`;
 
   /** The book's price behind the words, found by the words, so the two cannot disagree. */
   const priced = (list: unknown, from: PublishedPickPosition, said: unknown, book: unknown): AlertPrice | null => {
@@ -126,6 +126,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     costs: finiteMetric(change) ? inHundred(change) : null,
     fair: finiteMetric(fair) ? inHundred(fair) : null,
     needed: inHundred(needed),
+    gain: playable['gain'] === 'price' ? 'price' : 'number',
     breakEven: finiteMetric(breakEven) ? inHundred(breakEven) : null,
     pastResults: playable['pastResults'] === true,
     together: details['together'] === true,

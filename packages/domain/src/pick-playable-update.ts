@@ -21,6 +21,8 @@ export type PickPlayableUpdate =
       fair: number | null; needed: number;
       /** What the price now has to win to break even. Null when the line moved too, because then it isn't the same bet. */
       breakEven: number | null;
+      /** `turned`: what is better for our side at that book than what was posted. */
+      gain?: 'number' | 'price';
       /** The estimate also rests on how NBA players' past results spread around a line, not on prices alone. */
       pastResults: boolean;
       /** `turned`: what betting the other side at that book would do for someone who has the posted bet. */
@@ -113,7 +115,7 @@ export function evaluatePickPlayable(
     books: current.length, change, fair, needed,
     breakEven: quote.line === position.line ? chanceOf(quote.odds) : null,
     pastResults: change !== null && (state === 'late' ? [quote] : current).some((one) => one.line !== position.line),
-    ...(state === 'turned' ? { otherSide: otherSideOf(position, quote.line, offers, now, market) } : {}),
+    ...(state === 'turned' ? { gain: quote.line !== null && harderBy(position, quote.line) < 0 ? 'number' as const : 'price' as const, otherSide: otherSideOf(position, quote.line, offers, now, market) } : {}),
   });
   const measured = current.flatMap((quote) => {
     const line = lineCost(position, quote.line, market);
@@ -244,8 +246,8 @@ export function pickPlayableText(
     title: `Market turned · ${selection}`,
     text: `Posted: ${update.posted}.${only ?? ` ${every} we checked are easier now, such as ${update.now} (${update.book}).`} ${
       update.fair === null ? 'No book we checked still has our number.'
-        : `From ${source}, we estimate our bet wins ${inHundred(update.fair)} in 100. At the posted price it needs ${inHundred(update.needed)} to break even.`
-    }\nHaven't bet it? Check the news first. ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}.\n`
+        : `From ${source}, we estimate the posted bet wins ${inHundred(update.fair)} in 100. At the posted price it needs ${inHundred(update.needed)} to break even.`
+    }\nHaven't bet it? ${update.now} is ${update.gain === 'number' ? 'an easier number' : 'a better price'} than ours, but that alone isn't a reason to bet. Check the news first. ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}.\n`
       + `Already bet it? ${alreadyHave(update.otherSide)}`,
   };
 }

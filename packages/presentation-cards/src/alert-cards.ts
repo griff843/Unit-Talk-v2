@@ -41,6 +41,7 @@ export type PickAlertView = {
       limit?: string;
       /** What the price now needs to break even, when only the price moved. */
       breakEven?: number | null;
+      gain?: 'number' | 'price';
       /** The estimate also rests on past NBA results. */
       pastResults?: boolean;
       /** Our estimate of wins in 100 for the posted bet, and what its price needs. */
@@ -127,10 +128,8 @@ function warningWords(a: Warning): Words {
     why:
       a.fair === null
         ? 'No book we checked still has our number.'
-        : `We estimate ${a.fair} wins in 100 from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}. It needs ${a.needed}.`,
-    out: a.together
-      ? 'Check the news. Several books moved at once. We can’t tell why.'
-      : 'Check the news first. We don’t know why it moved.',
+        : `Posted bet: we estimate ${a.fair} in 100 from ${a.pastResults ? 'odds, past results' : 'the books’ odds'}. Needs ${a.needed}.`,
+    out: `${a.gain === 'price' ? 'Better price' : 'Easier number'} now, but that alone isn’t a reason to bet. Check the news.`,
     in: `Ride it out or add ${side}. It cuts a loss, but a win too.${
       a.otherSide?.bothLose ? ` ${a.otherSide.bothLose}.` : ''
     }`,
@@ -390,10 +389,17 @@ export function pickAlertCard(
     d.boxes.push({ id: 'league', x: 1096, y: 26, width: 50, height: 50 });
     b += picture(mark.dataUri, 1096, 26, 50);
   }
-  const eyebrow = d.text('eyebrow', 76, 124, 'PICK UPDATE', {
-    size: 30,
+  const by = `PICK BY ${p.capper}`.toUpperCase();
+  const fits = (size: number, tracking: number): boolean =>
+    measure(by, size, 'BarlowCondensed-SemiBold', tracking * size) <= 420;
+  let bySize = 30;
+  const spacing = fits(bySize, 0.14) ? 0.14 : 0.02;
+  while (bySize > 22 && !fits(bySize, spacing)) bySize--;
+  if (!fits(bySize, spacing)) return null;
+  const eyebrow = d.text('eyebrow', 76, 124, by, {
+    size: bySize,
     weight: 600,
-    tracking: 0.14,
+    tracking: spacing,
     fill: tone,
   });
   b +=

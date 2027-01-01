@@ -59,9 +59,10 @@ const samples: [id: string, pick: string, body: Body<PickAlertView>, pick2?: Par
   ['late-big-price', 'warriors-ml', warn({ line: null, odds: 1150 }, { breakEven: 8, needed: 7 }), { odds: 1400 }],
   ['late-total', 'clippers-hornets-over', warn({ line: 215.5, odds: -110 }, { costs: null })],
   ['late-long-name', 'prop-photo-long', warn({ line: 50.5, odds: -125 })],
+  ['late-long-capper', 'prop-photo', warn({ line: 29.5, odds: -112 }), { capper: 'Christopher Montgomery-Wellington' }],
   ['late-team-unknown', 'prop-team-unknown', warn({ line: 33.5, odds: -110 })],
   ['turned', 'prop-photo', warn({ line: 25.5, odds: -112 }, { alert: 'turned', books: 2, fair: 42, pastResults: true, otherSide: { side: 'Under', bothLose: '26 or 27 loses both' } })],
-  ['turned-price-only', 'mavericks-ml', warn({ line: null, odds: 145 }, { alert: 'turned', fair: 39, needed: 45, otherSide: { side: null, bothLose: null } }), { odds: 120 }],
+  ['turned-price-only', 'mavericks-ml', warn({ line: null, odds: 145 }, { alert: 'turned', gain: 'price', fair: 39, needed: 45, otherSide: { side: null, bothLose: null } }), { odds: 120 }],
   ['turned-together', 'clippers-hornets-over', warn({ line: 207.5, odds: -110 }, { alert: 'turned', books: 6, together: true, otherSide: { side: 'Under', bothLose: '208 to 211 loses both' } })],
   ['turned-spread', 'warriors-ml', warn({ line: 3.5, odds: -110, book: 'Fanatics' }, { alert: 'turned', books: 5, otherSide: { side: null, bothLose: 'Both can lose' } }), { market: 'spread', line: -2.5, odds: -110 }],
   ['moved', 'prop-photo', moved({ line: 29.5, odds: 105 })],
@@ -83,6 +84,9 @@ for (const [id, pick, body, changes] of samples)
     const card = pickAlertCard(view, context, sample.photo ? photos[sample.photo] : null);
     assert.ok(card);
     assert.equal(card.altText, 'Saved title. Saved text.');
+    const [by, market] = ['eyebrow', 'market'].map((id) => card.boxes.find((box) => box.id === id)!);
+    const letters = `PICK BY ${view.pick.capper}`.length;
+    assert.ok(market!.x - by!.x > letters * 8, `the capper's name runs into the market: ${JSON.stringify([by, market])}`);
     for (const [i, a] of card.boxes.entries()) {
       assert.ok(a.x >= 48 && a.y >= 20 && a.x + a.width <= 1160 && a.y + a.height <= 665, `outside ${JSON.stringify(a)}`);
       for (const b of card.boxes.slice(i + 1))
