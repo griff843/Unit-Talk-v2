@@ -102,7 +102,7 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION public.pick_notice_game_started(jsonb);
+DROP FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text);
 ALTER TABLE public.pick_notice_settings DROP COLUMN updates_channel_id;
 
 COMMIT;

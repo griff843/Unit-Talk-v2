@@ -24,6 +24,13 @@ test('a hedge is worth a message when both can win often enough to pay the fees'
   assert.deepEqual(under.wins, [14, 15, 16]);
 });
 
+test('a very low line gives no "both can win": the estimate is far too high there', () => {
+  const threes = { sport: 'NBA', providerMarketKey: 'threePointersMade-all-game-ou' };
+  assert.equal(state(pick('player_prop', 'over', 0.5, 120), two(1.5, 120, -150), threes), 'none');
+  assert.equal(state(pick('player_prop', 'under', 1.5, 120), two(0.5, -150, 120), threes), 'none');
+  assert.equal(state(pick('player_prop', 'over', 1.5, 120), two(2.5, 200, -130), threes), 'both', 'from 1.5 it holds up');
+});
+
 test('a cheap enough other side covers the pick whatever happens', () => {
   const knicks = pick('moneyline', 'under', null, 150);
   assert.equal(state(knicks, two(null, 100, -120)), 'covered');

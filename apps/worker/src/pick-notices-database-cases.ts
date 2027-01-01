@@ -282,6 +282,28 @@ test('"the line moved" never follows an update that said more', { skip }, async 
   assert.equal(await update(hidden, `${hidden}:line:better`), true, 'the stronger update still follows');
 });
 
+test('a hedge members cannot see holds nothing back', { skip }, async () => {
+  const id = await pick();
+  await switchTo(true, 'hedge-updates');
+  const hedge = (pickId: string) => notices.recordUpdate({ key: `${pickId}:line:hedge`, kind: 'line', pickId, title: 'Both can win', text: 'x', expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  await hedge(id);
+  assert.equal(await update(id, `${id}:line:moved-harder`), true);
+  await drain();
+  assert.deepEqual(posts.map((post) => post.title), ['Line moved']);
+});
+
+test('a weaker update still waiting is dropped once a stronger one is saved', { skip }, async () => {
+  await switchTo(true, 'line-updates');
+  for (const [weak, strong] of [['moved-harder', 'better'], ['steam-with', 'worse'], ['moved-easier', 'steam-against'], ['moved-harder', 'hedge']]) {
+    const id = await pick();
+    await update(id, `${id}:line:${weak}`);
+    await update(id, `${id}:line:${strong}`);
+  }
+  await switchTo(false, 'line-updates');
+  await drain();
+  assert.deepEqual(await statuses(), ['expired', 'sent', 'expired', 'sent', 'expired', 'sent', 'expired', 'sent']);
+});
+
 test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
   const quiet = [
     await pick({ metadata: { distributionMode: 'track-only' }, deliver: false }),
