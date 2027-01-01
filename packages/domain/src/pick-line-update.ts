@@ -26,11 +26,32 @@ export interface CurrentBookOffer {
 
 /** `better`: the pick holds a better number than the market now offers. */
 export type PickLineUpdate =
-  | { state: 'moved'; pickNumber: 'better' | 'worse'; marketNumber: string; postedNumber: string; books: number }
+  | { state: 'moved'; pickNumber: 'better' | 'worse'; marketNumber: string; postedNumber: string; books: number; onlyBook?: string }
   | { state: 'none'; reason: string };
 
-/** The existing line alerts' "notable" sizes, in points. */
-const LINE_STEP = { spread: 2, total: 1.5, player_prop: 0.5 } as const;
+/** The existing line alerts' "notable" sizes, in points. A player line has no single size: see playerLineStep. */
+const LINE_STEP = { spread: 2, total: 1.5 } as const;
+/**
+ * How far NBA players finish from their line, for a line of 1. It grows with the square root of
+ * the line. Measured January 1, 2027 on 3,372 DraftKings lines and their results, December 26 to 30.
+ */
+const NBA_RESULT_SPREAD: Readonly<Record<string, number>> = {
+  'points-all-game-ou': 1.78,
+  'points+rebounds-all-game-ou': 1.72,
+  'points+rebounds+assists-all-game-ou': 1.67,
+  'points+assists-all-game-ou': 1.63,
+  'rebounds-all-game-ou': 1.12,
+  'rebounds+assists-all-game-ou': 1.14,
+  'assists-all-game-ou': 1.11,
+  'threePointersMade-all-game-ou': 1.19,
+};
+/** A player line counts as moved after a quarter of that distance: two points at 13.5, one rebound at 5.5. */
+const PLAYER_STEP_SHARE = 0.25;
+/** Other player lines are not measured. Five in a hundred keeps half a yard from counting. */
+const UNMEASURED_PLAYER_STEP_SHARE = 0.05;
+const MIN_PLAYER_STEP = 0.5;
+/** One book is enough only when no other listed book has the market, and the line moved this much further. */
+const ONE_BOOK_STEPS = 2;
 /** A moneyline is judged by its chance of winning: ten cents means far more at -110 than at -425. */
 const MONEYLINE_STEP = 0.03;
 const MIN_BOOKS = 2;
@@ -40,6 +61,24 @@ export const LINE_UPDATE_BOOKS = ['pinnacle', 'draftkings', 'fanduel', 'betmgm',
 const MAX_AGE_MS = 15 * 60_000;
 const MAX_CLOCK_SKEW_MS = 60_000;
 
+/** The feed's own names for the market. Only a player line needs them. */
+export interface PickMarket {
+  sport: string | null;
+  providerMarketKey: string;
+}
+
+/** How far this player usually finishes from this line, or null when that has not been measured. */
+export function playerResultSpread(market: PickMarket | undefined, line: number): number | null {
+  const spread = market?.sport === 'NBA' && Object.hasOwn(NBA_RESULT_SPREAD, market.providerMarketKey)
+    ? NBA_RESULT_SPREAD[market.providerMarketKey]! : null;
+  return spread === null || !(line > 0) ? null : spread * Math.sqrt(line);
+}
+
+function playerLineStep(market: PickMarket | undefined, line: number): number {
+  const spread = playerResultSpread(market, line);
+  return Math.max(MIN_PLAYER_STEP, spread === null ? UNMEASURED_PLAYER_STEP_SHARE * Math.abs(line) : PLAYER_STEP_SHARE * spread);
+}
+
 const none = (reason: string): PickLineUpdate => ({ state: 'none', reason });
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 
@@ -47,9 +86,13 @@ export function evaluatePickLine(
   position: PublishedPickPosition,
   offers: readonly CurrentBookOffer[],
   now: Date,
+  market?: PickMarket,
 ): PickLineUpdate {
   const current = currentQuotes(position, offers, now);
-  if (current.length < MIN_BOOKS) return none('fewer than two books have a current price');
+  // A book that stopped pricing the market still has its old row here, so it still counts as listed.
+  const onlyBook = position.marketType === 'player_prop' && current.length === 1
+    && new Set(offers.flatMap((offer) => offer.bookmakerKey ?? [])).size === 1;
+  if (current.length < MIN_BOOKS && !onlyBook) return none('fewer than two books have a current price');
   const numbers = current.map((quote) => quote.line ?? quote.odds);
 
   if (position.marketType === 'moneyline') {
@@ -66,14 +109,16 @@ export function evaluatePickLine(
   }
 
   if (position.line === null || !Number.isFinite(position.line)) return none('the pick has no line');
-  const market = middleBook(numbers, position.line, (line) => line);
-  const change = market - position.line;
-  if (Math.abs(change) < LINE_STEP[position.marketType]) return none('the line is close to the posted one');
+  const middle = middleBook(numbers, position.line, (line) => line);
+  const change = middle - position.line;
+  const step = position.marketType === 'player_prop' ? playerLineStep(market, position.line) : LINE_STEP[position.marketType];
+  if (Math.abs(change) < step * (onlyBook ? ONE_BOOK_STEPS : 1)) return none('the line is close to the posted one');
   // An over wants a low number. An under, and a spread seen from its own team, want a high one.
   const wantsLow = position.marketType !== 'spread' && position.side === 'over';
   return {
     state: 'moved', pickNumber: change > 0 === wantsLow ? 'better' : 'worse',
-    marketNumber: showLine(position, market), postedNumber: showLine(position, position.line), books: current.length,
+    marketNumber: showLine(position, middle), postedNumber: showLine(position, position.line), books: current.length,
+    ...(onlyBook ? { onlyBook: bookName(current[0]!.bookmakerKey) } : {}),
   };
 }
 
@@ -87,8 +132,9 @@ export function pickLineUpdateText(
     title: `Line moved · ${selection}`,
     text: `Now ${update.marketNumber}. Posted at ${update.postedNumber}.\n${
       update.pickNumber === 'better'
-        ? 'The posted number is better than what most books offer now.'
+        ? `The posted number is better than what ${update.onlyBook ? `${update.onlyBook} offers` : 'most books offer'} now.`
         : 'The market has moved away from this pick.'}${
+      update.onlyBook ? `\nOnly ${update.onlyBook} has this line among the books we check.` : ''}${
       goodDownTo.state === 'within'
         ? `\nGood down to ${goodDownTo.limit}: ${goodDownTo.book} has ${goodDownTo.best}.`
         : ''}`,
@@ -134,6 +180,10 @@ function currentQuotes(position: PublishedPickPosition, offers: readonly Current
     if (!seen || at > seen.at) byBook.set(offer.bookmakerKey, { quote: { line, odds, bookmakerKey: offer.bookmakerKey }, at });
   }
   return [...byBook.values()].map((entry) => entry.quote);
+}
+
+function bookName(key: string): string {
+  return V1_REFERENCE_DATA.sportsbooks.find((book) => book.id === key)?.name ?? key;
 }
 
 function showLine(position: PublishedPickPosition, line: number): string {
@@ -197,7 +247,7 @@ export function evaluateGoodDownTo(
   })[0]!;
   return {
     state: past ? 'past' : 'within', limit: showQuote(position, limit), best: showQuote(position, best),
-    book: V1_REFERENCE_DATA.sportsbooks.find((book) => book.id === best.bookmakerKey)?.name ?? best.bookmakerKey,
+    book: bookName(best.bookmakerKey),
     books: current.length,
   };
 }

@@ -69,7 +69,7 @@ export async function runPickLineUpdates(
           })) result.saved += 1;
           continue;
         }
-        const update = evaluatePickLine(feed.position, offers, now);
+        const update = evaluatePickLine(feed.position, offers, now, { sport: pick.sport_id, providerMarketKey: feed.providerMarketKey });
         if (update.state === 'none') continue;
         const saved = await pickNotices.recordUpdate({
           // Once for each direction, so a line that keeps moving does not keep posting.
