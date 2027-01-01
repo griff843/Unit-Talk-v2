@@ -135,7 +135,8 @@ function plainLine(p: OfficialPickView, a: PickAlertView): string {
       ? `the ${named}`
       : named;
   if (a.alert === 'both') return `Got the posted bet? Adding ${side} wins both if it lands ${landing(a.wins)}.`;
-  return `Got the posted bet? ${dollars(a.against)} on ${side} for each $100 ends at least $${a.ahead} up${a.push ? ', unless it pushes' : ''}.`;
+  // True only at this price, which can change after it was read.
+  return `Got the posted bet? ${dollars(a.against)} at ${oddsLabel(a.other.odds)} on ${side} per $100 ends at least $${a.ahead} up${a.push ? ', unless it pushes' : ''}.`;
 }
 const dollars = (amount: number): string => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 const landing = ([first, last]: readonly [number, number]): string =>
