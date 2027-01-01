@@ -26,6 +26,7 @@ import type { RepositoryBundle } from '@unit-talk/db';
 import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
 import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
 import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
+import { resolvePickArtwork, type PickArtworkOptions } from './pick-asset-resolver.js';
 import {
   recapCardsReleased,
   type RecapDetail,
@@ -74,6 +75,8 @@ export interface RecapCardOptions {
   fetchImpl?: typeof fetch;
   photoFetchImpl?: typeof fetch;
   photoCacheDir?: string;
+  /** Test seam for confirming a player's current photo. */
+  resolveHeadshot?: PickArtworkOptions['resolveHeadshot'];
   loadCards?: () => Promise<Cards>;
   limits?: Partial<Record<keyof typeof RECAP_CARD_LIMITS, number>>;
   log?: (line: Record<string, unknown>) => void;
@@ -433,12 +436,35 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       const teams = new Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>();
       const photos = new Map<string, RecapPhoto | null>();
       let photosLeft: number = limits.photosMs;
+      const current = new Map<string, Awaited<ReturnType<typeof resolvePickArtwork>>>();
+      /** A pick saved before its player had a photo: the photo on file now, confirmed as at submission. */
+      const currentPhoto = async (queued: ReturnType<typeof queuedPick>) => {
+        const { market, metadata } = queued.payload as { market: string; metadata: Record<string, unknown> };
+        const id = metadata['participantId'] ?? metadata['playerId'];
+        if (typeof id !== 'string') return null;
+        if (!current.has(id)) {
+          if (photosLeft <= 0) return null;
+          const from = performance.now();
+          current.set(
+            id,
+            await resolvePickArtwork({ participantId: id, marketKey: market }, repositories.participants, {
+              deadlineMs: Math.max(0, Math.min(limits.photoMs * 2, photosLeft, left())),
+              ...(options.resolveHeadshot ? { resolveHeadshot: options.resolveHeadshot } : {}),
+            }),
+          );
+          photosLeft -= performance.now() - from;
+          inTime();
+        }
+        const { url, verified } = current.get(id)!;
+        return cards.confirmedPhoto({
+          payload: { ...queued.payload, metadata: { ...metadata, thumbnailUrl: url, thumbnailVerified: verified } },
+        });
+      };
       /** A photo that is missing, refused or slow gives null, and never costs the recap its card. */
       const photoOf = async (entry: Priced, view: OfficialPickView, capper: string): Promise<RecapPhoto | null> => {
-        const source =
-          view.market === 'player-prop' && view.team
-            ? cards.confirmedPhoto(queuedPick(entry, capper))
-            : null;
+        if (view.market !== 'player-prop' || !view.team) return null;
+        const queued = queuedPick(entry, capper);
+        const source = cards.confirmedPhoto(queued) ?? (await currentPhoto(queued));
         if (!source) return null;
         const key = `${source.participantId}|${source.url}`;
         const known = photos.get(key);

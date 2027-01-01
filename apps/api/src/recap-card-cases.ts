@@ -956,12 +956,22 @@ async function withPhotos(
     period?: 'daily' | 'weekly';
     cappers?: Record<string, string>;
     alter?: (png: Buffer, svg: string) => Buffer;
+    /** The photo on file now for the sample's player, and what confirming it finds. */
+    onFile?: string;
+    confirmed?: string | null;
   } = {},
 ) {
   const bytes = await readFile(
     new URL('../../../packages/presentation-cards/assets/fixtures/nba-1628369.png', import.meta.url),
   );
   const repositories = world(inputs, options.cappers ? { cappers: options.cappers } : {});
+  const findById = repositories.participants.findById.bind(repositories.participants);
+  if (options.onFile)
+    repositories.participants.findById = (async (id: string) =>
+      id.startsWith('player:')
+        ? { id, participant_type: 'player', display_name: 'Player', sport: 'NBA', metadata: { headshot_url: options.onFile } }
+        : findById(id)) as typeof findById;
+  const confirming: string[] = [];
   const detail = await computeRecapDetail(options.period ?? 'daily', repositories, options.period === 'weekly' ? new Date('2026-12-21T23:30:00.000Z') : NOW);
   assert.ok(detail);
   const fake = discord();
@@ -978,6 +988,11 @@ async function withPhotos(
       botToken: 'fixture-token',
       fetchImpl: fake.fetchImpl,
       photoCacheDir,
+      resolveHeadshot: async (name) => {
+        confirming.push(name);
+        const url = options.confirmed === undefined ? (options.onFile ?? null) : options.confirmed;
+        return { url, reason: url ? 'confirmed' : 'identity-mismatch' };
+      },
       photoFetchImpl: (async (url: string | URL | Request) => {
         fetched.push(String(url));
         return options.photo
@@ -1001,7 +1016,7 @@ async function withPhotos(
   } finally {
     await rm(photoCacheDir, { recursive: true, force: true });
   }
-  return { lines, svgs, fetched, patches: fake.sent.filter((s) => s.method === 'PATCH') };
+  return { lines, svgs, fetched, confirming, patches: fake.sent.filter((s) => s.method === 'PATCH') };
 }
 const propSample = LAYOUT_SAMPLES.find((sample) => sample.id === 'prop-photo')!;
 /** A won prop with a photo the API confirmed when the pick was submitted. */
@@ -1069,6 +1084,22 @@ test('recap cards: a photo that is unconfirmed, missing or slow gives the logo c
       assert.equal(out.fetched.length, fetches, name);
     }),
   );
+});
+
+test('recap cards: a pick saved without a photo shows the one its player has now, once confirmed', async () => {
+  const unsaved = wonProp({ thumbnailUrl: undefined, thumbnailVerified: undefined });
+  const found = await withPhotos([...december16(), unsaved, unsaved], { onFile: PHOTO_URL });
+  assert.equal(heads(found.svgs[0]!), 2);
+  assert.equal(playerBehind(found.svgs[0]!), true);
+  assert.equal(found.confirming.length, 1, 'one player is confirmed once');
+  const weekly = await withPhotos([...december16(), unsaved], { period: 'weekly', onFile: PHOTO_URL });
+  assert.equal(playerBehind(weekly.svgs[0]!), true);
+  const refused = await withPhotos([...december16(), unsaved], { onFile: PHOTO_URL, confirmed: null });
+  assert.equal(refused.patches.length, 1);
+  assert.equal(heads(refused.svgs[0]!), 0);
+  assert.deepEqual(refused.fetched, []);
+  const saved = await withPhotos([...december16(), wonProp()], { onFile: PHOTO_URL });
+  assert.deepEqual(saved.confirming, [], 'a saved photo needs no second look');
 });
 
 test('recap cards: a card too large with photos is sent without them', async () => {

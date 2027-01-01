@@ -260,7 +260,8 @@ and results as the text.
   the player, or the team's logo, large over the team's color. A loss or push has the Unit Talk mark, with the player
   or logo small. The record and ROI are in the alt text only.
 - **Which photo:** only the address the API confirmed for exactly that player when the pick was submitted, by the pick
-  card's rule. Only approved hosts are read.
+  card's rule. A pick saved before its player had a photo uses the one on file now, confirmed the same way (2027-01-01).
+  Only approved hosts are read.
 - **A photo never costs a card.** One that is unconfirmed, missing or over 1.5 seconds, or past 12 seconds for the whole
   recap, gives the team logo. A card that can't be used with photos, or is over 800 KB, is drawn again without them.
 
