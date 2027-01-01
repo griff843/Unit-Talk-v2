@@ -2092,6 +2092,22 @@ test('WORK-2026122402: a player another writer creates first is merged, not repl
   assert.equal(table.state.rows.length, 1);
 });
 
+test('a value worked out from the stored row is worked out again when another writer got there first', async () => {
+  const table = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);
+  table.state.beforeWrite = () => table.otherWriter('p1', { team_external_id: 'C' });
+  const seen: unknown[] = [];
+  const metadataFromStored = (stored: Record<string, unknown> | null) => {
+    seen.push(stored?.['team_external_id'] ?? null);
+    return stored?.['team_external_id'] === 'C' ? {} : { team_external_id: 'B' };
+  };
+  const [row] = await table.repository.upsertManyByExternalId([{ ...rosterInput('p1', {}), metadataFromStored }]);
+  assert.deepEqual(seen, ['A', 'C']);
+  assert.deepEqual(row!.metadata, { team_external_id: 'C' });
+
+  const [created] = await participantTable([]).repository.upsertManyByExternalId([{ ...rosterInput('p2', {}), metadataFromStored }]);
+  assert.deepEqual([seen.at(-1), created!.metadata], [null, { team_external_id: 'B' }]);
+});
+
 test('a planned write is refused when the stored row moved on after it was planned', async () => {
   const planned = { ...rosterInput('p1', { team_external_id: 'B' }), expectedMetadata: { team_external_id: 'A' } };
   const moved = participantTable([{ id: 'p1', metadata: { team_external_id: 'A' } }]);

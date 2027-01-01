@@ -2624,7 +2624,7 @@ export class InMemoryParticipantRepository implements ParticipantRepository {
     // Preserve enrichment-only fields (headshot_url, logo_url) managed by the
     // enrichment service. The ingestor passes null for these — do not overwrite
     // a previously enriched value with null.
-    const incomingMeta = input.metadata as Record<string, unknown>;
+    const incomingMeta = participantMetadataToSend(input, existing);
     const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
     // Keep keys the caller did not send. Other writers own other keys (the availability
     // feed writes `availability`), and an ordinary ingest upsert must not erase them.
@@ -7729,11 +7729,21 @@ function participantDisplayName(
   return input.displayName;
 }
 
+/** The metadata an upsert sends, with the part worked out from the stored row. */
+function participantMetadataToSend(
+  input: ParticipantUpsertInput,
+  existing: Pick<ParticipantRow, 'metadata'> | null | undefined,
+): Record<string, unknown> {
+  if (!input.metadataFromStored) return input.metadata;
+  const stored = existing ? ((existing.metadata as Record<string, unknown> | null) ?? {}) : null;
+  return { ...input.metadata, ...input.metadataFromStored(stored) };
+}
+
 function participantUpsertRow(
   input: ParticipantUpsertInput,
   existing: ParticipantRow | null,
 ) {
-  const incomingMeta = input.metadata as Record<string, unknown>;
+  const incomingMeta = participantMetadataToSend(input, existing);
   const existingMeta = (existing?.metadata as Record<string, unknown>) ?? {};
   // Keep keys the caller did not send. Other writers own other keys (the availability
   // feed writes `availability`), and an ordinary ingest upsert must not erase them.
