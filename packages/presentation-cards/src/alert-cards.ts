@@ -32,6 +32,8 @@ export type PickAlertView = {
   pick: OfficialPickView;
   /** The saved message, read to people who can't see the picture. */
   altText: string;
+  /** When the game starts, such as `Fri, Jan 2 · 7:30 PM ET`. */
+  starts?: string | null;
 } & (
   | {
       alert: 'late' | 'turned';
@@ -375,6 +377,13 @@ export function pickAlertCard(
   const spacing = fits(bySize, 0.14) ? 0.14 : 0.02;
   while (bySize > 22 && !fits(bySize, spacing)) bySize--;
   if (!fits(bySize, spacing)) return null;
+  if (a.starts)
+    b += d.text('starts', mark ? 1076 : 1144, 60, a.starts.toUpperCase(), {
+      size: 30,
+      weight: 600,
+      tracking: 0.04,
+      anchor: 'end',
+    }).svg;
   const eyebrow = d.text('eyebrow', 76, 124, by, {
     size: bySize,
     weight: 600,

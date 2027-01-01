@@ -88,10 +88,11 @@ const samples: [id: string, pick: string, body: Body<PickAlertView>, pick2?: Par
 for (const [id, pick, body, changes] of samples)
   test(`the ${id} alert draws in full with nothing overlapping`, async () => {
     const sample = await buildSample(find(pick));
-    const view = { ...body, pick: { ...sample.view, ...changes }, altText: 'Saved title. Saved text.' } as PickAlertView;
+    const view = { ...body, pick: { ...sample.view, ...changes }, altText: 'Saved title. Saved text.', starts: 'Wed, Sep 30 · 10:30 PM ET' } as PickAlertView;
     const card = pickAlertCard(view, context, sample.photo ? photos[sample.photo] : null);
     assert.ok(card);
     assert.equal(card.altText, 'Saved title. Saved text.');
+    assert.ok(card.svg.includes('WED, SEP 30 · 10:30 PM ET'));
     const [by, market] = ['eyebrow', 'market'].map((id) => card.boxes.find((box) => box.id === id)!);
     const letters = `PICK BY ${view.pick.capper}`.length;
     assert.ok(market!.x - by!.x > letters * 8, `the capper's name runs into the market: ${JSON.stringify([by, market])}`);

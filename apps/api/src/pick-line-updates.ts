@@ -93,6 +93,7 @@ export async function runPickLineUpdates(
           pickId: pick.id,
           // The sending step drops the update once this game has started.
           eventId: feed.providerEventId,
+          startsAt: feed.startsAt,
           position: feed.position, quotes,
           otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
         };

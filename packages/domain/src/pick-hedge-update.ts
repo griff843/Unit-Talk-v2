@@ -26,6 +26,11 @@ const MIN_BOOKS = 2;
 /** At least this likely that both win, and at least this much more likely than the fees cost. */
 const MIN_BOTH_CHANCE = 0.1;
 const MIN_MARGIN = 0.03;
+/**
+ * Below this line the estimate is far too high. At a line of 0.5 threes it says exactly one comes
+ * 45 times in 100; it came 6 times in 38 (NBA, December 28 and 29, 2026).
+ */
+const MIN_BOTH_LINE = 1.5;
 /** Both sides together pay at least this much more than they cost. */
 const MIN_COVERED = 0.02;
 
@@ -60,7 +65,7 @@ export function evaluatePickHedge(
     if (gap < 0) return [];
     const cost = posted + americanToImpliedProbability(quote.odds)! - 1;
     // Whole numbers can push, so only half-point lines are counted as ones both can win.
-    const chance = spread !== null && gap > 0 && isHalf(position.line!) && isHalf(quote.line!)
+    const chance = spread !== null && gap > 0 && Math.min(position.line!, quote.line!) >= MIN_BOTH_LINE && isHalf(position.line!) && isHalf(quote.line!)
       ? chanceBetween(gap, spread) : 0;
     return [{ quote, gap, cost, chance }];
   });

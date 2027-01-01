@@ -38,16 +38,36 @@ AS $$
       AND CASE WHEN e.metadata ->> 'starts_at' ~ '^\d{4}-(0\d|1[0-2])-[0-3]\dT[0-2]\d:[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$'
                THEN (e.metadata ->> 'starts_at')::timestamptz <= now() ELSE false END);
 $$;
-REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb) FROM PUBLIC;
+
+-- "The line moved" says less than books moving together, and both say less than too late, turned,
+-- past the limit or a hedge. True when this update is one of the first two and a stronger one exists
+-- for the pick. A hedge has a switch of its own, so it counts only if members saw it or are about to.
+CREATE FUNCTION public.pick_notice_outranked(p_pick_id uuid, p_key text)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public
+AS $$
+  SELECT p_key ~ ':line:(moved|steam)-' AND EXISTS (
+    SELECT 1 FROM public.pick_notice_facts f
+    JOIN public.pick_notices n ON n.fact_id = f.id
+    WHERE f.pick_id = p_pick_id AND f.kind = 'line'
+      AND (f.fact_key ~ ':line:(better|worse|past-limit)$'
+        OR (f.fact_key ~ ':line:steam-' AND p_key ~ ':line:moved-')
+        OR (f.fact_key LIKE '%:line:hedge' AND (n.status IN ('sending', 'sent', 'unresolved')
+          OR (n.status = 'pending' AND NOT EXISTS (
+            SELECT 1 FROM unnest(n.controls) c
+            LEFT JOIN public.delivery_kill_switch k ON k.target = c
+            WHERE k.killed IS DISTINCT FROM false))))));
+$$;
+REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) FROM PUBLIC;
 DO $$
 DECLARE
   v_role text;
 BEGIN
   FOR v_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
-    EXECUTE format('REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb) FROM %I', v_role);
+    EXECUTE format('REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) FROM %I', v_role);
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-    GRANT EXECUTE ON FUNCTION public.pick_notice_game_started(jsonb) TO service_role;
+    GRANT EXECUTE ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) TO service_role;
   END IF;
 END;
 $$;
@@ -65,17 +85,7 @@ BEGIN
   SELECT * INTO v_route FROM public.pick_notice_route(p_pick_id, p_kind IN ('result', 'correction'));
   IF NOT FOUND THEN RETURN false; END IF;
   IF p_kind IN ('line', 'availability') THEN
-    -- "The line moved" says less than books moving together, and both say less than these, so neither
-    -- ever follows one that said more. A hedge counts only once members could see it.
-    IF p_key ~ ':line:(moved|steam)-' AND EXISTS (
-      SELECT 1 FROM public.pick_notice_facts f
-      JOIN public.pick_notices n ON n.fact_id = f.id
-      WHERE f.pick_id = p_pick_id AND f.kind = 'line'
-        AND (f.fact_key ~ ':line:(better|worse|past-limit)$'
-          OR (f.fact_key ~ ':line:steam-' AND p_key ~ ':line:moved-')
-          OR (f.fact_key LIKE '%:line:hedge' AND n.status IN ('pending', 'sending', 'sent', 'unresolved')))) THEN
-      RETURN false;
-    END IF;
+    IF public.pick_notice_outranked(p_pick_id, p_key) THEN RETURN false; END IF;
     -- The route names more than one switch for every place members read. Only a canary test pick
     -- has one, and its updates stay beside it.
     IF cardinality(v_route.controls) > 1 THEN
@@ -121,6 +131,8 @@ BEGIN
          AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = f.pick_id AND k.status = 'posted'))
        -- A start can be moved earlier after the update was saved.
        OR (f.kind IN ('line', 'availability') AND public.pick_notice_game_started(f.body))
+       -- A stronger update on the same pick was saved while this one waited.
+       OR (f.kind = 'line' AND public.pick_notice_outranked(f.pick_id, f.fact_key))
        -- This module was switched off while the result waited, and the direct request has since
        -- sent a newer one. The old result must not follow it.
        OR (f.kind IN ('result', 'correction') AND EXISTS (
