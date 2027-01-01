@@ -1,6 +1,6 @@
 import { americanToImpliedProbability } from './hedge-detection.js';
 import {
-  bookName, chanceBetween, currentQuotes, easierGap, playerResultSpread, showQuote,
+  bookName, chanceBetween, currentQuotes, easierGap, playerResultSpread, showQuote, TWO_WAY_SPORTS,
   type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
@@ -29,11 +29,13 @@ const MIN_MARGIN = 0.03;
 /** Both sides together pay at least this much more than they cost. */
 const MIN_COVERED = 0.02;
 
-/** Fees up to this much are called a small loss. */
-export const isSmallHedgeCost = (cost: number): boolean => cost <= 0.1;
-
-/** Games where one of the two teams wins, or a tie returns both bets. A soccer draw loses both. */
-const TWO_WAY_SPORTS = new Set(['NBA', 'NCAAB', 'NFL', 'NCAAF', 'NHL', 'MLB']);
+/**
+ * What both bets cost when only one of them wins, for stakes that would pay back the same. With
+ * other stakes it can be more or less, so the words always name that condition.
+ */
+export function hedgeCostWords(cost: number): string {
+  return cost <= 0 ? 'about break even' : cost <= 0.1 ? 'a small loss' : 'a loss';
+}
 
 const none = (reason: string): PickHedgeUpdate => ({ state: 'none', reason });
 const isHalf = (value: number) => Number.isInteger(value * 2) && !Number.isInteger(value);
@@ -111,7 +113,7 @@ export function pickHedgeText(
       title: `Both sides covered · ${selection}`,
       text: `${price}\nIf you got the posted price and the other side is still there, $${
         Number.isInteger(hedge.against) ? hedge.against : hedge.against.toFixed(2)
-      } on it for each $100 ends about $${hedge.ahead} up, whichever side wins.${
+      } on it for each $100 ends at least $${hedge.ahead} up, whichever side wins.${
         hedge.push ? ' An exact push returns both bets.' : ''}\n${needs}`,
     };
   }
@@ -119,8 +121,8 @@ export function pickHedgeText(
   const last = hedge.wins[hedge.wins.length - 1]!;
   return {
     title: `Both can win · ${selection}`,
-    text: `${price}\n${first === last ? `Exactly ${first}` : `${first} to ${last}`} wins both, about ${
-      Math.round(hedge.chance * 100)} times in 100. Any other result: one wins, one loses, usually a ${
-      isSmallHedgeCost(hedge.cost) ? 'small ' : ''}loss.\n${needs}`,
+    text: `${price}\n${first === last ? `Exactly ${first}` : `${first} to ${last}`} wins both. From past NBA results, we estimate that happens ${
+      Math.round(hedge.chance * 100)} times in 100. Any other result: one wins, one loses. With stakes that would pay back the same, that's ${
+      hedgeCostWords(hedge.cost)}.\n${needs}`,
   };
 }

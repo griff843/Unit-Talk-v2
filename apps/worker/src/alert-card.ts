@@ -9,8 +9,9 @@ import {
   bookName,
   finiteMetric,
   inHundred,
-  isSmallHedgeCost,
+  hedgeCostWords,
   knownText,
+  resultRange,
   showQuote,
   type BookQuote,
   type PublishedPickPosition,
@@ -82,7 +83,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     const wins = Array.isArray(hedge['wins']) ? (hedge['wins'] as unknown[]) : [];
     const [first, last] = [wins[0], wins.at(-1)];
     if (hedge['state'] !== 'both' || !finiteMetric(first) || !finiteMetric(last) || !finiteMetric(hedge['chance'])) return null;
-    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']), small: isSmallHedgeCost(hedge['cost']), late };
+    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']), otherwise: hedgeCostWords(hedge['cost']), late };
   }
 
   if (details['alert'] === 'past-limit') {
@@ -96,7 +97,10 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
 
   const playable = record(details['playable']),
     state = details['alert'],
-    { change, fair, needed, books } = playable;
+    { change, fair, needed, books, breakEven } = playable,
+    against = record(playable['otherSide']),
+    lost = against['bothLose'],
+    side = knownText(against['side']) ?? null;
   const now = priced(details['quotes'], position, playable['now'], playable['book']);
   if ((state !== 'late' && state !== 'turned') || playable['state'] !== state || !now || !count(books) || !finiteMetric(needed)) return null;
   return {
@@ -107,6 +111,13 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     costs: finiteMetric(change) ? inHundred(change) : null,
     fair: finiteMetric(fair) ? inHundred(fair) : null,
     needed: inHundred(needed),
+    breakEven: finiteMetric(breakEven) ? inHundred(breakEven) : null,
+    pastResults: playable['pastResults'] === true,
     together: details['together'] === true,
+    otherSide: {
+      side,
+      bothLose: against['draw'] === true ? 'A draw can lose both' : !Array.isArray(lost) || !finiteMetric(lost[0]) || !finiteMetric(lost[1]) ? null
+        : side ? `${resultRange([lost[0], lost[1]])} loses both` : 'Both can lose',
+    },
   };
 }

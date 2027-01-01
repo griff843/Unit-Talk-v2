@@ -39,17 +39,24 @@ export type PickAlertView = {
       costs: number | null;
       /** The capper's own limit, which decides in place of the cost. */
       limit?: string;
-      /** The market's wins in 100 for the posted bet, and what its price needs. */
+      /** What the price now needs to break even, when only the price moved. */
+      breakEven?: number | null;
+      /** The estimate also rests on past NBA results. */
+      pastResults?: boolean;
+      /** Our estimate of wins in 100 for the posted bet, and what its price needs. */
       fair: number | null;
       needed: number;
       together: boolean;
+      /** `turned`: what the other side does for someone who has the posted bet. */
+      otherSide?: { side: string | null; bothLose: string | null };
     }
   | {
       alert: 'both';
       other: AlertPrice;
       wins: [first: number, last: number];
       chance: number;
-      small: boolean;
+      /** With stakes that would pay back the same: what it costs when only one wins. */
+      otherwise: string;
       late: boolean;
     }
   | {
@@ -96,22 +103,28 @@ function warningWords(a: Warning): Words {
       why: a.limit
         ? `The capper’s limit was ${a.limit}.`
         : a.costs === null
-          ? 'The number this pick was made for is gone.'
-          : `Betting it now costs about ${a.costs} wins in 100.`,
-      out: a.limit
-        ? 'Skip it. No book is inside the capper’s limit.'
-        : 'Skip it. The price that made this pick is gone.',
-      in: 'You have a better bet than anyone betting it now.',
+          ? 'Every book we checked has a harder number.'
+          : a.breakEven
+            ? `It now needs ${a.breakEven} wins in 100 to break even, up from ${a.needed}.`
+            : `We estimate it costs ${a.costs} wins in 100 now, from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}.`,
+      out: 'Skip it. No book we checked still has the posted bet.',
+      in:
+        a.costs === null || a.breakEven
+          ? 'If you got the posted bet, your number is better than any we found now.'
+          : 'If you got the posted bet, we estimate it beats any we found now.',
     };
+  const side = a.otherSide?.side ? `the ${a.otherSide.side}` : 'the other side';
   return {
     why:
       a.fair === null
-        ? 'The market no longer agrees with our number.'
-        : `The market gives it about ${a.fair} in 100. It needs ${a.needed}.`,
+        ? 'No book we checked still has our number.'
+        : `We estimate ${a.fair} wins in 100 from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}. It needs ${a.needed}.`,
     out: a.together
       ? 'Check the news. Several books moved at once. We can’t tell why.'
       : 'Check the news first. We don’t know why it moved.',
-    in: 'Betting the other side now usually just locks in a loss.',
+    in: `Ride it out or add ${side}. It cuts a loss, but a win too.${
+      a.otherSide?.bothLose ? ` ${a.otherSide.bothLose}.` : ''
+    }`,
   };
 }
 function words(a: PickAlertView): Words {
@@ -121,17 +134,17 @@ function words(a: PickAlertView): Words {
     : 'This works only if you have the posted bet.';
   if (a.alert === 'both')
     return {
-      why: `Both bets win about ${a.chance} times in 100.`,
+      why: `We estimate both win ${a.chance} times in 100, from past NBA results.`,
       out: needs,
-      in: `Any other result: one wins, one loses, usually a ${a.small ? 'small ' : ''}loss.`,
+      in: `Otherwise one wins, one loses: ${a.otherwise} if both would pay back the same.`,
     };
   const put = `$${Number.isInteger(a.against) ? a.against : a.against.toFixed(2)}`;
   return {
     why: a.push
       ? 'An exact push returns both bets.'
-      : `$100 and ${put} in, about $${Math.floor(100 + a.against + a.ahead)} back either way.`,
+      : `$100 and ${put} in, at least $${Math.floor(100 + a.against + a.ahead)} back, whoever wins.`,
     out: needs,
-    in: `If ${oddsLabel(a.other.odds)} is still there, ${put} per $100 ends about $${a.ahead} up.`,
+    in: `If ${oddsLabel(a.other.odds)} is still there, ${put} per $100 ends at least $${a.ahead} up.`,
   };
 }
 /** Two lines of about the same length, or null when the text needs more. */

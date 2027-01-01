@@ -1,6 +1,6 @@
 import { americanToImpliedProbability } from './hedge-detection.js';
 import {
-  bookName, chanceBetween, currentQuotes, evaluateGoodDownTo, evaluatePickLine, LINE_MIN_BOOKS, playerResultSpread, showQuote,
+  BETTER_NUMBER_TEXT, bookName, chanceBetween, currentQuotes, easierGap, evaluateGoodDownTo, evaluatePickLine, LINE_MIN_BOOKS, playerResultSpread, showQuote, SKIP_TEXT, TWO_WAY_SPORTS,
   type BookQuote, type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
@@ -18,8 +18,27 @@ export type PickPlayableUpdate =
       /** How much harder (`late`) or easier (`turned`) the bet is now, as chance. Null when this line is not measured. */
       change: number | null;
       /** `turned`: the market's own chance for the posted bet, without the books' fees. */
-      fair: number | null; needed: number }
+      fair: number | null; needed: number;
+      /** What the price now has to win to break even. Null when the line moved too, because then it isn't the same bet. */
+      breakEven: number | null;
+      /** The estimate also rests on how NBA players' past results spread around a line, not on prices alone. */
+      pastResults: boolean;
+      /** `turned`: what betting the other side at that book would do for someone who has the posted bet. */
+      otherSide?: OtherSide }
   | { state: 'none'; reason: string };
+
+export interface OtherSide {
+  /** Over or Under. Null for spreads and moneylines. */
+  side: 'Over' | 'Under' | null;
+  /** Its line, from that side. Null for moneylines. */
+  line: number | null;
+  /** A draw can lose both bets: a moneyline in a sport that is not known to return a tie. */
+  draw: boolean;
+  /** At every price we have, both bets together cost at least what one of them pays back. */
+  noSplitWins: boolean;
+  /** First and last result on which both bets lose. Null when there is none. For a spread it is our side's margin. */
+  bothLose: [first: number, last: number] | null;
+}
 
 /**
  * Chance lost before it is too late to bet, when the capper saved no "Good down to". A capper who
@@ -39,6 +58,31 @@ const chanceOf = (odds: number) => americanToImpliedProbability(odds)!;
 function harderBy(position: PublishedPickPosition, line: number): number {
   if (position.marketType === 'spread') return position.line! - line;
   return position.side === 'over' ? line - position.line! : position.line! - line;
+}
+
+/** Results are whole numbers. Each bet loses only past its own line, and on the line it is returned. */
+function otherSideOf(
+  position: PublishedPickPosition,
+  line: number | null,
+  offers: readonly CurrentBookOffer[],
+  now: Date,
+  market?: PickMarket,
+): OtherSide {
+  const { marketType } = position;
+  const against: PublishedPickPosition = { ...position, side: position.side === 'over' ? 'under' : 'over' };
+  const quotes = currentQuotes(against, offers, now);
+  const shared = {
+    side: marketType === 'spread' || marketType === 'moneyline' ? null : position.side === 'over' ? 'Under' as const : 'Over' as const,
+    line: line === null ? null : marketType === 'spread' ? 0 - line : line,
+    draw: marketType === 'moneyline' && !TWO_WAY_SPORTS.has(market?.sport ?? ''),
+    noSplitWins: quotes.length > 0
+      && quotes.every((quote) => easierGap(position, quote.line) <= 0 && chanceOf(quote.odds) + chanceOf(position.odds) >= 1),
+  };
+  const posted = position.line;
+  if (line === null || posted === null || harderBy(position, line) >= 0) return { ...shared, bothLose: null };
+  const [low, high] = marketType === 'spread' ? [0 - line, 0 - posted] : [Math.min(line, posted), Math.max(line, posted)];
+  const [first, last] = [Math.floor(low) + 1, Math.ceil(high) - 1];
+  return { ...shared, bothLose: first <= last ? [first, last] : null };
 }
 
 /** Chance of winning lost to the line alone. Null when nobody has measured what a point is worth here. */
@@ -67,6 +111,9 @@ export function evaluatePickPlayable(
   const said = (state: 'late' | 'turned', quote: BookQuote, change: number | null, fair: number | null = null): PickPlayableUpdate => ({
     state, posted: showQuote(position, position), now: showQuote(position, quote), book: bookName(quote.bookmakerKey),
     books: current.length, change, fair, needed,
+    breakEven: quote.line === position.line ? chanceOf(quote.odds) : null,
+    pastResults: change !== null && (state === 'late' ? [quote] : current).some((one) => one.line !== position.line),
+    ...(state === 'turned' ? { otherSide: otherSideOf(position, quote.line, offers, now, market) } : {}),
   });
   const measured = current.flatMap((quote) => {
     const line = lineCost(position, quote.line, market);
@@ -156,6 +203,22 @@ export const BOOKS_TOGETHER_TEXT = "Several books moved together. That can mean 
 /** Chance as members read it. */
 export const inHundred = (chance: number) => Math.max(1, Math.round(chance * 100));
 
+/** "26", "26 or 27", "26 to 29". */
+export const resultRange = ([first, last]: readonly [number, number]) =>
+  first === last ? `${first}` : `${first} ${last === first + 1 ? 'or' : 'to'} ${last}`;
+
+/** For someone who has the posted bet. Every sentence holds for any stake on either side. */
+function alreadyHave(other: OtherSide | undefined): string {
+  const line = other?.line ?? null;
+  const side = other?.side ? `${other.side} ${line}`
+    : line === null ? 'the other side' : `the other side at ${line === 0 ? 'PK' : line > 0 ? `+${line}` : line}`;
+  const lose = other?.bothLose ? other.side ? ` If it lands on ${resultRange(other.bothLose)}, you lose both.`
+    : ' If the margin lands between the two numbers, you lose both.'
+    : other?.draw ? ' A draw can lose both.' : '';
+  return `Ride it out, or get off it by betting ${side} too. That makes a loss smaller if the other side wins, and takes away from a win if ours does.${lose}${
+    other?.noSplitWins ? " At the prices we found, no split comes out ahead whichever side wins." : ''}`;
+}
+
 /** What members read. It gives the numbers behind the warning and claims no result. */
 export function pickPlayableText(
   selection: string,
@@ -163,21 +226,26 @@ export function pickPlayableText(
   together = false,
 ): { title: string; text: string } {
   const only = update.books === 1 ? ` Only ${update.book} has this line, now ${update.now}.` : null;
+  const source = update.pastResults ? "the books' odds and past NBA results" : "the books' odds";
   if (update.state === 'late') {
+    // A price alone is exact math. A moved line needs an estimate, and some lines nobody has measured.
+    const why = update.change === null ? ''
+      : update.breakEven !== null ? ` It now has to win ${inHundred(update.breakEven)} in 100 to break even, up from ${inHundred(update.needed)}.`
+        : ` From ${source}, we estimate betting it now costs ${inHundred(update.change)} wins in 100.`;
     return {
       title: `Too late to bet · ${selection}`,
       text: `Posted: ${update.posted}.${only ?? ` Best of ${update.books} books now: ${update.now} (${update.book}).`}\n`
-        + `Haven't bet it? Skip it. ${update.change === null ? 'The number this pick was made for is gone.'
-          : `Betting it now costs about ${inHundred(update.change)} wins in 100.`}\nAlready bet it? You have a better bet than anyone betting it now.${together ? `\n${BOOKS_TOGETHER_TEXT}.` : ''}`,
+        + `Haven't bet it? ${SKIP_TEXT}${why}\nAlready bet it? ${update.change === null || update.breakEven !== null ? BETTER_NUMBER_TEXT
+          : 'If you got the posted bet, we estimate it is better than any we found now.'}${together ? `\n${BOOKS_TOGETHER_TEXT}.` : ''}`,
     };
   }
   const every = update.books === 2 ? 'Both books' : `All ${update.books} books`;
   return {
     title: `Market turned · ${selection}`,
     text: `Posted: ${update.posted}.${only ?? ` ${every} we checked are easier now, such as ${update.now} (${update.book}).`} ${
-      update.fair === null ? 'The market no longer agrees with our number.'
-        : `The market gives our bet about ${inHundred(update.fair)} wins in 100. It needs ${inHundred(update.needed)}.`
+      update.fair === null ? 'No book we checked still has our number.'
+        : `From ${source}, we estimate our bet wins ${inHundred(update.fair)} in 100. At the posted price it needs ${inHundred(update.needed)} to break even.`
     }\nHaven't bet it? Check the news first. ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}.\n`
-      + 'Already bet it? Betting the other side now usually just locks in a loss.',
+      + `Already bet it? ${alreadyHave(update.otherSide)}`,
   };
 }

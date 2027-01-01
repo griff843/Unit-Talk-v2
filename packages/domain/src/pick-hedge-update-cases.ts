@@ -57,13 +57,13 @@ test('the text says what wins and gives no advice', () => {
   assert.ok(both.state !== 'none');
   assert.deepEqual(pickHedgeText('Darius Acuff Points O 13.5', both), {
     title: 'Both can win · Darius Acuff Points O 13.5',
-    text: 'Posted: Over 13.5 at -110. Other side now: Under 16.5 at -110 (DraftKings).\n14 to 16 wins both, about 18 times in 100. Any other result: one wins, one loses, usually a small loss.\nThis needs the posted bet.',
+    text: 'Posted: Over 13.5 at -110. Other side now: Under 16.5 at -110 (DraftKings).\n14 to 16 wins both. From past NBA results, we estimate that happens 18 times in 100. Any other result: one wins, one loses. With stakes that would pay back the same, that\'s a small loss.\nThis needs the posted bet.',
   });
   const covered = evaluatePickHedge(pick('moneyline', 'under', null, 150), two(null, 100, -120), now, points);
   assert.ok(covered.state !== 'none');
   assert.deepEqual(pickHedgeText('Knicks', covered), {
     title: 'Both sides covered · Knicks',
-    text: 'Posted: +150. Other side now: +100 (DraftKings).\nIf you got the posted price and the other side is still there, $125 on it for each $100 ends about $25 up, whichever side wins.\nThis needs the posted bet.',
+    text: 'Posted: +150. Other side now: +100 (DraftKings).\nIf you got the posted price and the other side is still there, $125 on it for each $100 ends at least $25 up, whichever side wins.\nThis needs the posted bet.',
   });
   assert.match(pickHedgeText('Knicks', covered, true).text, /\nThis needs the posted bet\. It's too late for that side now\.$/);
 });

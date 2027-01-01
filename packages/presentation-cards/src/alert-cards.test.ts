@@ -43,24 +43,25 @@ const warn = (now: { line: number | null; odds: number; book?: string }, over: o
 const covered = (line: number | null, odds: number, over: object = {}): Body<PickAlertView> =>
   ({ alert: 'covered', other: { line, odds, book: 'DraftKings' }, against: 107, ahead: 12, push: false, late: false, ...over }) as Body<PickAlertView>;
 const both = (line: number, wins: [number, number], over: object = {}): Body<PickAlertView> =>
-  ({ alert: 'both', other: { line, odds: -110, book: 'DraftKings' }, wins, chance: 17, small: true, late: true, ...over }) as Body<PickAlertView>;
+  ({ alert: 'both', other: { line, odds: -110, book: 'DraftKings' }, wins, chance: 17, otherwise: 'a small loss', late: true, ...over }) as Body<PickAlertView>;
 
 const find = (id: string) => [...DECEMBER_16, ...LAYOUT_SAMPLES].find((entry) => entry.id === id)!;
 const samples: [id: string, pick: string, body: Body<PickAlertView>, pick2?: Partial<OfficialPickView>][] = [
-  ['late', 'prop-photo', warn({ line: 29.5, odds: -112 })],
+  ['late', 'prop-photo', warn({ line: 29.5, odds: -112 }, { pastResults: true })],
   ['late-limit', 'prop-framed-photo', warn({ line: 29.5, odds: -112 }, { limit: 'Over 28.5 at -115' })],
-  ['late-price-only', 'prop-no-photo', warn({ line: 27.5, odds: -150 })],
+  ['late-price-only', 'prop-no-photo', warn({ line: 27.5, odds: -150 }, { breakEven: 60 })],
   ['late-one-book', 'prop-photo', warn({ line: 30.5, odds: -110 }, { books: 1, costs: null })],
-  ['late-moneyline', 'warriors-ml', warn({ line: null, odds: -210 })],
-  ['late-big-price', 'warriors-ml', warn({ line: null, odds: 1150 }), { odds: 1400 }],
+  ['late-moneyline', 'warriors-ml', warn({ line: null, odds: -210 }, { breakEven: 68 })],
+  ['late-big-price', 'warriors-ml', warn({ line: null, odds: 1150 }, { breakEven: 8, needed: 7 }), { odds: 1400 }],
   ['late-total', 'clippers-hornets-over', warn({ line: 215.5, odds: -110 }, { costs: null })],
   ['late-long-name', 'prop-photo-long', warn({ line: 50.5, odds: -125 })],
   ['late-team-unknown', 'prop-team-unknown', warn({ line: 33.5, odds: -110 })],
-  ['turned', 'prop-photo', warn({ line: 25.5, odds: -112 }, { alert: 'turned', books: 2, fair: 42 })],
-  ['turned-together', 'clippers-hornets-over', warn({ line: 207.5, odds: -110 }, { alert: 'turned', books: 6, together: true })],
-  ['turned-spread', 'warriors-ml', warn({ line: 3.5, odds: -110, book: 'Fanatics' }, { alert: 'turned', books: 5 }), { market: 'spread', line: -2.5, odds: -110 }],
+  ['turned', 'prop-photo', warn({ line: 25.5, odds: -112 }, { alert: 'turned', books: 2, fair: 42, pastResults: true, otherSide: { side: 'Under', bothLose: '26 or 27 loses both' } })],
+  ['turned-price-only', 'mavericks-ml', warn({ line: null, odds: 145 }, { alert: 'turned', fair: 39, needed: 45, otherSide: { side: null, bothLose: null } }), { odds: 120 }],
+  ['turned-together', 'clippers-hornets-over', warn({ line: 207.5, odds: -110 }, { alert: 'turned', books: 6, together: true, otherSide: { side: 'Under', bothLose: '208 to 211 loses both' } })],
+  ['turned-spread', 'warriors-ml', warn({ line: 3.5, odds: -110, book: 'Fanatics' }, { alert: 'turned', books: 5, otherSide: { side: null, bothLose: 'Both can lose' } }), { market: 'spread', line: -2.5, odds: -110 }],
   ['both', 'prop-photo', both(31.5, [28, 31])],
-  ['both-under', 'prop-photo', both(23.5, [24, 27], { small: false, late: false }), { side: 'under' }],
+  ['both-under', 'prop-photo', both(23.5, [24, 27], { otherwise: 'a loss', late: false }), { side: 'under' }],
   ['both-one', 'prop-framed-photo', both(28.5, [28, 28])],
   ['covered', 'mavericks-ml', covered(null, 105), { odds: 120 }],
   ['covered-cents', 'mavericks-ml', covered(null, 1400, { against: 7.41, ahead: 3 }), { odds: -900 }],

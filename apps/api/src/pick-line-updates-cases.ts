@@ -75,7 +75,7 @@ test('each side of a spread, a moneyline and a total is read from its own side',
   await g.offers('points-all-game-ou', 224.5);
   assert.deepEqual(await g.run(), { open: 4, compared: 4, saved: 4, failed: 0 });
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.text.split('\n')[0]]), [
-    [`${away}:line:worse`, 'Posted: -7.5 at -110. All 3 books we checked are easier now, such as -4.5 at -110 (FanDuel). The market no longer agrees with our number.'],
+    [`${away}:line:worse`, 'Posted: -7.5 at -110. All 3 books we checked are easier now, such as -4.5 at -110 (FanDuel). No book we checked still has our number.'],
     [`${home}:line:better`, 'Posted: +7.5 at -110. Best of 3 books now: +4.5 at -110 (Pinnacle).'],
     [`${money}:line:better`, 'Posted: +230. Best of 3 books now: +160 (Pinnacle).'],
     [`${total}:line:better`, 'Posted: Over 220.5 at -110. Best of 3 books now: Over 224.5 at -110 (Pinnacle).'],
