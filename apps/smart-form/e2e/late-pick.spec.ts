@@ -22,7 +22,7 @@ function game(sport: string, startTime: string) {
 }
 
 /** Opens one game at 7:37 PM Eastern. The same pick sent twice is answered the way the API answers it. */
-async function openGame(page: Page, startTime: string, sport = 'NBA') {
+async function openGame(page: Page, startTime: string, sport = 'NBA', playerTeamId: string | null = 't-Kings') {
   const sent: Array<Record<string, unknown> & { metadata: Record<string, unknown> }> = [];
   await page.clock.setFixedTime(new Date(NOW));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -41,7 +41,7 @@ async function openGame(page: Page, startTime: string, sport = 'NBA') {
         participants: [
           ...matchup.teams.map((side) => ({ ...side, canonicalId: side.participantId, participantType: 'team', teamName: side.displayName })),
           // Reference data often leaves the team's name off the player.
-          { participantId: 'player-1', canonicalId: 'player-1', participantType: 'player', displayName: 'Test Guard', role: null, teamId: 't-Kings', teamName: null },
+          { participantId: 'player-1', canonicalId: 'player-1', participantType: 'player', displayName: 'Test Guard', role: null, teamId: playerTeamId, teamName: null },
         ],
         offers: [offer('player.points', 'player-1', 'Test Guard', 22.5), offer('moneyline', 'p-Kings', 'Kings', null)],
       } : [];
@@ -177,4 +177,16 @@ test('a phone goes from the games to a price to the ticket, and its back button 
   await expect(page.getByText('Choose a price')).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('button', { name: /Kings @ Suns/ })).toBeVisible();
+});
+
+test('a phone asks for the team of a priced player who came without one', async ({ page }) => {
+  const sent = await openGame(page, '2026-04-03T01:00:00.000Z', 'NBA', null);
+  await fillProp(page, /^Track Only/);
+  await send(page).click();
+  await expect(page.getByText('Choose the player’s team', { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(0);
+  await page.getByRole('group', { name: 'Which team is Test Guard on?' }).getByRole('button', { name: 'Kings' }).click();
+  await send(page).click();
+  await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toBeVisible();
+  expect(JSON.stringify(sent[0])).toContain('"team":"Kings"');
 });
