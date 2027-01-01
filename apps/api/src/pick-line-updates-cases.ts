@@ -75,10 +75,10 @@ test('each side of a spread, a moneyline and a total is read from its own side',
   await g.offers('points-all-game-ou', 224.5);
   assert.deepEqual(await g.run(), { open: 4, compared: 4, saved: 4, failed: 0 });
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.text.split('\n')[0]]), [
-    [`${away}:line:worse`, 'Posted at -7.5 at -110. All 3 books now offer an easier bet, such as -4.5 at -110 (FanDuel).'],
-    [`${home}:line:better`, 'Posted at +7.5 at -110. The best of 3 books is now +4.5 at -110 (Pinnacle).'],
-    [`${money}:line:better`, 'Posted at +230. The best of 3 books is now +160 (Pinnacle).'],
-    [`${total}:line:better`, 'Posted at Over 220.5 at -110. The best of 3 books is now Over 224.5 at -110 (Pinnacle).'],
+    [`${away}:line:worse`, 'Posted: -7.5 at -110. All 3 books we checked are easier now, such as -4.5 at -110 (FanDuel). The market no longer agrees with our number.'],
+    [`${home}:line:better`, 'Posted: +7.5 at -110. Best of 3 books now: +4.5 at -110 (Pinnacle).'],
+    [`${money}:line:better`, 'Posted: +230. Best of 3 books now: +160 (Pinnacle).'],
+    [`${total}:line:better`, 'Posted: Over 220.5 at -110. Best of 3 books now: Over 224.5 at -110 (Pinnacle).'],
   ]);
   assert.equal(g.saved.get(`${away}:line:worse`)!.expiresAt, '2026-12-17T23:15:00.000Z');
   assert.equal((await g.run()).saved, 0, 'once for each direction');
@@ -95,7 +95,7 @@ test('a player over/under uses only that player\'s prices', async () => {
   assert.equal((await g.run()).saved, 0, 'the price pays for the point');
   await g.offers('points-all-game-ou', 25.5, -110, -110, 'JALEN BRUNSON', '2026-12-17T22:59:00.000Z');
   assert.equal((await g.run()).saved, 1);
-  assert.match(g.saved.get(`${id}:line:better`)!.text, /^Posted at Under 28\.5 at -110\. The best of 3 books is now Under 25\.5/);
+  assert.match(g.saved.get(`${id}:line:better`)!.text, /^Posted: Under 28\.5 at -110\. Best of 3 books now: Under 25\.5/);
 });
 
 test('the capper\'s "Good down to" decides when it is too late, and the default is for picks without one', async () => {
@@ -106,7 +106,7 @@ test('the capper\'s "Good down to" decides when it is too late, and the default 
   await g.offers('points-all-game-sp', 5.5, -104, -116);
   assert.equal((await g.run()).saved, 2, 'the one still within its limit is silent');
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [
-    [`${past}:line:past-limit`, "Past the capper's limit · Knicks -3.5"],
+    [`${past}:line:past-limit`, 'Too late to bet · Knicks -3.5'],
     [`${none}:line:better`, 'Too late to bet · Knicks -3.5'],
   ]);
   assert.equal((await g.run()).saved, 0, 'said once');
@@ -142,7 +142,7 @@ test('no reason is given when the readings are too far apart to show books movin
     await g.offers('points-all-game-ou', line, -110, -110, null, at);
     await g.run(new Date(Date.parse(at) + 30_000), false, memory);
   }
-  assert.match(g.saved.get(`${id}:line:worse`)!.text, /We don't know why it moved, so check the latest news/);
+  assert.match(g.saved.get(`${id}:line:worse`)!.text, /Check the news first\. We don't know why it moved\./);
 });
 
 test('a hedge is silent unless switched on, and takes the line update\'s place only once members are shown hedges', async () => {
@@ -161,9 +161,10 @@ test('a hedge is silent unless switched on, and takes the line update\'s place o
   g.repositories.killSwitch = { isKilled: async (key: string) => key !== 'hedge-updates' } as unknown as NonNullable<typeof g.repositories.killSwitch>;
   assert.equal((await g.run(NOW, true)).saved, 1);
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [[`${id}:line:hedge`, 'Both can win · Jalen Brunson Over 13.5']]);
-  assert.match(g.saved.get(`${id}:line:hedge`)!.text, /too late to bet the posted side now\.$/);
+  assert.match(g.saved.get(`${id}:line:hedge`)!.text, /too late for that side now\.$/);
   const details = g.saved.get(`${id}:line:hedge`)!.details as { alert: string; late: boolean; position: { line: number }; quotes: { line: number }[]; otherQuotes: { line: number; odds: number }[]; hedge: { state: string } };
   assert.deepEqual([details.alert, details.late, details.position.line, details.hedge.state], ['hedge', true, 13.5, 'both']);
+  assert.equal((details as unknown as { pickId: string }).pickId, id, 'the card needs the pick it is about');
   assert.deepEqual([details.quotes[0]!.line, details.otherQuotes[0]!.line, details.otherQuotes[0]!.odds], [16.5, 16.5, -110], 'both sides are kept as they were');
   assert.equal((await g.run(NOW, true)).saved, 0, 'said once, and the line update stays quiet');
 });

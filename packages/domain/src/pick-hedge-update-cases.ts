@@ -57,12 +57,26 @@ test('the text says what wins and gives no advice', () => {
   assert.ok(both.state !== 'none');
   assert.deepEqual(pickHedgeText('Darius Acuff Points O 13.5', both), {
     title: 'Both can win · Darius Acuff Points O 13.5',
-    text: 'From our posted Over 13.5 at -110: DraftKings now has the other side, Under 16.5 at -110.\nAnything from 14 to 16 wins both, about 18 times in 100. Any other result wins one and loses one.',
+    text: 'Posted: Over 13.5 at -110. Other side now: Under 16.5 at -110 (DraftKings).\n14 to 16 wins both, about 18 times in 100. Any other result: one wins, one loses, usually a small loss.\nThis needs the posted bet.',
   });
   const covered = evaluatePickHedge(pick('moneyline', 'under', null, 150), two(null, 100, -120), now, points);
   assert.ok(covered.state !== 'none');
   assert.deepEqual(pickHedgeText('Knicks', covered), {
     title: 'Both sides covered · Knicks',
-    text: 'From our posted +150: DraftKings now has the other side, +100.\nAt these two prices, splitting the money right comes out slightly ahead whoever wins.',
+    text: 'Posted: +150. Other side now: +100 (DraftKings).\nIf you got the posted price and the other side is still there, $125 on it for each $100 ends about $25 up, whichever side wins.\nThis needs the posted bet.',
   });
+  assert.match(pickHedgeText('Knicks', covered, true).text, /\nThis needs the posted bet\. It's too late for that side now\.$/);
+});
+
+test('the split never promises more than either side pays, and a push is named', () => {
+  const back = (odds: number) => (odds > 0 ? 1 + odds / 100 : 1 + 100 / -odds);
+  for (const [posted, other] of [[120, 105], [-900, 1400], [1400, -900], [-105, 115], [300, -250], [-2000, 5000]] as const) {
+    const found = evaluatePickHedge(pick('moneyline', 'over', null, posted), two(null, -5000, other), now, points);
+    assert.ok(found.state === 'covered', `${posted} ${other}`);
+    const ends = [100 * back(posted), found.against * back(other)].map((paid) => paid - 100 - found.against);
+    assert.ok(found.ahead >= 1 && ends.every((value) => value >= found.ahead), `${posted} ${other} ${found.against} ${ends}`);
+  }
+  const total = evaluatePickHedge(pick('total', 'over', 220, 110), two(220, -130, 110), now, points);
+  assert.ok(total.state === 'covered' && total.push);
+  assert.match(pickHedgeText('Over 220', total).text, /An exact push returns both bets\./);
 });

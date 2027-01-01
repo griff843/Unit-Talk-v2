@@ -153,7 +153,8 @@ export function booksMovedTogether(
 /** The only reason a line update ever gives. It never says "sharp money": that is not measured. */
 export const BOOKS_TOGETHER_TEXT = "Several books moved together. That can mean respected money or news. We can't tell which";
 
-const inHundred = (chance: number) => Math.max(1, Math.round(chance * 100));
+/** Chance as members read it. */
+export const inHundred = (chance: number) => Math.max(1, Math.round(chance * 100));
 
 /** What members read. It gives the numbers behind the warning and claims no result. */
 export function pickPlayableText(
@@ -161,21 +162,22 @@ export function pickPlayableText(
   update: Exclude<PickPlayableUpdate, { state: 'none' }>,
   together = false,
 ): { title: string; text: string } {
-  const checked = update.books === 1 ? `Only ${update.book} has this line, now ${update.now}.` : null;
+  const only = update.books === 1 ? ` Only ${update.book} has this line, now ${update.now}.` : null;
   if (update.state === 'late') {
     return {
       title: `Too late to bet · ${selection}`,
-      text: `Posted at ${update.posted}. ${checked ?? `The best of ${update.books} books is now ${update.now} (${update.book}).`}\n${
-        update.change === null ? 'The number this pick was made for is gone.'
-          : `That costs about ${inHundred(update.change)} wins in 100, too much for this pick.`
-      } If you already have the posted number, you have the better bet.${together ? `\n${BOOKS_TOGETHER_TEXT}.` : ''}`,
+      text: `Posted: ${update.posted}.${only ?? ` Best of ${update.books} books now: ${update.now} (${update.book}).`}\n`
+        + `Haven't bet it? Skip it. ${update.change === null ? 'The number this pick was made for is gone.'
+          : `Betting it now costs about ${inHundred(update.change)} wins in 100.`}\nAlready bet it? You have a better bet than anyone betting it now.${together ? `\n${BOOKS_TOGETHER_TEXT}.` : ''}`,
     };
   }
+  const every = update.books === 2 ? 'Both books' : `All ${update.books} books`;
   return {
     title: `Market turned · ${selection}`,
-    text: `Posted at ${update.posted}. ${checked ?? `All ${update.books} books now offer an easier bet, such as ${update.now} (${update.book}).`}\n${
-      update.fair === null ? 'The market no longer agrees with the posted number.'
-        : `The market now gives the posted bet about ${inHundred(update.fair)} wins in 100. It needs ${inHundred(update.needed)}.`
-    } ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.`,
+    text: `Posted: ${update.posted}.${only ?? ` ${every} we checked are easier now, such as ${update.now} (${update.book}).`} ${
+      update.fair === null ? 'The market no longer agrees with our number.'
+        : `The market gives our bet about ${inHundred(update.fair)} wins in 100. It needs ${inHundred(update.needed)}.`
+    }\nHaven't bet it? Check the news first. ${together ? BOOKS_TOGETHER_TEXT : "We don't know why it moved"}.\n`
+      + 'Already bet it? Betting the other side now usually just locks in a loss.',
   };
 }

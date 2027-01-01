@@ -19,6 +19,13 @@ export interface PickNoticeSenderOptions {
   fetchImpl?: typeof fetch | undefined;
   apiBaseUrl?: string | undefined;
   requestTimeoutMs?: number | undefined;
+  /** The picture for a line or hedge update, or null to post its words. Never throws. */
+  drawUpdate?: ((noticeId: number, body: Record<string, unknown>) => Promise<NoticePicture | null>) | undefined;
+}
+
+export interface NoticePicture {
+  png: Uint8Array;
+  altText: string;
 }
 
 export type PickNoticePass = Record<PickNoticeOutcome['outcome'], number>;
@@ -43,7 +50,8 @@ export async function sendPickNotices(options: PickNoticeSenderOptions): Promise
   for (let count = 0; count < MAX_PER_PASS; count += 1) {
     const notice = await options.notices.claim(options.workerId, PICK_NOTICE_LEASE_SECONDS);
     if (!notice) break;
-    const outcome = await postNotice(notice, options);
+    const picture = notice.kind === 'line' && options.drawUpdate ? await options.drawUpdate(notice.id, notice.body) : null;
+    const outcome = await postNotice(notice, options, picture);
     await options.notices.finish(notice, options.workerId, outcome);
     pass[outcome.outcome] += 1;
     if (outcome.outcome === 'retry' || outcome.outcome === 'unresolved') break;
@@ -57,6 +65,7 @@ const THREAD_CLOSED: unknown[] = [50083, 160005];
 async function postNotice(
   notice: ClaimedPickNotice,
   options: PickNoticeSenderOptions,
+  picture: NoticePicture | null,
   reopened = false,
 ): Promise<PickNoticeOutcome> {
   const rendering = renderPickNotice(notice.kind, notice.body);
@@ -64,13 +73,18 @@ async function postNotice(
 
   let response: Response;
   try {
-    response = await request(options, 'POST', `/channels/${notice.channelId}/messages`, {
-      embeds: [rendering.embed],
+    const message = {
       allowed_mentions: { parse: [] },
       // Discord drops a second message with the same nonce for a few minutes.
       nonce: `notice-${notice.id}`,
       enforce_nonce: true,
-    });
+    };
+    response = await request(
+      options,
+      'POST',
+      `/channels/${notice.channelId}/messages`,
+      picture ? withPicture(message, rendering.embed.title, picture) : { ...message, embeds: [rendering.embed] },
+    );
   } catch (error) {
     // The request may have reached Discord before it failed.
     return { outcome: 'unresolved', reason: describe(error) };
@@ -81,7 +95,9 @@ async function postNotice(
   }
   if (response.status >= 400 && response.status < 500) {
     const text = await readText(response);
-    if (!reopened && isThreadClosed(text)) return (await reopenThread(notice, options)) ?? postNotice(notice, options, true);
+    if (!reopened && isThreadClosed(text)) return (await reopenThread(notice, options)) ?? postNotice(notice, options, picture, true);
+    // Nothing was posted. Discord may have refused only the picture, so the words go out instead.
+    if (picture && response.status !== 401 && response.status !== 404) return postNotice(notice, options, null, reopened);
     return { outcome: 'refused', reason: `HTTP ${response.status}: ${text}` };
   }
   if (!response.ok) return { outcome: 'unresolved', reason: `HTTP ${response.status}` };
@@ -115,13 +131,31 @@ async function reopenThread(
   return response.status >= 500 ? { outcome: 'retry', reason, retrySeconds: 30 } : { outcome: 'refused', reason };
 }
 
-/** Each request has its own time limit. Three of them still end well inside the lease. */
+/** The title above the picture is what a phone notification shows. */
+function withPicture(message: object, title: string, picture: NoticePicture): FormData {
+  const filename = 'pick-update.png';
+  const [what, ...about] = title.replace(/([\\*_~`|])/gu, '\\$1').split(' · ');
+  const form = new FormData();
+  form.append('payload_json', JSON.stringify({
+    ...message,
+    content: [`**${what}**`, ...about].join(' · '),
+    attachments: [{ id: 0, filename, description: picture.altText.slice(0, 1024) }],
+  }));
+  form.append('files[0]', new Blob([new Uint8Array(picture.png)], { type: 'image/png' }), filename);
+  return form;
+}
+
+/** Each request has its own time limit. Four of them and a drawing still end inside the lease. */
 function request(options: PickNoticeSenderOptions, method: string, path: string, body: object): Promise<Response> {
   return (options.fetchImpl ?? fetch)(`${options.apiBaseUrl ?? 'https://discord.com/api/v10'}${path}`, {
     method,
     signal: AbortSignal.timeout(options.requestTimeoutMs ?? PICK_NOTICE_REQUEST_TIMEOUT_MS),
-    headers: { Authorization: `Bot ${options.botToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: {
+      Authorization: `Bot ${options.botToken}`,
+      // A form sets its own content type, with its boundary.
+      ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
 }
 

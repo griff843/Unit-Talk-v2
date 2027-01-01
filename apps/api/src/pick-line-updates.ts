@@ -6,7 +6,7 @@
 import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo, TOGETHER_WITHIN_MS,
+  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo, showQuote, TOGETHER_WITHIN_MS,
   type BookQuote,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
@@ -83,6 +83,7 @@ export async function runPickLineUpdates(
         const quotes = currentQuotes(feed.position, offers, now);
         // What each book offered on both sides when this was decided. It can't be rebuilt later.
         const numbers = {
+          pickId: pick.id,
           position: feed.position, quotes,
           otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
         };
@@ -100,14 +101,15 @@ export async function runPickLineUpdates(
         const ending = state === 'late' ? 'better' : state === 'turned' ? 'worse' : state;
         const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
         if (hedge && hedge.state !== 'none') {
-          const { title, text } = pickHedgeText(pick.selection, hedge);
+          const late = ending !== null && ending !== 'worse';
+          const { title, text } = pickHedgeText(pick.selection, hedge, late);
           // Said once for a pick. Once members are shown hedges it takes the place of the plain line
           // update, which would tell them less. Until then the line update is saved as well.
           // Its key marks it as a hedge. The kind stays `line`, which the database already allows.
           if (await pickNotices.recordUpdate({
             key: `${pick.id}:line:hedge`, kind: 'line', pickId: pick.id,
-            title, text: ending && ending !== 'worse' ? `${text}\nIt is too late to bet the posted side now.` : text, expiresAt,
-            details: { alert: 'hedge', ...numbers, hedge, late: ending !== null && ending !== 'worse' },
+            title, text, expiresAt,
+            details: { alert: 'hedge', ...numbers, hedge, late },
           })) result.saved += 1;
           if (hedgesShown) continue;
         }
@@ -121,12 +123,12 @@ export async function runPickLineUpdates(
         next.waiting.set(key, waiting);
         // The same price read twice is still one reading.
         if (options.memory && !(newest > waiting.at)) continue;
-        const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1])
+        const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1], showQuote(feed.position, feed.position))
           : pickPlayableText(pick.selection, playable as Parameters<typeof pickPlayableText>[1], waiting.together);
         const saved = await pickNotices.recordUpdate({
           key, kind: 'line', pickId: pick.id, title: said.title, expiresAt,
           text: state === 'past-limit' && waiting.together ? `${said.text}\n${BOOKS_TOGETHER_TEXT}.` : said.text,
-          details: { alert: state, ...numbers, playable, ...(limit ? { limit } : {}), together: waiting.together },
+          details: { alert: state, ...numbers, playable, ...(limit ? { limit, goodDownTo } : {}), together: waiting.together },
         });
         if (saved) result.saved += 1;
       } catch (error) {

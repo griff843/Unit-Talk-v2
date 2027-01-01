@@ -89,16 +89,16 @@ test('the texts say what it costs and never promise a result', () => {
   };
   assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(15.5)), {
     title: 'Too late to bet · Payton Pritchard Over 13.5',
-    text: 'Posted at Over 13.5 at -110. The best of 2 books is now Over 15.5 at -110 (DraftKings).\n'
-      + 'That costs about 12 wins in 100, too much for this pick. If you already have the posted number, you have the better bet.',
+    text: "Posted: Over 13.5 at -110. Best of 2 books now: Over 15.5 at -110 (DraftKings).\nHaven't bet it? Skip it. Betting it now costs about 12 wins in 100.\n"
+      + 'Already bet it? You have a better bet than anyone betting it now.',
   });
   assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(11.5)), {
     title: 'Market turned · Payton Pritchard Over 13.5',
-    text: 'Posted at Over 13.5 at -110. All 2 books now offer an easier bet, such as Over 11.5 at -110 (FanDuel).\n'
-      + "The market now gives the posted bet about 38 wins in 100. It needs 52. We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.",
+    text: 'Posted: Over 13.5 at -110. Both books we checked are easier now, such as Over 11.5 at -110 (FanDuel). The market gives our bet about 38 wins in 100. It needs 52.\n'
+      + "Haven't bet it? Check the news first. We don't know why it moved.\nAlready bet it? Betting the other side now usually just locks in a loss.",
   });
   const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
-  assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nThe number this pick was made for is gone\./);
+  assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nHaven't bet it\? Skip it\. The number this pick was made for is gone\./);
 });
 
 test('books moved together only when three or more made the same real move', () => {

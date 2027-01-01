@@ -251,13 +251,16 @@ export function evaluateGoodDownTo(
   };
 }
 
-/** What members read when every book has gone past the capper's own limit. It never says what to bet. */
+/** What members read when every book has gone past the capper's own limit. */
 export function pastGoodDownToText(
   selection: string,
   status: { limit: string; best: string; book: string; books: number },
+  posted: string,
 ): { title: string; text: string } {
   return {
-    title: `Past the capper's limit · ${selection}`,
-    text: `Good down to ${status.limit}. The best of ${status.books} books we checked is now ${status.best} (${status.book}).`,
+    title: `Too late to bet · ${selection}`,
+    text: `Posted: ${posted}. Best of ${status.books} books now: ${status.best} (${status.book}).\n`
+      + `Haven't bet it? Skip it. The capper's limit was ${status.limit}.\n`
+      + 'Already bet it? You have a better bet than anyone betting it now.',
   };
 }

@@ -14,7 +14,11 @@ import {
  */
 export type PickHedgeUpdate =
   | { state: 'both'; other: string; book: string; posted: string; wins: number[]; chance: number; cost: number }
-  | { state: 'covered'; other: string; book: string; posted: string; cost: number }
+  | { state: 'covered'; other: string; book: string; posted: string; cost: number;
+      /** For each $100 on the pick: dollars to put on the other side, and the least both bets then end up ahead. */
+      against: number; ahead: number;
+      /** One exact result returns both bets, so nothing is won. */
+      push: boolean }
   | { state: 'none'; reason: string };
 
 /** One book's price can be a mistake or already gone. */
@@ -24,6 +28,9 @@ const MIN_BOTH_CHANCE = 0.1;
 const MIN_MARGIN = 0.03;
 /** Both sides together pay at least this much more than they cost. */
 const MIN_COVERED = 0.02;
+
+/** Fees up to this much are called a small loss. */
+export const isSmallHedgeCost = (cost: number): boolean => cost <= 0.1;
 
 /** Games where one of the two teams wins, or a tie returns both bets. A soccer draw loses both. */
 const TWO_WAY_SPORTS = new Set(['NBA', 'NCAAB', 'NFL', 'NCAAF', 'NHL', 'MLB']);
@@ -61,7 +68,13 @@ export function evaluatePickHedge(
   });
 
   const covered = quotes.filter((found) => found.cost <= -MIN_COVERED).sort((left, right) => left.cost - right.cost);
-  if (covered.length >= MIN_BOOKS) return { state: 'covered', ...said(covered[0]!) };
+  if (covered.length >= MIN_BOOKS) {
+    const best = covered[0]!;
+    return {
+      state: 'covered', ...said(best), ...split(position.odds, best.quote.odds),
+      push: best.gap === 0 && position.line !== null && Number.isInteger(position.line),
+    };
+  }
 
   const both = quotes.filter((found) => found.chance >= MIN_BOTH_CHANCE && found.chance - found.cost >= MIN_MARGIN)
     .sort((left, right) => (right.chance - right.cost) - (left.chance - left.cost));
@@ -74,23 +87,40 @@ export function evaluatePickHedge(
   };
 }
 
+/** Whole dollars when they are close enough, cents when rounding would eat the gain. */
+function split(postedOdds: number, otherOdds: number): { against: number; ahead: number } {
+  const [posted, other] = [1 / americanToImpliedProbability(postedOdds)!, 1 / americanToImpliedProbability(otherOdds)!];
+  const exact = (100 * posted) / other;
+  const ahead = (against: number) => Math.min(100 * posted, against * other) - 100 - against;
+  const whole = Math.round(exact);
+  const against = ahead(exact) - ahead(whole) < 1 ? whole : Math.round(exact * 100) / 100;
+  return { against, ahead: Math.floor(ahead(against)) };
+}
+
 /** What members read. It states the other price and what each result does; it never says what to bet. */
 export function pickHedgeText(
   selection: string,
   hedge: Exclude<PickHedgeUpdate, { state: 'none' }>,
+  /** No book has the posted side at a price worth taking any more. */
+  late = false,
 ): { title: string; text: string } {
-  const price = `From our posted ${hedge.posted}: ${hedge.book} now has the other side, ${hedge.other}.`;
+  const price = `Posted: ${hedge.posted}. Other side now: ${hedge.other} (${hedge.book}).`;
+  const needs = `This needs the posted bet${late ? ". It's too late for that side now" : ''}.`;
   if (hedge.state === 'covered') {
     return {
       title: `Both sides covered · ${selection}`,
-      text: `${price}\nAt these two prices, splitting the money right comes out slightly ahead whoever wins.`,
+      text: `${price}\nIf you got the posted price and the other side is still there, $${
+        Number.isInteger(hedge.against) ? hedge.against : hedge.against.toFixed(2)
+      } on it for each $100 ends about $${hedge.ahead} up, whichever side wins.${
+        hedge.push ? ' An exact push returns both bets.' : ''}\n${needs}`,
     };
   }
   const first = hedge.wins[0]!;
   const last = hedge.wins[hedge.wins.length - 1]!;
   return {
     title: `Both can win · ${selection}`,
-    text: `${price}\n${first === last ? `Exactly ${first}` : `Anything from ${first} to ${last}`} wins both, about ${
-      Math.round(hedge.chance * 100)} times in 100. Any other result wins one and loses one.`,
+    text: `${price}\n${first === last ? `Exactly ${first}` : `${first} to ${last}`} wins both, about ${
+      Math.round(hedge.chance * 100)} times in 100. Any other result: one wins, one loses, usually a ${
+      isSmallHedgeCost(hedge.cost) ? 'small ' : ''}loss.\n${needs}`,
   };
 }
