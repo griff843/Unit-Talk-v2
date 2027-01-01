@@ -145,6 +145,12 @@ export function firstSteam<T extends { offers: readonly CurrentBookOffer[]; at: 
   return null;
 }
 
+/** The same steam at a later price: the same side, counting only the books that moved both times. */
+export function confirmSteam(seen: Pick<Steam, 'side' | 'moved'>, later: Steam): Steam | null {
+  const moved = later.moved.filter((book) => seen.moved.includes(book));
+  return later.side === seen.side && moved.length >= STEAM_MIN_BOOKS ? { ...later, moved } : null;
+}
+
 /** Steam on a published pick. `with`: the books moved towards the pick's own side. */
 export interface PickSteam {
   direction: 'with' | 'against';

@@ -6,8 +6,8 @@
 import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, firstSteam, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, pickSteam, pickSteamText, readGoodDownTo, showQuote, STEAM_WINDOW_MS,
-  type BookQuote, type CurrentBookOffer,
+  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, confirmSteam, firstSteam, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, pickSteam, pickSteamText, readGoodDownTo, showQuote, STEAM_WINDOW_MS,
+  type Steam, type BookQuote, type CurrentBookOffer,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
@@ -27,7 +27,7 @@ export interface PickLineMemory {
   /** Each pick's readings of the last 21 minutes, oldest first. Books that move together don't all move in one. */
   prices: Map<string, PickReading[]>;
   /** Steam waiting for a second reading, with the prices from before it. */
-  steam: Map<string, { at: string; from: PickReading }>;
+  steam: Map<string, { at: string; from: PickReading; steam: Steam }>;
 }
 interface PickReading { at: string; quotes: BookQuote[]; offers: CurrentBookOffer[] }
 export const newPickLineMemory = (): PickLineMemory => ({ waiting: new Map(), prices: new Map(), steam: new Map() });
@@ -135,9 +135,11 @@ export async function runPickLineUpdates(
           const steamKey = `${pick.id}:line:steam`;
           const pending = options.steam ? options.memory?.steam.get(steamKey) : undefined;
           const found = options.steam ? firstSteam({ ...market, marketType: feed.position.marketType }, pending ? [pending.from] : older, { offers, at: now }) : null;
-          const said = found && pickSteam(feed.position, found.steam, quotes, market, goodDownTo?.state === 'within' ? goodDownTo : undefined);
+          // Counts only books that moved both times, so the words stay true of every book they count.
+          const steam = found && (pending ? confirmSteam(pending.steam, found.steam) : found.steam);
+          const said = steam && pickSteam(feed.position, steam, quotes, market, goodDownTo?.state === 'within' ? goodDownTo : undefined);
           if (said) {
-            const seen = pending ?? { at: newest, from: found.from };
+            const seen = pending ?? { at: newest, ...found };
             // The move must still be there at a later price, like every other line update.
             if (!(newest > seen.at && Date.parse(newest) - Date.parse(seen.at) >= (options.confirmAfterMs ?? 0))) {
               next.steam.set(steamKey, seen);
@@ -145,7 +147,7 @@ export async function runPickLineUpdates(
             }
             if (await pickNotices.recordUpdate({
               key: `${steamKey}-${said.direction}`, kind: 'line', pickId: pick.id, ...pickSteamText(pick.selection, said), expiresAt,
-              details: { alert: 'steam', ...numbers, steam: { ...said, size: found.steam.size } },
+              details: { alert: 'steam', ...numbers, steam: { ...said, size: steam.size } },
             })) {
               result.saved += 1;
               continue;

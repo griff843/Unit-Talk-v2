@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { currentQuotes, type CurrentBookOffer, type PublishedPickPosition } from './pick-line-update.js';
-import { findSteam, pickSteam, pickSteamText, type SteamMarket } from './steam.js';
+import { confirmSteam, findSteam, pickSteam, pickSteamText, type SteamMarket } from './steam.js';
 
 const now = new Date('2026-12-31T22:00:00Z');
 type Row = [book: string, line: number | null, over?: number | undefined, under?: number | null | undefined];
@@ -65,4 +65,11 @@ test('on a pick it says which way the books went and the easiest number left, fr
     + "3 books moved towards our side within about 20 minutes. That can mean respected money or news. We can't tell which.\n"
     + "Haven't bet it? Check the price before you bet. It may be gone.");
   assert.doesNotMatch(text, /sharp/i);
+});
+
+test('a later price confirms steam only for the same side and the books that moved both times', () => {
+  const later = { side: 'over' as const, moved: ['bovada', 'draftkings', 'fanduel', 'pinnacle'], books: 5, size: 0.04, open: null };
+  assert.deepEqual(confirmSteam({ side: 'over', moved: ['draftkings', 'fanduel', 'pinnacle'] }, later), { ...later, moved: ['draftkings', 'fanduel', 'pinnacle'] });
+  assert.equal(confirmSteam({ side: 'under', moved: later.moved }, later), null);
+  assert.equal(confirmSteam({ side: 'over', moved: ['betmgm', 'draftkings', 'fanduel'] }, later), null);
 });

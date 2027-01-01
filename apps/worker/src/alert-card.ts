@@ -118,7 +118,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       insideLimit = knownText(steam['insideLimit']),
       now = priced(details['quotes'], position, steam['now'], steam['book']);
     if (!now || !count(books) || !Array.isArray(moved) || moved.length === 0 || (direction !== 'with' && direction !== 'against')) return null;
-    return { alert: 'steam', altText, now, books, words: { why: steamWords.why(moved.length, direction), out: steamAdvice({ direction, ...(insideLimit ? { insideLimit } : {}) }) } };
+    return { alert: 'steam', ...said, now, books, words: { why: steamWords.why(moved.length, direction), out: steamAdvice({ direction, ...(insideLimit ? { insideLimit } : {}) }) } };
   }
 
   const playable = record(details['playable']),

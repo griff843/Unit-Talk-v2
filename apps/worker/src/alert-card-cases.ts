@@ -61,7 +61,7 @@ function steamed(position: PublishedPickPosition, before: number | null, after: 
   const steam = findSteam({ ...market, marketType: position.marketType }, { offers: first, at: now }, { offers, at: now });
   assert.ok(steam);
   const quotes = currentQuotes(position, offers, now), said = pickSteam(position, steam, quotes, market)!;
-  return JSON.parse(JSON.stringify({ ...pickSteamText('The pick', said), details: { pickId: PICK, position, quotes, alert: 'steam', steam: { ...said, size: steam.size } } },
+  return JSON.parse(JSON.stringify({ ...pickSteamText('The pick', said), details: { pickId: PICK, startsAt: '2027-01-03T00:30:00Z', position, quotes, alert: 'steam', steam: { ...said, size: steam.size } } },
     (_, value: unknown) => value ?? undefined)) as Json;
 }
 

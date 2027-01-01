@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { CurrentGameOffer, RepositoryBundle } from '@unit-talk/db';
-import { firstSteam, LINE_UPDATE_BOOKS, STEAM_WINDOW_MS, type CurrentBookOffer, type Steam, type SteamMarket } from '@unit-talk/domain';
+import { confirmSteam, firstSteam, LINE_UPDATE_BOOKS, STEAM_WINDOW_MS, type CurrentBookOffer, type Steam, type SteamMarket } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
 /** Most moves come in the last two hours. Further out, books move one at a time. */
@@ -23,7 +23,7 @@ type Repositories = Pick<
 
 interface Reading { at: string; bets: Map<string, CurrentBookOffer[]> }
 /** Steam seen once, waiting for a later price that still shows it. */
-interface Pending { at: string; from: { at: string; offers: CurrentBookOffer[] }; open: Steam['open'] }
+interface Pending { at: string; from: { at: string; offers: CurrentBookOffer[] }; steam: Steam }
 
 export interface MarketSteamMemory {
   /** Each game's readings of the last 21 minutes, oldest first. */
@@ -88,9 +88,9 @@ export async function runMarketSteamCount(
         return was ? [{ at: seen.at, offers: was }] : [];
       }).reverse();
       const found = firstSteam(market, older, { offers: current, at: now });
-      if (!found) { memory.pending.delete(id); continue; }
-      const { steam, from } = found;
-      const pending = waiting ?? { at, from, open: steam.open };
+      const steam = found && (waiting ? confirmSteam(waiting.steam, found.steam) : found.steam);
+      if (!found || !steam) { memory.pending.delete(id); continue; }
+      const pending = waiting ?? { at, from: found.from, steam };
       if (!waiting) { memory.pending.set(id, pending); result.seen += 1; continue; }
       memory.pending.delete(id);
       confirmed.push({ game, bet, market, player: player || null, steam, pending });
@@ -133,7 +133,7 @@ export async function runMarketSteamCount(
       metadata: {
         kind: 'market-steam', rule: 'steam/v1', silent: true, sport: best.market.sport, side: best.steam.side,
         moved: best.steam.moved, books: best.steam.books, size: best.steam.size,
-        open: best.steam.open, openWhenFirstSeen: best.pending.open, firstSeenAt: best.pending.at,
+        open: best.steam.open, openWhenFirstSeen: best.pending.steam.open, firstSeenAt: best.pending.at,
         startsAt: new Date(games.get(best.game)!.startsAt).toISOString(),
         sameMove: found.length, onPick: found.some((one) => picked.has(`${one.game}|${one.bet}`)),
         before: best.pending.from.offers, after: memory.readings.get(best.game)!.at(-1)!.bets.get(best.bet),
