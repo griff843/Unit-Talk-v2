@@ -964,7 +964,7 @@ export async function ingestLeague(
             options.logger,
             {
               signal: options.signal,
-              resolveEntities: async (event) => {
+              resolveEntities: async (event, playedIds) => {
                 const summary = await resolveSgoEntities([event], repositories, {
                   ...(options.logger ? { logger: options.logger } : {}),
                   providerKey: 'sgo',
@@ -972,6 +972,7 @@ export async function ingestLeague(
                   snapshotAt,
                   historical: options.historical ?? false,
                   signal: options.signal,
+                  playedIds,
                   teamCache: resultTeamCache,
                 });
                 resultResolved.resolvedEventsCount += summary.resolvedEventsCount;
