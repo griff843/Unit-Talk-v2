@@ -5274,6 +5274,23 @@ test('a round is marked as having no games only when SGO lists none and we hold 
   assert.equal(await poll({ message: 'changed shape' }), false, 'unreadable reply');
 });
 
+test('a listed game with stale prices is a cycle failure, never a round without games', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const seen: Array<{ failureCategory?: string | null | undefined; metadata?: unknown }> = [];
+  const original = repositories.providerOffers.upsertCycleStatus.bind(repositories.providerOffers);
+  repositories.providerOffers.upsertCycleStatus = async (input) => {
+    seen.push(input);
+    return original(input);
+  };
+  await ingestLeague('UFC', 'test-key', repositories, {
+    snapshotAt: new Date(Date.now() - 24 * 3_600_000).toISOString(),
+    skipResults: true,
+    fetchImpl: work1522Fetch([work1522Event(work1522Spread())]),
+  });
+  assert.equal(seen.at(-1)?.failureCategory, 'stale_after_cycle');
+  assert.notEqual((seen.at(-1)?.metadata as { noGamesListed?: boolean }).noGamesListed, true);
+});
+
 test('WORK-2026121522: the daemon refuses staging mode while the merge function has the open-price fault', async () => {
   // Production leaves the setting unset, and a blank value must start too.
   for (const value of [undefined, '', '  ', 'off', ' OFF ']) {

@@ -785,6 +785,37 @@ test('a league with no games listed is passed over, and listed games without pri
   assert.equal(latestReportableCycle([quiet]), null);
 });
 
+test('UFC fights that are listed with stale or missing prices still fail the check', () => {
+  const now = new Date('2027-01-16T20:00:00.000Z');
+  for (const failureCategory of ['stale_after_cycle', 'zero_offers']) {
+    const row = latestReportableCycle([
+      { failureCategory, metadata: failureCategory === 'zero_offers' ? { noGamesListed: false } : { directWrite: true } },
+    ]);
+    assert.ok(row);
+    const findings = evaluateMonitoringSnapshot(
+      {
+        ...healthySnapshot(now),
+        latestCycleFailure: {
+          providerKey: 'sgo',
+          league: 'UFC',
+          stageStatus: failureCategory === 'zero_offers' ? 'failed' : 'merged',
+          freshnessStatus: failureCategory === 'zero_offers' ? 'unknown' : 'stale',
+          failureCategory: row.failureCategory,
+          failureScope: 'sport',
+          affectedProviderKey: 'sgo',
+          affectedSportKey: 'UFC',
+          affectedMarketKey: null,
+          lastError: null,
+          updatedAt: now.toISOString(),
+        },
+      },
+      defaultThresholds(),
+      now,
+    );
+    assert.ok(findings.some((finding) => finding.level === 'CRITICAL' && finding.message.includes('sgo/UFC')));
+  }
+});
+
 // WORK-2026120603: parked provider ingestion is a distinct verdict, never OK,
 // and it never hides a fault that does not depend on ingestion.
 function parkedSnapshot(now: Date): AlertMonitoringSnapshot {
