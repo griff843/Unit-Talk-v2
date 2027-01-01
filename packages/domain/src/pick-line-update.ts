@@ -54,7 +54,7 @@ const MIN_PLAYER_STEP = 0.5;
 const ONE_BOOK_STEPS = 2;
 /** A moneyline is judged by its chance of winning: ten cents means far more at -110 than at -425. */
 const MONEYLINE_STEP = 0.03;
-const MIN_BOOKS = 2;
+export const LINE_MIN_BOOKS = 2;
 /** The books the SGO collector stores, PRIORITY_BOOKMAKERS in its fetcher. A test compares the two. */
 export const LINE_UPDATE_BOOKS = ['pinnacle', 'draftkings', 'fanduel', 'betmgm', 'fanatics', 'bet365', 'bovada'] as const;
 /** The collector checks every five minutes. An older price is not called current. */
@@ -72,6 +72,17 @@ export function playerResultSpread(market: PickMarket | undefined, line: number)
   const spread = market?.sport === 'NBA' && Object.hasOwn(NBA_RESULT_SPREAD, market.providerMarketKey)
     ? NBA_RESULT_SPREAD[market.providerMarketKey]! : null;
   return spread === null || !(line > 0) ? null : spread * Math.sqrt(line);
+}
+
+/**
+ * How often a result lands between two lines this far apart, with the market's number in the middle.
+ * The area under a normal curve, so it only grows with the gap. (Abramowitz and Stegun 7.1.26.)
+ */
+export function chanceBetween(gap: number, spread: number): number {
+  const x = Math.abs(gap) / (2 * Math.SQRT2 * spread);
+  const t = 1 / (1 + 0.3275911 * x);
+  const series = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  return 1 - series * Math.exp(-x * x);
 }
 
 function playerLineStep(market: PickMarket | undefined, line: number): number {
@@ -92,7 +103,7 @@ export function evaluatePickLine(
   // A book that stopped pricing the market still has its old row here, so it still counts as listed.
   const onlyBook = position.marketType === 'player_prop' && current.length === 1
     && new Set(offers.flatMap((offer) => offer.bookmakerKey ?? [])).size === 1;
-  if (current.length < MIN_BOOKS && !onlyBook) return none('fewer than two books have a current price');
+  if (current.length < LINE_MIN_BOOKS && !onlyBook) return none('fewer than two books have a current price');
   const numbers = current.map((quote) => quote.line ?? quote.odds);
 
   if (position.marketType === 'moneyline') {
@@ -122,25 +133,6 @@ export function evaluatePickLine(
   };
 }
 
-/** What members read. It states two numbers and which is easier; it never says what to bet. */
-export function pickLineUpdateText(
-  selection: string,
-  update: Extract<PickLineUpdate, { state: 'moved' }>,
-  goodDownTo: GoodDownToStatus = { state: 'unknown' },
-): { title: string; text: string } {
-  return {
-    title: `Line moved · ${selection}`,
-    text: `Now ${update.marketNumber}. Posted at ${update.postedNumber}.\n${
-      update.pickNumber === 'better'
-        ? `The posted number is better than what ${update.onlyBook ? `${update.onlyBook} offers` : 'most books offer'} now.`
-        : 'The market has moved away from this pick.'}${
-      update.onlyBook ? `\nOnly ${update.onlyBook} has this line among the books we check.` : ''}${
-      goodDownTo.state === 'within'
-        ? `\nGood down to ${goodDownTo.limit}: ${goodDownTo.book} has ${goodDownTo.best}.`
-        : ''}`,
-  };
-}
-
 function impliedChance(price: number): number | null {
   return Number.isFinite(price) && Math.abs(price) >= 100 ? americanToImpliedProbability(price) : null;
 }
@@ -157,15 +149,15 @@ function middleBook(numbers: number[], posted: number, measure: (value: number) 
   return distance(low) <= distance(high) ? low : high;
 }
 
-interface PickQuote {
+export interface PickQuote {
   /** From the pick's own side. Null for a moneyline. */
   line: number | null;
   odds: number;
 }
-type BookQuote = PickQuote & { bookmakerKey: string };
+export type BookQuote = PickQuote & { bookmakerKey: string; observedAt: string };
 
 /** The newest usable price from each book. A row with no book is an average nobody can bet. */
-function currentQuotes(position: PublishedPickPosition, offers: readonly CurrentBookOffer[], now: Date): BookQuote[] {
+export function currentQuotes(position: PublishedPickPosition, offers: readonly CurrentBookOffer[], now: Date): BookQuote[] {
   const byBook = new Map<string, { quote: BookQuote; at: number }>();
   for (const offer of offers) {
     const at = Date.parse(offer.observedAt ?? '');
@@ -177,12 +169,12 @@ function currentQuotes(position: PublishedPickPosition, offers: readonly Current
     if (position.marketType !== 'moneyline' && (line === null || !Number.isFinite(line))) continue;
     if (line !== null && position.marketType === 'spread' && position.side === 'under') line = 0 - line;
     const seen = byBook.get(offer.bookmakerKey);
-    if (!seen || at > seen.at) byBook.set(offer.bookmakerKey, { quote: { line, odds, bookmakerKey: offer.bookmakerKey }, at });
+    if (!seen || at > seen.at) byBook.set(offer.bookmakerKey, { quote: { line, odds, bookmakerKey: offer.bookmakerKey, observedAt: offer.observedAt! }, at });
   }
   return [...byBook.values()].map((entry) => entry.quote);
 }
 
-function bookName(key: string): string {
+export function bookName(key: string): string {
   return V1_REFERENCE_DATA.sportsbooks.find((book) => book.id === key)?.name ?? key;
 }
 
@@ -191,8 +183,15 @@ function showLine(position: PublishedPickPosition, line: number): string {
   return `${position.side === 'over' ? 'Over' : 'Under'} ${line}`;
 }
 
-function showQuote(position: PublishedPickPosition, quote: PickQuote): string {
+export function showQuote(position: PublishedPickPosition, quote: PickQuote): string {
   return quote.line === null ? signed(quote.odds) : `${showLine(position, quote.line)} at ${signed(quote.odds)}`;
+}
+
+/** Points between the pick's number and the other side's, seen from that side. Above zero, some results win both. */
+export function easierGap(position: PublishedPickPosition, otherLine: number | null): number {
+  if (position.marketType === 'moneyline' || position.line === null || otherLine === null) return 0;
+  if (position.marketType === 'spread') return position.line + otherLine;
+  return position.side === 'over' ? otherLine - position.line : position.line - otherLine;
 }
 
 /** Above zero when `left` is easier for the pick, first by line, then by price. */
@@ -239,7 +238,7 @@ export function evaluateGoodDownTo(
     return line >= 0 && price >= 0;
   };
   const within = current.filter((quote) => asGood(quote, limit) || asGood(quote, position));
-  const past = current.length >= MIN_BOOKS && current.every((quote) => !asGood(quote, limit) && asGood(limit, quote));
+  const past = current.length >= LINE_MIN_BOOKS && current.every((quote) => !asGood(quote, limit) && asGood(limit, quote));
   if (within.length === 0 && !past) return { state: 'unknown' };
   const best = [...(past ? current : within)].sort((left, right) => {
     const { line, price } = easier(position, right, left);
