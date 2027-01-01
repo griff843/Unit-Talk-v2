@@ -963,6 +963,21 @@ test('pick cards: a confirmed photo is drawn, also when only playerId is saved',
   assert.equal((await drawnWithPhoto(withMeta(payload, { participantId: '', playerId: id }), image(bytes))).photo, true);
 });
 
+test("pick cards: a prop saved without a team gets the player's own checked team, and the photo", async () => {
+  const payload = realCards.queuedSample(sample('prop-photo'), PHOTO_URL);
+  const resolution = (payload['metadata'] as Json)['participantResolution'] as Json;
+  const team = (resolution['team'] as Json)['participantId'] as string;
+  const withPlayerTeam = (teamId: string) =>
+    withMeta(payload, {
+      team: '',
+      participantResolution: { ...resolution, team: null, player: { ...(resolution['player'] as Json), teamId } },
+    });
+  assert.equal(await teams(withPlayerTeam(team)), await teams(payload));
+  assert.equal((await drawnWithPhoto(withPlayerTeam(team), image(await photoFile()))).photo, true);
+  const elsewhere = await drawnWithPhoto(withPlayerTeam('team:UTAH_JAZZ_NBA'));
+  assert.deepEqual([elsewhere.photo, elsewhere.fetched], [false, 0], 'a team that is not in this game');
+});
+
 test('pick cards: a photo that is not confirmed for this player is never fetched', async () => {
   const payload = realCards.queuedSample(sample('prop-photo'), PHOTO_URL);
   const resolution = (payload['metadata'] as Json)['participantResolution'] as Json;

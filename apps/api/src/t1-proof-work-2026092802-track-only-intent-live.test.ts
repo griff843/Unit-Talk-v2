@@ -38,8 +38,9 @@
  * against staging, so the pending row in (2) is never delivered anywhere.
  *
  * Isolation: `CI_FIXTURE_RUN_ID` namespaces every identifier. Rows are NOT
- * deleted, matching every other T1 live proof. In the credentialed CI job a
- * missing credential is a RED test, never a skip.
+ * deleted, matching every other T1 live proof. The one ordinary pick put on a
+ * board is voided at the end, so it stops counting against that board's limit. In
+ * the credentialed CI job a missing credential is a RED test, never a skip.
  *
  * Run ONLY through `pnpm test:t1-proof:live`, whose `&&` chain begins with
  * `pnpm ci:assert-staging`. That guard is what pins the target to the staging
@@ -633,7 +634,7 @@ test(
 test(
   'WORK-2026122106 live: an ordinary pick can still be force-promoted, and nothing is queued',
   { skip: skipReason },
-  async () => {
+  async (t) => {
     const { pick } = await processSubmission(
       {
         source: 'api',
@@ -645,6 +646,12 @@ test(
       },
       repositories,
     );
+    // A pick left on best-bets counts against the board limit for seven days, and enough runs fill
+    // it for every other staging proof.
+    t.after(async () => {
+      await transitionPickLifecycle(repositories.picks, pick.id, 'voided', `WORK-2026122106 cleanup ${RUN_NAMESPACE}`, 'operator_override');
+      assert.equal((await readPick(pick.id)).status, 'voided');
+    });
     const promoted = await overridePromotionController(
       pick.id,
       { action: 'force_promote', target: 'best-bets', reason: 'WORK-2026122106 proof', actor: 'ci-proof' },

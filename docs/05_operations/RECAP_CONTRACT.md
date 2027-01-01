@@ -253,9 +253,12 @@ and results as the text.
 - **Behind the figures:** the highest winning play of the card, in the Top Play order (§5). A capper card uses that
   capper's best win, and a summary the best win of the whole recap. A prop shows the player, a team bet the team's
   logo. A game total, or a card without a win, keeps the Unit Talk mark. It is decoration, so the alt text doesn't name it.
-- **A capper's only pick** fills the card in the pick card's look: the pick is the biggest thing, with the odds, stake,
-  result, units, matchup and capper. A win has the player, or the team's logo, large over the team's color. A loss or
-  push has the Unit Talk mark, with the player or logo small. The record and ROI are in the alt text only.
+- **The standard** is the live pick card (Griff, 2026-12-31): recaps keep its look, with only small changes. So the best
+  win is at full brightness on its team's color, and the figures have a soft shadow to stay readable over it.
+- **A capper's only pick** is drawn by the pick card itself, so the two can't drift apart. The date replaces the market,
+  the odds and stake move above the footer, and the footer shows the result and units in the result's color. A win has
+  the player, or the team's logo, large over the team's color. A loss or push has the Unit Talk mark, with the player
+  or logo small. The record and ROI are in the alt text only.
 - **Which photo:** only the address the API confirmed for exactly that player when the pick was submitted, by the pick
   card's rule. Only approved hosts are read.
 - **A photo never costs a card.** One that is unconfirmed, missing or over 1.5 seconds, or past 12 seconds for the whole

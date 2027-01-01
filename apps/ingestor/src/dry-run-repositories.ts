@@ -178,7 +178,11 @@ export function createDryRunIngestorRepositoryBundle(
         participant_type: input.participantType,
         sport: input.sport,
         league: input.league ?? null,
-        metadata: (input.metadata ?? {}) as ParticipantRow['metadata'],
+        metadata: {
+          ...((existing?.metadata as Record<string, unknown> | undefined) ?? {}),
+          ...(input.metadata ?? {}),
+          ...input.metadataFromStored?.((existing?.metadata as Record<string, unknown> | undefined) ?? null),
+        } as ParticipantRow['metadata'],
       } as ParticipantRow;
       participantOverlay.set(input.externalId, row);
       return row;

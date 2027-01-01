@@ -485,6 +485,14 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       if (daily)
         for (const { group } of ordered)
           for (const entry of group.picks) rowOf.set(entry, await drawnRow(entry, group.name));
+      // A capper's only pick is drawn as a pick card, which has its league's logo.
+      const leagues = daily
+        ? ordered.filter(({ group }) => group.picks.length === 1).map(({ group }) => rowOf.get(group.picks[0]!)!.view.league.toLowerCase())
+        : [];
+      const pickContext: TemplateContext = leagues.length
+        ? { ...context, leagueLogos: await cards.loadLeagueLogos(RIGHTS, undefined, undefined, leagues) }
+        : context;
+      inTime();
       /** Decoration: a summary whose best play can't be read keeps the plain background. */
       const backdropOf = async (from: readonly CapperGroup[]): Promise<RecapBackdrop | undefined> => {
         const best = topWin(from.flatMap((group) => group.picks));
@@ -526,7 +534,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
                   group.name,
                   plain ? part.map(withoutPhoto) : part,
                   head,
-                  context,
+                  rows.length === 1 ? pickContext : context,
                   rows,
                   page,
                   best && plain ? withoutPhoto(best) : best,
