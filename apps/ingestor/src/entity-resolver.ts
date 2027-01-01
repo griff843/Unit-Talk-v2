@@ -1,4 +1,4 @@
-import type { EventParticipantRole, IngestorRepositoryBundle, ParticipantRow } from '@unit-talk/db';
+import type { EventParticipantRole, EventRow, IngestorRepositoryBundle, ParticipantRow } from '@unit-talk/db';
 import { mapWithConcurrency, withRetry } from './cooperative.js';
 import type {
   SGOEventStatus,
@@ -156,18 +156,34 @@ export async function resolveSgoEntities(
   };
   const startedAt = performance.now();
 
-  for (const event of events) {
-    options.signal?.throwIfAborted();
+  const readable = events.flatMap((event) => {
     const sportId = catalogSportId(event.leagueKey ?? event.sportKey);
-    const onePersonSides = hasOnePersonSides(event.leagueKey);
-    const startsAt = event.startsAt;
-    if (!sportId || !startsAt) {
-      options.logger?.warn?.(
-        `Skipping entity resolution for event ${event.providerEventId}: missing sport or start time`,
-      );
-      continue;
-    }
+    if (sportId && event.startsAt) return [{ event, sportId, startsAt: event.startsAt }];
+    options.logger?.warn?.(
+      `Skipping entity resolution for event ${event.providerEventId}: missing sport or start time`,
+    );
+    return [];
+  });
 
+  // Loaded first, so games saved at once share one read of each sport's teams.
+  for (const { event, sportId } of readable) {
+    const hasTeams = event.teams.home ?? event.teams.away;
+    if (hasTeams && !hasOnePersonSides(event.leagueKey)) {
+      await getTeamsForSport(sportId, repositories, teamCache);
+    }
+  }
+
+  // Games are saved several at a time: one at a time took about 0.8 seconds each, so a full
+  // college basketball week would pass the league's time limit. The feed can repeat a game, and
+  // the later copy must win, so copies of one game stay in order.
+  const copiesByGame = new Map<string, typeof readable>();
+  for (const entry of readable) {
+    const copies = copiesByGame.get(entry.event.providerEventId) ?? [];
+    copies.push(entry);
+    copiesByGame.set(entry.event.providerEventId, copies);
+  }
+  const saveGame = async ({ event, sportId, startsAt }: (typeof readable)[number]) => {
+    options.signal?.throwIfAborted();
     const eventUpsertStart = performance.now();
     const resolvedEvent = await repositories.events.upsertByExternalId({
       externalId: event.providerEventId,
@@ -193,16 +209,16 @@ export async function resolveSgoEntities(
     t.events += 1;
     resolvedEventIds.add(resolvedEvent.id);
 
-    // Team links stay sequential (only 2/event, and they share `teamCache`).
     const teamLinkStart = performance.now();
     const teamSides = [
       [event.teams.home, 'home'] as const,
       [event.teams.away, 'away'] as const,
     ];
-    for (const [team, role] of onePersonSides ? [] : teamSides) {
+    for (const [team, role] of hasOnePersonSides(event.leagueKey) ? [] : teamSides) {
       if (team) {
         t.teamLinks += 1;
       }
+      options.signal?.throwIfAborted();
       const linkedEventParticipants = await linkResolvedTeam(
         team,
         role,
@@ -222,6 +238,20 @@ export async function resolveSgoEntities(
       }
     }
     t.teamLinkMs += performance.now() - teamLinkStart;
+    return resolvedEvent;
+  };
+  const savedRows = new Map<(typeof readable)[number], EventRow>();
+  await mapWithConcurrency([...copiesByGame.values()], concurrency, async (copies) => {
+    for (const copy of copies) savedRows.set(copy, await saveGame(copy));
+  });
+
+  // Players stay one game at a time: a player can be in several of these games, and each save
+  // of their team reads what the game before it stored.
+  for (const entry of readable) {
+    options.signal?.throwIfAborted();
+    const { event, sportId } = entry;
+    const resolvedEvent = savedRows.get(entry)!;
+    const onePersonSides = hasOnePersonSides(event.leagueKey);
 
     const { playerMap, placeholderNames } = readListedPeople(event);
 
