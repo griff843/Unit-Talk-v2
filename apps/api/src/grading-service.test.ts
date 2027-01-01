@@ -3862,6 +3862,8 @@ async function runRecap(
   markAnswers: (number | 'dropped')[] = [],
   /** The bot's own emoji. */
   emojis: unknown = [],
+  /** What is under the pick's post already; null when the post can't be read. */
+  onPost: unknown[] | null = [],
 ) {
   const marks: string[] = [];
   const h = Object.assign(recapHarness(stakeUnits), { marks });
@@ -3871,7 +3873,10 @@ async function runRecap(
   process.env.DISCORD_BOT_TOKEN = 'test-token';
   globalThis.fetch = (async (url: unknown, init: { body?: string; method?: string } = {}) => {
     if (String(url).endsWith('/applications/@me')) return Response.json({ id: APP });
-    if (String(url).endsWith(`/applications/${APP}/emojis`)) return Response.json({ items: emojis });
+    if (String(url).endsWith(`/applications/${APP}/emojis`)) 
+      return emojis === 'refused' ? new Response(null, { status: 403 }) : Response.json({ items: emojis });
+    if (String(url).endsWith(`/messages/${PICK_POST}`))
+      return onPost ? Response.json({ reactions: onPost }) : new Response(null, { status: 403 });
     const reaction = /\/channels\/(\d+)\/messages\/(\d+)\/reactions\/([^/]+)\/@me$/u.exec(String(url));
     if (reaction) {
       assert.deepEqual(reaction.slice(1, 3), ['123456789012345678', PICK_POST]);
@@ -3981,7 +3986,8 @@ test("the bot's own badge is used when it has one, and the plain mark when that 
 });
 
 test('a correction takes the old mark off, puts the new one on and says so in a line', async () => {
-  const correct = (was: string | Error, answers: number[], emojis: unknown = []) =>
+  const under = (name: string, id: string | null = null, me = true) => ({ me, emoji: { id, name } });
+  const correct = (onPost: unknown[] | null, answers: number[] = [], emojis: unknown = []) =>
     runRecap(
       2,
       (h) => {
@@ -3989,29 +3995,31 @@ test('a correction takes the old mark off, puts the new one on and says so in a 
         h.settlementRecord.result = 'loss';
         h.settlementRecord.corrects_id = 'settlement-old';
         h.repositories.settlements = {
-          listByPick: async () => {
-            if (was instanceof Error) throw was;
-            return [{ id: 'settlement-old', status: 'settled', result: was }];
-          },
+          listByPick: async () => [{ id: 'settlement-old', status: 'settled', result: 'win' }],
         } as never;
       },
       200,
       answers,
       emojis,
+      onPost,
     );
   const line = '✏️ **CORRECTION** Posted as WIN, now ❌ **LOSS** -2 units · Over 24.5 points';
-  const known = await correct('win', []);
-  assert.deepEqual([known.marks, noticeText(known.posted), known.posted.length], [['DELETE ✅', 'PUT ❌'], line, 1]);
-  // The old mark can be from before the badges were added.
   const badges = [{ id: '7', name: 'ut_win' }, { id: '8', name: 'ut_loss' }];
-  const mixed = await correct('win', [404], badges);
-  assert.deepEqual(mixed.marks, ['DELETE ut_win:7', 'DELETE ✅', 'PUT ut_loss:8']);
-  assert.deepEqual(mixed.warnings, []);
-  const unread = await correct(new Error('read failed'), []);
-  assert.deepEqual(unread.marks, ['DELETE ✅', 'DELETE ➖', 'DELETE ⚪', 'PUT ❌']);
-  const stuck = await correct('win', [403]);
-  assert.equal(noticeText(stuck.posted), line);
-  assert.ok(stuck.warnings.some((warning) => warning.includes('mark')));
+
+  const plain = await correct([under('✅')]);
+  assert.deepEqual([plain.marks, plain.posted.length, plain.warnings], [['DELETE ✅', 'PUT ❌'], 1, []]);
+  assert.equal(noticeText(plain.posted), line);
+  // Members' reactions and the bot's other ones stay.
+  const badge = [under('ut_win', '7'), under('🔥'), under('✅', null, false)];
+  assert.deepEqual((await correct(badge, [], badges)).marks, ['DELETE ut_win:7', 'PUT ut_loss:8']);
+  // The old badge goes even when the list of badges can't be read.
+  assert.deepEqual((await correct(badge, [], 'refused')).marks, ['DELETE ut_win:7', 'PUT ❌']);
+  assert.deepEqual((await correct(badge, [404], badges)).warnings, []);
+
+  for (const stuck of [await correct([under('✅')], [403]), await correct(null)]) {
+    assert.equal(noticeText(stuck.posted), line);
+    assert.ok(stuck.warnings.some((warning) => warning.includes('mark')));
+  }
 });
 
 test('a mark with no clear answer is tried again, since adding it twice leaves one', async () => {

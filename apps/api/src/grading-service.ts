@@ -1802,7 +1802,7 @@ export async function postSettlementRecapIfPossible(
           messageId: resolution.messageId,
           botToken,
           result,
-          correction,
+          corrected: correction !== undefined,
         });
         if (marked && !correction) return { posted: true, channel: resolution.channelId };
         if (!marked) {
@@ -1903,7 +1903,7 @@ async function markPickResult(input: {
   messageId: string;
   botToken: string;
   result: SettledPickResult;
-  correction: { was: SettledPickResult | null } | undefined;
+  corrected: boolean;
 }): Promise<boolean> {
   const call = async (method: 'GET' | 'PUT' | 'DELETE', path: string): Promise<Response | null> => {
     for (let attempt = 1; ; attempt++) {
@@ -1950,17 +1950,21 @@ async function markPickResult(input: {
     return [...(badge ? [badge] : []), RESULT_MARKS[result]];
   };
 
+  // What the bot put there is read from the post itself, so an old badge is found even when the
+  // list of badges can't be read.
   let oldGone = true;
-  if (input.correction) {
-    const { was } = input.correction;
-    const results = Object.keys(RESULT_MARKS) as SettledPickResult[];
-    for (const old of was ? [was] : results) {
-      if (old === input.result) continue;
-      for (const mark of marksFor(old)) {
-        const response = await react('DELETE', mark);
-        // A mark that isn't there needs no taking off.
-        if (!response?.ok && response?.status !== 404) oldGone = false;
-      }
+  if (input.corrected) {
+    const post = await read(`channels/${input.channelId}/messages/${input.messageId}`);
+    if (!post) oldGone = false;
+    const known = new Set([...Object.values(RESULT_MARKS), ...Object.values(RESULT_BADGES)]);
+    const keep = new Set([RESULT_MARKS[input.result], RESULT_BADGES[input.result]]);
+    for (const reaction of Array.isArray(post?.reactions) ? post.reactions : []) {
+      const { me, emoji } = asRecord(reaction) ?? {};
+      const { id, name } = asRecord(emoji) ?? {};
+      if (me !== true || typeof name !== 'string' || !known.has(name) || keep.has(name)) continue;
+      const response = await react('DELETE', typeof id === 'string' ? `${name}:${id}` : name);
+      // A mark that is already gone needs no taking off.
+      if (!response?.ok && response?.status !== 404) oldGone = false;
     }
   }
   for (const mark of marksFor(input.result)) {
