@@ -51,6 +51,13 @@ export type PickAlertView = {
       otherSide?: { side: string | null; bothLose: string | null };
     }
   | {
+      alert: 'moved';
+      now: AlertPrice;
+      books: number;
+      /** The saved words, because the worker reads them from the same place as the message. */
+      words: { why: string; out: string; in: string };
+    }
+  | {
       alert: 'both';
       other: AlertPrice;
       wins: [first: number, last: number];
@@ -77,12 +84,14 @@ const GOLD = '#C9A24B',
 const TONES = {
   late: '#FFB224',
   turned: '#FF6A3D',
+  moved: '#B9C7DD',
   both: '#45C8F0',
   covered: '#45C8F0',
 } as const;
 const HEADLINES = {
   late: 'TOO LATE TO BET',
   turned: 'MARKET TURNED',
+  moved: 'LINE MOVED',
   both: 'BOTH CAN WIN',
   covered: 'BOTH SIDES COVERED',
 } as const;
@@ -129,6 +138,10 @@ function warningWords(a: Warning): Words {
 }
 function words(a: PickAlertView): Words {
   if (isWarning(a)) return warningWords(a);
+  if (a.alert === 'moved') {
+    const set = (text: string): string => text.replace(/'/gu, '’');
+    return { why: set(a.words.why), out: set(a.words.out), in: set(a.words.in) };
+  }
   const needs = a.late
     ? 'Too late for our side now. This needs the posted bet.'
     : 'This works only if you have the posted bet.';
@@ -324,7 +337,7 @@ export function pickAlertCard(
   const p = a.pick,
     d = new Drawing(),
     tone = TONES[a.alert],
-    warning = isWarning(a);
+    warning = isWarning(a) || a.alert === 'moved';
   const hero = p.market === 'game-total' ? undefined : p.team,
     pair = !hero && p.away && p.home ? [p.away, p.home] : null,
     shown = p.market === 'player-prop' && hero ? photo : null,
@@ -413,7 +426,7 @@ export function pickAlertCard(
       'plus',
       tone,
     );
-  else if (isWarning(a)) {
+  else if (isWarning(a) || a.alert === 'moved') {
     // The line is the big number, unless only the price moved.
     const line = (value: number): string =>
       p.market === 'spread' ? (value === 0 ? 'PK' : oddsLabel(value)) : `${value}`;
@@ -421,6 +434,8 @@ export function pickAlertCard(
     const label =
       a.books === 1
         ? `NOW, ONLY AT ${a.now.book.toUpperCase()}`
+        : a.alert === 'moved'
+          ? `CLOSEST OF ${a.books} BOOKS NOW`
         : a.alert === 'late'
           ? `BEST OF ${a.books} BOOKS NOW`
           : `EASIER AT ${a.books === 2 ? 'BOTH' : `ALL ${a.books}`} BOOKS NOW`;

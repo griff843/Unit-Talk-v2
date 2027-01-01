@@ -101,15 +101,35 @@ test('a player over/under uses only that player\'s prices', async () => {
 test('the capper\'s "Good down to" decides when it is too late, and the default is for picks without one', async () => {
   const g = await game();
   const past = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -4.5, odds: -115 } });
-  g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -6.5, odds: -120 } });
+  const within = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -6.5, odds: -120 } });
   const none = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 });
   await g.offers('points-all-game-sp', 5.5, -104, -116);
-  assert.equal((await g.run()).saved, 2, 'the one still within its limit is silent');
+  assert.equal((await g.run()).saved, 3);
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [
     [`${past}:line:past-limit`, 'Too late to bet · Knicks -3.5'],
+    [`${within}:line:moved-harder`, 'Line moved · Knicks -3.5'],
     [`${none}:line:better`, 'Too late to bet · Knicks -3.5'],
   ]);
+  assert.match(g.saved.get(`${within}:line:moved-harder`)!.text, /Haven't bet it\? The line is harder to beat now, but still inside the capper's limit of -6\.5 at -120\./);
   assert.equal((await g.run()).saved, 0, 'said once');
+});
+
+test('a line that moved is said plainly, once each way, only when no other update fits', async () => {
+  const { offers, pick, knicks, repositories, saved } = await game();
+  // The line is 3 harder and the price pays for it, so it is not called too late.
+  const id = pick(knicks, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }, true, { marketType: 'total', overUnder: 'over' });
+  const memory = newPickLineMemory();
+  const pass = async (at: string) => (await runPickLineUpdates(repositories, { now: new Date(at), memory })).saved;
+  await offers('points-all-game-ou', 223.5, 120, -150);
+  assert.equal(await pass('2026-12-17T23:00:00.000Z'), 0, 'one reading');
+  await offers('points-all-game-ou', 223.5, 120, -150, null, '2026-12-17T23:03:00.000Z');
+  assert.equal(await pass('2026-12-17T23:04:00.000Z'), 1);
+  assert.deepEqual([...saved.keys()], [`${id}:line:moved-harder`]);
+  const update = [...saved.values()][0]!;
+  assert.match(update.text, /^Posted: Over 220\.5 at -110\. Closest of 3 books now: Over 223\.5 at \+120/);
+  assert.deepEqual([update.details?.['alert'], update.details?.['pickId']], ['moved', id]);
+  await offers('points-all-game-ou', 224.5, 125, -155, null, '2026-12-17T23:06:00.000Z');
+  assert.equal(await pass('2026-12-17T23:07:00.000Z'), 0, 'said once');
 });
 
 test('an update waits for a second, newer price that says the same', async () => {

@@ -6,7 +6,7 @@
 import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo, showQuote, TOGETHER_WITHIN_MS,
+  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, readGoodDownTo, showQuote, TOGETHER_WITHIN_MS,
   type BookQuote,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
@@ -97,6 +97,10 @@ export async function runPickLineUpdates(
         // The capper's own limit decides when it is too late. The default is for picks without one.
         const state = goodDownTo?.state === 'past' ? 'past-limit' as const
           : playable.state === 'turned' || (playable.state === 'late' && !limit) ? playable.state : null;
+        // The plain fact that the line moved, only when nothing above says more.
+        const found = state ? null : evaluatePickMove(feed.position, offers, now, market);
+        const move = found?.state === 'moved' && found.direction === 'harder' && goodDownTo?.state === 'within' && goodDownTo.best === found.now
+          ? { ...found, insideLimit: goodDownTo.limit } : found;
         // Once for each ending, so a line that keeps moving does not keep posting.
         const ending = state === 'late' ? 'better' : state === 'turned' ? 'worse' : state;
         const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
@@ -113,7 +117,17 @@ export async function runPickLineUpdates(
           })) result.saved += 1;
           if (hedgesShown) continue;
         }
-        if (!state) continue;
+        if (!state) {
+          if (move?.state !== 'moved') continue;
+          const key = `${pick.id}:line:moved-${move.direction}`;
+          const waiting = options.memory?.waiting.get(key) ?? { at: newest, together: false };
+          next.waiting.set(key, waiting);
+          if (options.memory && !(newest > waiting.at)) continue;
+          if (await pickNotices.recordUpdate({
+            key, kind: 'line', pickId: pick.id, ...pickMoveText(pick.selection, move), expiresAt, details: { alert: 'moved', ...numbers, move },
+          })) result.saved += 1;
+          continue;
+        }
         const key = `${pick.id}:line:${ending}`;
         const waiting = options.memory?.waiting.get(key) ?? {
           at: newest,

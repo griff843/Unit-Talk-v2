@@ -40,6 +40,10 @@ const warn = (now: { line: number | null; odds: number; book?: string }, over: o
     ...over,
     now: { book: 'DraftKings', ...now },
   }) as Body<PickAlertView>;
+const moved = (now: { line: number; odds: number }, words: object = {}): Body<PickAlertView> => ({
+  alert: 'moved', now: { ...now, book: 'DraftKings' }, books: 3,
+  words: { why: 'Every book we checked is at least 2.5 from our line.', out: "The line is harder to beat now. We don't know why it moved.", in: 'If you got the posted line, it is easier to beat than any we found now.', ...words },
+});
 const covered = (line: number | null, odds: number, over: object = {}): Body<PickAlertView> =>
   ({ alert: 'covered', other: { line, odds, book: 'DraftKings' }, against: 107, ahead: 12, push: false, late: false, ...over }) as Body<PickAlertView>;
 const both = (line: number, wins: [number, number], over: object = {}): Body<PickAlertView> =>
@@ -60,6 +64,9 @@ const samples: [id: string, pick: string, body: Body<PickAlertView>, pick2?: Par
   ['turned-price-only', 'mavericks-ml', warn({ line: null, odds: 145 }, { alert: 'turned', fair: 39, needed: 45, otherSide: { side: null, bothLose: null } }), { odds: 120 }],
   ['turned-together', 'clippers-hornets-over', warn({ line: 207.5, odds: -110 }, { alert: 'turned', books: 6, together: true, otherSide: { side: 'Under', bothLose: '208 to 211 loses both' } })],
   ['turned-spread', 'warriors-ml', warn({ line: 3.5, odds: -110, book: 'Fanatics' }, { alert: 'turned', books: 5, otherSide: { side: null, bothLose: 'Both can lose' } }), { market: 'spread', line: -2.5, odds: -110 }],
+  ['moved', 'prop-photo', moved({ line: 29.5, odds: 105 })],
+  ['moved-inside-limit', 'prop-photo-long', moved({ line: 50.5, odds: -125 }, { out: "The line is harder to beat now, but still inside the capper's limit of Over 52.5 at -120." })],
+  ['moved-total', 'clippers-hornets-over', moved({ line: 206.5, odds: -110 })],
   ['both', 'prop-photo', both(31.5, [28, 31])],
   ['both-under', 'prop-photo', both(23.5, [24, 27], { otherwise: 'a loss', late: false }), { side: 'under' }],
   ['both-one', 'prop-framed-photo', both(28.5, [28, 28])],

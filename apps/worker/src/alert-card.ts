@@ -11,6 +11,7 @@ import {
   inHundred,
   hedgeCostWords,
   knownText,
+  lineMoveWords,
   resultRange,
   showQuote,
   type BookQuote,
@@ -97,6 +98,16 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     return now && limit && count(status['books'])
       ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0, together: false }
       : null;
+  }
+
+  if (details['alert'] === 'moved') {
+    const move = record(details['move']),
+      { direction, by, books } = move,
+      limit = knownText(move['insideLimit']),
+      now = priced(details['quotes'], position, move['now'], move['book']);
+    if (!now || !count(books) || !finiteMetric(by) || (direction !== 'harder' && direction !== 'easier')) return null;
+    const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction], in: lineMoveWords.in[direction] };
+    return { alert: 'moved', altText, now, books, words };
   }
 
   const playable = record(details['playable']),

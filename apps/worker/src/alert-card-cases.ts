@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { OutboxRecord, PickNoticeOutcome } from '@unit-talk/db';
 import {
-  currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, pastGoodDownToText, pickHedgeText, pickPlayableText, showQuote,
+  currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, showQuote,
   type CurrentBookOffer, type PublishedPickPosition,
 } from '@unit-talk/domain';
 import { DECEMBER_16, LAYOUT_SAMPLES, queuedSample } from '@unit-talk/presentation-cards';
@@ -24,7 +24,7 @@ const tatum: PublishedPickPosition = { marketType: 'player_prop', side: 'over', 
 const mavericks: PublishedPickPosition = { marketType: 'moneyline', side: 'over', line: null, odds: -190 };
 
 /** An update as the API saves it and the database returns it: record_pick_notice drops empty fields with jsonb_strip_nulls. */
-function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind: 'line' | 'hedge' | 'limit'): Json {
+function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind: 'line' | 'hedge' | 'limit' | 'move'): Json {
   const numbers = {
     pickId: PICK, position, quotes: currentQuotes(position, offers, now),
     otherQuotes: currentQuotes({ ...position, side: position.side === 'over' ? 'under' : 'over' }, offers, now),
@@ -35,6 +35,11 @@ function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind
     const hedge = evaluatePickHedge(position, offers, now, points);
     assert.ok(hedge.state !== 'none');
     return body(pickHedgeText('The pick', hedge, true), { alert: 'hedge', hedge, late: true });
+  }
+  if (kind === 'move') {
+    const move = evaluatePickMove(position, offers, now, points);
+    assert.ok(move.state === 'moved');
+    return body(pickMoveText('The pick', move), { alert: 'moved', move });
   }
   const playable = evaluatePickPlayable(position, offers, now, points);
   if (kind === 'limit') {
@@ -73,6 +78,7 @@ test('update cards: every kind of saved update becomes a picture that says the s
     ['tatum', saved(tatum, two(29.5), 'line'), /^Too late to bet/],
     ['tatum', saved(tatum, two(25.5), 'line'), /^Market turned/],
     ['tatum', saved(tatum, two(29.5, -120, -102), 'limit'), /^Too late to bet/],
+    ['tatum', saved(tatum, two(29.5, 105, -130), 'move'), /^Line moved/],
     ['tatum', saved(tatum, two(31.5), 'hedge'), /^Both can win/],
     ['mavericks', saved(mavericks, two(null, -230, 190), 'line'), /^Too late to bet/],
     ['mavericks', saved(mavericks, two(null, -260, 220), 'hedge'), /^Both sides covered/],
