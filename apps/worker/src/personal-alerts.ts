@@ -1,8 +1,9 @@
 /**
  * Sends the private messages of members who tapped "I'm on this", one at a time.
  *
- * Each one repeats a saved channel update, after the channel's own turn, so this can never say more,
- * or say it sooner. A result goes out even if the channel's copy failed. Its own failures are logged and never stop picks or channel updates.
+ * An alert about an open pick repeats what the pick's own channel was already told, so this can never
+ * say more, or say it sooner. A result comes from the settlement. Its own failures are logged and
+ * never stop picks or channel updates.
  */
 import { stopButtonRow } from '@unit-talk/contracts';
 import type { ClaimedPersonalNotice, PersonalAlertRepository, PersonalNoticeOutcome } from '@unit-talk/db';

@@ -415,26 +415,39 @@ test('nothing is private before the channel has it, and a silent test stays sile
   assert.deepEqual(posts.map((post) => post.channel), [CHANNEL, dm(ANA)], 'the channel comes first');
 });
 
-test('a follower still gets a result the channel could not show, but never such an open-pick alert', { skip }, async () => {
-  for (const [status, outcome] of [[404, 'refused'], [500, 'unresolved']] as const) {
+test('an open-pick alert the channel could not show stays public-first: nobody gets it privately', { skip }, async () => {
+  for (const status of [404, 500]) {
     const id = await pick();
     await follow(ANA, id);
-    posts = [];
     answer = () => ({ status });
     await update(id, `a-${status}`);
     await drain();
     answer = () => ({ status: 200 });
     await whisper();
-    assert.deepEqual(heard(ANA), [], `${outcome} update`);
+    assert.deepEqual(heard(ANA), [], String(status));
+  }
+});
+
+test('a private result needs no channel message: it is the same with marks and with result messages', { skip }, async () => {
+  for (const owned of [false, true]) {
+    posts = [];
+    await own(owned);
+    const id = await pick();
+    await follow(ANA, id);
+    await sql(`delete from delivery_kill_switch where target='pick-updates'`);
     await settle(id, 'win');
-    await whisper();
-    assert.deepEqual(heard(ANA), [], 'the channel has its turn first');
-    answer = () => ({ status });
-    await drain();
-    answer = () => ({ status: 200 });
-    assert.equal(await sql(`select string_agg(n.status, ',' order by n.id) from pick_notices n join pick_notice_facts f on f.id=n.fact_id where f.pick_id='${id}'`), `${outcome},${outcome}`);
+    for (const target of ['personal-alerts', 'human-capper-recaps', 'official-picks']) {
+      await switchTo(true, target); await whisper(); await switchTo(false, target);
+      assert.deepEqual(posts, [], target);
+    }
     await whisper(); await whisper();
-    assert.deepEqual(heard(ANA), ['Win · Over 220.5'], outcome);
+    assert.deepEqual(posts, [{ channel: dm(ANA), title: 'Win · Over 220.5' }], `owned: ${owned}`);
+    await correct(id, 'win');
+    await whisper();
+    assert.equal(posts.length, 1, 'the same result again says nothing');
+    await correct(id, 'loss');
+    await whisper(); await whisper();
+    assert.deepEqual(heard(ANA).map((title) => title.split(' ')[0]), ['Win', 'Correction']);
   }
 });
 
@@ -553,21 +566,36 @@ test('a late alert is dropped, including one that expires during the membership 
   assert.deepEqual([heard(ANA), await privately()], [[], ['refused', 'expired']]);
 });
 
-test('a correction reaches a follower after the result, and never before it', { skip }, async () => {
+test('a private result says exactly what the saved result message says, parlays and reprices included', { skip }, async () => {
+  const legs = [{ selection: 'Over 220.5', market: 'NBA total', odds: -110 }, { selection: 'Knicks', market: 'moneyline', odds: -120 }];
+  const plain = await pick();
+  const parlay = await pick({ metadata: { capper: 'griff', distributionMode: 'delivery-eligible', ticketType: 'parlay', legs, ...authorized } });
+  await follow(ANA, plain); await follow(ANA, parlay);
+  await settle(plain, 'cancelled');
+  const payload = (odds: number, outcome: string) => JSON.stringify({ settledOdds: odds, gradingContext: { legs: [{ outcome: 'win' }, { outcome }] } });
+  await sql(`select settle_pick_atomic('${parlay}', '${JSON.stringify({ result: 'win', source: 'grading', confidence: 'confirmed', status: 'settled', payload: JSON.parse(payload(250, 'win')) })}','posted','settled','settler','test','settled','test','{}')`);
+  await whisper();
+  await sql(`insert into settlement_records(pick_id,result,source,corrects_id,payload) select pick_id,'win','operator',id,'${payload(-110, 'push')}' from settlement_records where pick_id='${parlay}'`);
+  await whisper();
+  const bodies = (table: string, key: string) => json(`select json_agg(json_build_object('kind', kind, 'body', body) order by ${key}) from ${table}`);
+  const saved = await bodies('pick_notice_facts', 'fact_key');
+  assert.equal((saved as unknown[]).length, 3);
+  assert.deepEqual(await bodies('personal_notices', 'source_key'), saved);
+});
+
+test('a result corrected before it reached a follower arrives once, as the right result', { skip }, async () => {
   const id = await pick();
-  await follow(ANA, id);
+  await follow(ANA, id); await follow(BEN, id);
   await settle(id, 'win');
-  await drain();
   personal.refuse[dm(ANA)] = { status: 429, code: 40003 };
   await whisper();
-  await correct(id, 'loss');
-  await drain();
   personal.refuse = {};
   await whisper();
-  assert.deepEqual(heard(ANA), [], 'the result is still waiting, so the correction waits too');
-  await sql('update personal_notices set next_attempt_at = null');
-  await whisper();
-  assert.deepEqual(heard(ANA).map((title) => title.split(' ')[0]), ['Win', 'Correction']);
+  assert.deepEqual([heard(ANA), heard(BEN)], [[], ['Win · Over 220.5']]);
+  await correct(id, 'loss');
+  await whisper(); await whisper();
+  assert.deepEqual(heard(ANA), ['Loss · Over 220.5'], 'never told the wrong one');
+  assert.deepEqual(heard(BEN).map((title) => title.split(' ')[0]), ['Win', 'Correction']);
 });
 
 test('eight senders and a crowd of followers: one message each', { skip }, async () => {

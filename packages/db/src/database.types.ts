@@ -1707,46 +1707,58 @@ export type Database = {
       personal_notices: {
         Row: {
           attempts: number
+          body: Json
           changed_at: string
+          controls: string[]
           created_at: string
           discord_id: string
           error: string | null
-          fact_id: number
+          expires_at: string | null
           id: number
+          kind: string
           lease_until: string | null
           message_id: string | null
           next_attempt_at: string | null
           pick_id: string
+          source_key: string
           status: string
           worker: string | null
         }
         Insert: {
           attempts?: number
+          body: Json
           changed_at?: string
+          controls: string[]
           created_at?: string
           discord_id: string
           error?: string | null
-          fact_id: number
+          expires_at?: string | null
           id?: never
+          kind: string
           lease_until?: string | null
           message_id?: string | null
           next_attempt_at?: string | null
           pick_id: string
+          source_key: string
           status?: string
           worker?: string | null
         }
         Update: {
           attempts?: number
+          body?: Json
           changed_at?: string
+          controls?: string[]
           created_at?: string
           discord_id?: string
           error?: string | null
-          fact_id?: number
+          expires_at?: string | null
           id?: never
+          kind?: string
           lease_until?: string | null
           message_id?: string | null
           next_attempt_at?: string | null
           pick_id?: string
+          source_key?: string
           status?: string
           worker?: string | null
         }
@@ -1757,13 +1769,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pick_follows"
             referencedColumns: ["discord_id", "pick_id"]
-          },
-          {
-            foreignKeyName: "personal_notices_fact_id_fkey"
-            columns: ["fact_id"]
-            isOneToOne: false
-            referencedRelation: "pick_notice_facts"
-            referencedColumns: ["id"]
           },
         ]
       }

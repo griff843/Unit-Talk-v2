@@ -2,12 +2,13 @@
 -- privately about that pick only. Off until the 'personal-alerts' switch row exists and is open.
 --
 -- pick_follows      which member asked to hear about which pick
--- personal_notices  one private message to one member about one saved fact, and how that went
+-- personal_notices  one private message to one member about one event, and how that went
 --
--- It only reads pick_notice_facts and pick_notices. Nothing here runs inside a settlement, and a
--- alert about an open pick is made only after the same fact was sent in the pick's own channel, so a
--- member is never told privately what the channel was not told. A result waits for the channel's turn
--- to end, however it ended: the bet is over, and results are free for everyone.
+-- It only reads picks, settlements and channel updates. Nothing here runs inside a settlement.
+-- An alert about an open pick is made only after the same update was sent in the pick's own channel,
+-- so a member is never told privately what the channel was not told. A result comes from the
+-- settlement itself: the channel shows it as a mark on the pick, which is saved nowhere, and results
+-- are free for everyone.
 --
 -- FAIL-CLOSED-PRECONDITION: public.pick_follows, public.personal_notices
 DO $$
@@ -35,9 +36,15 @@ CREATE INDEX pick_follows_pick_idx ON public.pick_follows (pick_id) WHERE stoppe
 
 CREATE TABLE public.personal_notices (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  fact_id bigint NOT NULL REFERENCES public.pick_notice_facts (id),
+  -- The channel update's fact_key, or 'settlement:' and the settlement's id.
+  source_key text NOT NULL,
   discord_id text NOT NULL,
   pick_id uuid NOT NULL,
+  kind text NOT NULL,
+  body jsonb NOT NULL,
+  expires_at timestamptz,
+  -- Every one of these delivery_kill_switch rows must exist and be open.
+  controls text[] NOT NULL CHECK (cardinality(controls) > 0),
   status text NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'sending', 'sent', 'refused', 'unresolved', 'expired', 'stopped')),
   attempts integer NOT NULL DEFAULT 0,
@@ -48,7 +55,7 @@ CREATE TABLE public.personal_notices (
   error text,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  UNIQUE (fact_id, discord_id),
+  UNIQUE (source_key, discord_id),
   FOREIGN KEY (discord_id, pick_id) REFERENCES public.pick_follows (discord_id, pick_id) ON DELETE CASCADE
 );
 CREATE INDEX personal_notices_waiting_idx ON public.personal_notices (id) WHERE status IN ('pending', 'sending');
@@ -116,17 +123,67 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'claim_personal_notice needs a worker and a lease of at least 60 seconds';
   END IF;
 
-  -- Only what happened in the channel after the member tapped. A result also goes out when Discord
-  -- refused or may have lost the channel's copy, such as a mark on a pick that was deleted. Older than a day is history, not an alert.
-  INSERT INTO public.personal_notices (fact_id, discord_id, pick_id)
-  SELECT f.id, w.discord_id, w.pick_id
+  -- Only what the channel was told after the member tapped. Older than a day is history, not an alert.
+  INSERT INTO public.personal_notices (source_key, discord_id, pick_id, kind, body, expires_at, controls)
+  SELECT f.fact_key, w.discord_id, w.pick_id, f.kind, f.body, f.expires_at, ARRAY['personal-alerts'] || n.controls
   FROM public.pick_notices n
   JOIN public.pick_notice_facts f ON f.id = n.fact_id
   JOIN public.pick_follows w ON w.pick_id = f.pick_id AND w.stopped_at IS NULL AND n.changed_at > w.followed_at
-  WHERE (n.status = 'sent' OR (n.status IN ('refused', 'unresolved') AND f.kind IN ('result', 'correction')))
-    AND f.recorded_at > now() - interval '1 day'
+  WHERE n.status = 'sent' AND f.recorded_at > now() - interval '1 day'
+    AND f.kind NOT IN ('result', 'correction', 'repeat')
   ORDER BY f.id, w.followed_at
-  ON CONFLICT (fact_id, discord_id) DO NOTHING;
+  ON CONFLICT (source_key, discord_id) DO NOTHING;
+
+  -- A result that was replaced before it went out is dropped. The member only needs the right one.
+  UPDATE public.personal_notices p
+     SET status = 'expired', changed_at = clock_timestamp()
+    FROM public.settlement_records was
+   WHERE p.status = 'pending' AND p.kind IN ('result', 'correction')
+     AND p.source_key = 'settlement:' || was.id::text
+     AND EXISTS (
+       SELECT 1 FROM public.settlement_records newer
+       WHERE newer.pick_id = was.pick_id AND newer.status = 'settled' AND newer.created_at > was.created_at);
+
+  -- The newest settlement, unless this member was already told the same. It is a correction only for
+  -- a member who was told something else. The body is the one pick_notice_on_settlement saves.
+  INSERT INTO public.personal_notices (source_key, discord_id, pick_id, kind, body, controls)
+  SELECT 'settlement:' || s.id::text, w.discord_id, w.pick_id,
+    CASE WHEN told.result IS NULL THEN 'result' ELSE 'correction' END,
+    jsonb_strip_nulls(jsonb_build_object(
+      'result', now_.result, 'was', told.result, 'wasOdds', CASE WHEN told.result = now_.result THEN told.odds END,
+      'market', k.market, 'selection', k.selection, 'odds', now_.odds, 'stakeUnits', k.stake_units,
+      'legs', CASE WHEN now_.parlay THEN k.metadata -> 'legs' END,
+      'legOutcomes', CASE WHEN now_.parlay THEN jsonb_path_query_array(s.payload, '$.gradingContext.legs[*].outcome') END,
+      'capper', coalesce(k.metadata ->> 'capper', k.metadata ->> 'submittedBy'))),
+    -- 'pick-updates' guards messages in the channel. The mark on the pick does not use it either.
+    ARRAY['personal-alerts'] || array_remove(route.controls, 'pick-updates')
+  FROM public.pick_follows w
+  JOIN public.picks k ON k.id = w.pick_id
+  CROSS JOIN LATERAL (
+    SELECT r.* FROM public.settlement_records r
+    WHERE r.pick_id = w.pick_id AND r.status = 'settled'
+    ORDER BY r.created_at DESC, r.id DESC LIMIT 1) s
+  CROSS JOIN LATERAL (
+    SELECT CASE s.result WHEN 'cancelled' THEN 'void' ELSE s.result END AS result,
+      coalesce((s.payload ->> 'settledOdds')::integer, k.odds) AS odds,
+      coalesce(k.metadata ->> 'ticketType' = 'parlay', false) AS parlay) now_
+  LEFT JOIN LATERAL (
+    SELECT p.body ->> 'result' AS result, (p.body ->> 'odds')::integer AS odds
+    FROM public.personal_notices p
+    WHERE p.discord_id = w.discord_id AND p.pick_id = w.pick_id
+      AND p.kind IN ('result', 'correction') AND p.status IN ('sent', 'unresolved')
+    ORDER BY p.id DESC LIMIT 1) told ON true
+  CROSS JOIN LATERAL public.pick_notice_route(w.pick_id, true) route
+  WHERE w.stopped_at IS NULL AND s.created_at > now() - interval '1 day'
+    -- Only a win is paid at its price.
+    AND (told.result IS DISTINCT FROM now_.result OR (now_.result = 'win' AND told.odds IS DISTINCT FROM now_.odds))
+    -- One on its way right now decides what the member was told, so wait for it.
+    AND NOT EXISTS (
+      SELECT 1 FROM public.personal_notices p
+      WHERE p.discord_id = w.discord_id AND p.pick_id = w.pick_id
+        AND p.kind IN ('result', 'correction') AND p.status IN ('pending', 'sending'))
+  ORDER BY s.created_at, w.followed_at
+  ON CONFLICT (source_key, discord_id) DO NOTHING;
 
   -- The sender stopped after claiming. Discord may have the message, so it is not sent again.
   UPDATE public.personal_notices p
@@ -138,23 +195,20 @@ BEGIN
    WHERE p.status = 'pending' AND w.discord_id = p.discord_id AND w.pick_id = p.pick_id AND w.stopped_at IS NOT NULL;
   UPDATE public.personal_notices p
      SET status = 'expired', changed_at = clock_timestamp()
-    FROM public.pick_notice_facts f
-   WHERE p.status = 'pending' AND f.id = p.fact_id
-     AND (f.expires_at <= now()
-       OR f.recorded_at <= now() - interval '1 day'
+   WHERE p.status = 'pending'
+     AND (p.expires_at <= now()
+       OR p.created_at <= now() - interval '1 day'
        -- Anything but a result is about an open pick, whatever kinds are added later.
-       OR (f.kind NOT IN ('result', 'correction')
-         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = f.pick_id AND k.status = 'posted')));
+       OR (p.kind NOT IN ('result', 'correction')
+         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = p.pick_id AND k.status = 'posted')));
 
   SELECT p.id INTO v_id
   FROM public.personal_notices p
-  JOIN public.pick_notice_facts f ON f.id = p.fact_id
   WHERE p.status = 'pending'
     AND (p.next_attempt_at IS NULL OR p.next_attempt_at <= now())
-    -- Its own switch, and every switch that guards the channel post. A missing row counts as closed.
+    -- Its own switch, and those that guard the channel. A missing row counts as closed.
     AND NOT EXISTS (
-      SELECT 1 FROM unnest(ARRAY['personal-alerts'] || (
-        SELECT n.controls FROM public.pick_notices n WHERE n.fact_id = p.fact_id ORDER BY n.id LIMIT 1)) c
+      SELECT 1 FROM unnest(p.controls) c
       LEFT JOIN public.delivery_kill_switch s ON s.target = c
       WHERE s.killed IS DISTINCT FROM false)
     -- One at a time for each member and pick, in order, so a correction never overtakes its result.
@@ -162,7 +216,7 @@ BEGIN
       SELECT 1 FROM public.personal_notices e
       WHERE e.discord_id = p.discord_id AND e.pick_id = p.pick_id AND e.id < p.id AND e.status IN ('pending', 'sending'))
   -- A result can wait a moment. A line or player alert cannot.
-  ORDER BY f.expires_at NULLS LAST, p.id
+  ORDER BY p.expires_at NULLS LAST, p.id
   LIMIT 1
   FOR UPDATE OF p SKIP LOCKED;
   IF v_id IS NULL THEN RETURN; END IF;
@@ -171,9 +225,9 @@ BEGIN
   UPDATE public.personal_notices p
      SET status = 'sending', worker = p_worker, attempts = p.attempts + 1,
          lease_until = now() + make_interval(secs => p_lease_seconds), error = NULL, changed_at = clock_timestamp()
-    FROM public.pick_notice_facts f, public.pick_follows w
-   WHERE p.id = v_id AND f.id = p.fact_id AND w.discord_id = p.discord_id AND w.pick_id = p.pick_id
-  RETURNING p.id, p.discord_id, w.channel_id, p.pick_id, f.kind, f.body, p.attempts, f.expires_at;
+    FROM public.pick_follows w
+   WHERE p.id = v_id AND w.discord_id = p.discord_id AND w.pick_id = p.pick_id
+  RETURNING p.id, p.discord_id, w.channel_id, p.pick_id, p.kind, p.body, p.attempts, p.expires_at;
 END;
 $$;
 
@@ -242,4 +296,4 @@ END;
 $$;
 
 COMMENT ON TABLE public.pick_follows IS 'personal-alerts: a member asked to hear about a pick. Delete a member''s rows to forget them.';
-COMMENT ON TABLE public.personal_notices IS 'personal-alerts: one private message to one member about one saved fact.';
+COMMENT ON TABLE public.personal_notices IS 'personal-alerts: one private message to one member about one event.';
