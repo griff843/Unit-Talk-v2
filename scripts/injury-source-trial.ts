@@ -4,13 +4,18 @@
  *
  *   tsx scripts/injury-source-trial.ts fetch nba 2026-12-14 2026-12-30   past lists, games and players (GOAT or its trial)
  *   tsx scripts/injury-source-trial.ts poll nba                          today's list, once (the $9.99 plan is enough)
+ *   tsx scripts/injury-source-trial.ts watch nba 9                       today's list every minute, for 9 minutes
+ *   tsx scripts/injury-source-trial.ts played nba 2026-12-20 2027-01-01  games and who played, without past lists
  *   tsx scripts/injury-source-trial.ts measure nba 2026-12-21            the result, for games from that day on
  *
  * This script never holds the key. The cloud environment keeps it as a network secret for the host below and
  * puts it in the `Authorization` header on the way out, so run with NODE_USE_ENV_PROXY=1. Anywhere else the
  * service answers 401. Fetching can be stopped and started again.
+ *
+ * INJURY_PLAN=all-star is the paid $9.99 plan: 60 requests a minute, no past lists, so it is judged on `watch`.
+ * INJURY_FOLDER says where the files go.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,8 +26,12 @@ import {
 } from '../packages/alert-runtime/src/injury-source-trial.js';
 
 const HOST = 'https://api.balldontlie.io';
-/** The trial allows five requests a minute. */
-const PAUSE_MS = 12_500;
+const LIVE_PLAN = process.env['INJURY_PLAN'] === 'all-star';
+/** The trial allows five requests a minute, the paid plan sixty. */
+const PAUSE_MS = LIVE_PLAN ? 1_200 : 12_500;
+const WATCH_EVERY_MS = 60_000;
+/** An unchanged list is still saved this often, to show that we were reading. */
+const SAVE_UNCHANGED_AFTER_MS = 10 * 60_000;
 type Row = Record<string, unknown>;
 type TrialLeague = 'nba' | 'nfl' | 'nhl';
 
@@ -32,6 +41,8 @@ export const TRIAL_RULES: Record<TrialLeague, TrialRules & { regularMinutes: num
   // A fourth-line skater plays about eight minutes.
   nhl: { cutoffMinutes: 30, recentGames: 5, minAppearances: 4, maxReadingAgeMinutes: 60, regularMinutes: 8 },
 };
+/** With our own readings: one at most 12 minutes before the cutoff, and no guess about how long a player had been out. */
+export const LIVE_RULES = { maxReadingAgeMinutes: 12, minWatchedLeadMinutes: 60 };
 /** Where each league lists who played. */
 const PLAYED_PATH: Record<TrialLeague, string> = { nba: 'stats', nfl: 'stats', nhl: 'box_scores' };
 /** Set before any data was seen. Change it only with a written reason. */
@@ -71,7 +82,7 @@ export function readTrialAppearance(league: TrialLeague, row: Row): TrialAppeara
   return { gameId, teamId, playerId, regular: played >= TRIAL_RULES[league].regularMinutes, ...(goalie ? { goalie } : {}) };
 }
 
-const folder = (league: string) => join('out', 'injury-source-trial', league);
+const folder = (league: string) => join(process.env['INJURY_FOLDER'] ?? join('out', 'injury-source-trial'), league);
 function save(file: string, value: unknown) {
   writeFileSync(`${file}.part`, JSON.stringify(value));
   renameSync(`${file}.part`, file);
@@ -104,7 +115,7 @@ async function getAll(path: string, query: string[][], progress?: string): Promi
   }
 }
 
-async function fetchDays(league: TrialLeague, from: string, to: string) {
+async function fetchDays(league: TrialLeague, from: string, to: string, pastLists: boolean) {
   const { path } = INJURY_LEAGUES[league];
   for (let day = Date.parse(`${from}T00:00:00Z`); day <= Date.parse(`${to}T00:00:00Z`); day += 86_400_000) {
     // Saved days are never read again, so wait until the day's last game has long finished.
@@ -116,7 +127,7 @@ async function fetchDays(league: TrialLeague, from: string, to: string) {
     if (games.length && !existsSync(file('stats'))) {
       save(file('stats'), await getAll(`${path}/${PLAYED_PATH[league]}`, [...games.map((game) => ['game_ids[]', String(game.id)]), ['per_page', '100']]));
     }
-    if (!existsSync(file('snapshots'))) save(file('snapshots'), await getAll(`${path}/injury_snapshots`, [['date', date]], join(folder(league), `progress-${date}.json`)));
+    if (pastLists && !existsSync(file('snapshots'))) save(file('snapshots'), await getAll(`${path}/injury_snapshots`, [['date', date]], join(folder(league), `progress-${date}.json`)));
     console.log(`${date}: ${games.length} games saved`);
   }
 }
@@ -128,6 +139,46 @@ async function poll(league: InjuryLeague) {
   console.log(`${rows.length} players listed at ${observedAt}`);
 }
 
+export interface WatchedList { observedAt: string; /** When the list before this one was read. */ previousAt: string | null; rows: Row[] }
+/** Whether a new reading is worth a line: the list changed, or the last line is old. */
+export function shouldSaveReading(last: WatchedList | null, rows: readonly Row[], now: number): boolean {
+  if (!last || now - Date.parse(last.observedAt) >= SAVE_UNCHANGED_AFTER_MS) return true;
+  // The service may return the same list in another order.
+  const content = (list: readonly Row[]) => list.map((row) => JSON.stringify(row)).sort().join('\n');
+  return content(last.rows) !== content(rows);
+}
+
+const readLines = (file: string) => readFileSync(file, 'utf8').split('\n').flatMap((line) => {
+  // A run that was stopped while writing can leave half a line.
+  try { return line ? [JSON.parse(line) as WatchedList] : []; } catch { return []; }
+});
+
+async function watch(league: InjuryLeague, forMinutes: number) {
+  const end = Date.now() + forMinutes * 60_000;
+  let last: WatchedList | null = null;
+  let previousAt: string | null = null;
+  let [readings, saved, failed] = [0, 0, 0];
+  for (let next = Date.now(); next < end; next += WATCH_EVERY_MS) {
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
+    try {
+      const rows = await getAll(`${INJURY_LEAGUES[league].path}/player_injuries`, [['per_page', '100']]);
+      const observedAt = new Date().toISOString();
+      readings += 1;
+      if (shouldSaveReading(last, rows, Date.parse(observedAt))) {
+        last = { observedAt, previousAt, rows };
+        appendFileSync(join(folder(league), `watch-${observedAt.slice(0, 10)}.jsonl`), `${JSON.stringify(last)}\n`);
+        saved += 1;
+      }
+      previousAt = observedAt;
+    } catch (error) {
+      failed += 1;
+      console.error(error instanceof Error ? error.message : 'A reading failed');
+    }
+  }
+  console.log(`${readings} readings, ${saved} saved, ${failed} failed, ${last?.rows.length ?? 0} players listed`);
+  if (readings === 0) process.exitCode = 1;
+}
+
 function measure(league: TrialLeague, from: string) {
   const read = <T>(kind: string) => readdirSync(folder(league)).filter((name) => name.startsWith(`${kind}-`) && name.endsWith('.json'))
     .map((name) => JSON.parse(readFileSync(join(folder(league), name), 'utf8')) as T);
@@ -135,10 +186,13 @@ function measure(league: TrialLeague, from: string) {
   const appearances = read<Row[]>('stats').flat().map((row) => readTrialAppearance(league, row)).filter((row) => row !== null);
   const readings: InjuryReading[] = [
     ...readInjurySnapshots(league, read<Row[]>('snapshots').flat()),
-    ...read<{ observedAt: string; rows: Row[] }>('poll').map((one) => readInjuryList(league, one.rows, one.observedAt)),
+    ...[
+      ...read<{ observedAt: string; rows: Row[] }>('poll'),
+      ...readdirSync(folder(league)).filter((name) => /^watch-.*\.jsonl$/.test(name)).flatMap((name) => readLines(join(folder(league), name))),
+    ].map((one) => readInjuryList(league, one.rows, one.observedAt)),
   ].sort((left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt));
   const unread = new Set(readings.flatMap((one) => [...one.players.values()].filter((player) => player.status === 'unknown').map((player) => player.statusText)));
-  const result = measureInjurySource(games, appearances, readings, `${from}T00:00:00Z`, TRIAL_RULES[league]);
+  const result = measureInjurySource(games, appearances, readings, `${from}T00:00:00Z`, { ...TRIAL_RULES[league], ...(LIVE_PLAN ? LIVE_RULES : {}) });
   console.log(JSON.stringify({ ...judge(result), readings: readings.length, statusesWeDoNotKnow: [...unread], ...result }, null, 2));
 }
 
@@ -146,10 +200,12 @@ async function main([command, league, from, to]: string[]) {
   const day = /^\d{4}-\d{2}-\d{2}$/;
   if (league !== 'nba' && league !== 'nfl' && league !== 'nhl') throw new Error('Name a league: nba, nfl or nhl');
   mkdirSync(folder(league), { recursive: true });
-  if (command === 'fetch' && day.test(from ?? '') && day.test(to ?? '')) await fetchDays(league, from!, to!);
+  if (command === 'fetch' && day.test(from ?? '') && day.test(to ?? '')) await fetchDays(league, from!, to!, true);
+  else if (command === 'played' && day.test(from ?? '') && day.test(to ?? '')) await fetchDays(league, from!, to!, false);
+  else if (command === 'watch' && Number(from) > 0) await watch(league, Number(from));
   else if (command === 'poll') await poll(league);
   else if (command === 'measure' && day.test(from ?? '')) measure(league, from!);
-  else throw new Error('Use fetch <league> <from> <to>, poll <league> or measure <league> <from>');
+  else throw new Error('Use fetch or played <league> <from> <to>, poll <league>, watch <league> <minutes> or measure <league> <from>');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

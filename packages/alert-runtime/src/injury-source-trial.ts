@@ -30,6 +30,11 @@ export interface TrialRules {
   minAppearances: number;
   /** A game counts only when a reading exists this close to the cutoff. A longer gap also ends an unbroken "out". */
   maxReadingAgeMinutes: number;
+  /**
+   * For readings we take ourselves. A player already out when our readings began, less than this long before
+   * the start, was known for at least that long and perhaps much longer, so the time is left out.
+   */
+  minWatchedLeadMinutes?: number;
 }
 export interface TrialResult {
   games: number;
@@ -39,6 +44,8 @@ export interface TrialResult {
   missedListedOut: number;
   /** For each one listed out: minutes from the first moment of that unbroken "out" to the start. */
   leadMinutes: number[];
+  /** Listed out, but our readings began too late to say for how long. */
+  leadUnknown: number;
   /** Listed out at the cutoff, on a team in the game. */
   listedOut: number;
   listedOutButPlayed: number;
@@ -61,7 +68,7 @@ export function measureInjurySource(
   rules: TrialRules,
 ): TrialResult {
   const result: TrialResult = {
-    games: 0, gamesWithoutReading: 0, missed: 0, missedListedOut: 0, leadMinutes: [], listedOut: 0, listedOutButPlayed: 0,
+    games: 0, gamesWithoutReading: 0, missed: 0, missedListedOut: 0, leadMinutes: [], leadUnknown: 0, listedOut: 0, listedOutButPlayed: 0,
     leftList: 0, leftListAndPlayed: 0,
     notListed: [], falseOut: [], goaliesMissed: 0, goaliesMissedListedOut: 0,
   };
@@ -120,7 +127,11 @@ export function measureInjurySource(
         let first = at;
         // Across a longer gap nobody knows what the status was, so the warning starts after it.
         while (first > 0 && times[first]! - times[first - 1]! <= rules.maxReadingAgeMinutes * MINUTE_MS && readings[first - 1]!.players.get(playerId)?.status === 'out') first -= 1;
-        result.leadMinutes.push(Math.round((start - times[first]!) / MINUTE_MS));
+        const lead = Math.round((start - times[first]!) / MINUTE_MS);
+        // Did we see the change, or was the player already out when this unbroken run of readings began?
+        const sawChange = first > 0 && times[first]! - times[first - 1]! <= rules.maxReadingAgeMinutes * MINUTE_MS;
+        if (!sawChange && lead < (rules.minWatchedLeadMinutes ?? 0)) result.leadUnknown += 1;
+        else result.leadMinutes.push(lead);
       }
     }
   }

@@ -5,7 +5,7 @@ import {
 } from '../packages/alert-runtime/src/balldontlie-injuries.js';
 import { measureInjurySource, type TrialAppearance, type TrialGame } from '../packages/alert-runtime/src/injury-source-trial.js';
 import { decideAvailabilityChange } from '../packages/alert-runtime/src/pick-availability.js';
-import { isDaySettled, judge, readTrialAppearance, readTrialGame, TRIAL_RULES } from './injury-source-trial.js';
+import { isDaySettled, judge, LIVE_RULES, readTrialAppearance, readTrialGame, shouldSaveReading, TRIAL_RULES } from './injury-source-trial.js';
 
 const nba = (id: number, status: string) => ({ player: { id }, status, description: 'Knee', return_date: 'Jan 4' });
 const nfl = (id: number, status: string, date: string) => ({ player: { id }, status, comment: 'Ankle', date });
@@ -68,6 +68,30 @@ test('snapshot rows from several pages become readings in time order', () => {
 const games: TrialGame[] = [1, 2, 3, 4, 5].map((id) => ({ id, startsAt: `2026-12-2${id}T00:00:00Z`, teamIds: [10, 20] }));
 const played = (gameId: number, ...ids: number[]): TrialAppearance[] => ids.map((playerId) => ({ gameId, teamId: 10, playerId, regular: true }));
 const early = [1, 2, 3, 4].flatMap((id) => played(id, 1, 2, 3, 4));
+
+test('with our own readings, a player already out when they began late has no known warning time', () => {
+  const rules = { ...TRIAL_RULES.nba, ...LIVE_RULES };
+  const appearances = [...early, ...played(5, 1)];
+  const readings = [
+    list('2026-12-24T23:15:00Z', nba(2, 'Out')),
+    list('2026-12-24T23:22:00Z', nba(2, 'Out'), nba(3, 'Out')),
+  ];
+  const result = measureInjurySource(games, appearances, readings, '2026-12-25T00:00:00Z', rules);
+  assert.deepEqual([result.missed, result.missedListedOut, result.leadUnknown, result.leadMinutes], [3, 2, 1, [38]]);
+  const earlier = measureInjurySource(games, appearances, ['22:55', '23:05', '23:15', '23:22'].map((at) => list(`2026-12-24T${at}:00Z`, nba(2, 'Out'))), '2026-12-25T00:00:00Z', rules);
+  assert.deepEqual([earlier.leadUnknown, earlier.leadMinutes], [0, [65]]);
+  const stopped = measureInjurySource(games, appearances, [list('2026-12-24T23:10:00Z', nba(2, 'Out'))], '2026-12-25T00:00:00Z', rules);
+  assert.equal(stopped.gamesWithoutReading, 1);
+});
+
+test('an unchanged list is saved every ten minutes, and a changed one at once', () => {
+  const at = Date.parse('2027-01-01T21:00:00Z');
+  const last = { observedAt: new Date(at).toISOString(), previousAt: null, rows: [nba(1, 'Out'), nba(2, 'Doubtful')] };
+  assert.equal(shouldSaveReading(null, [], at), true);
+  assert.equal(shouldSaveReading(last, [...last.rows].reverse(), at + 60_000), false);
+  assert.equal(shouldSaveReading(last, last.rows, at + 600_000), true);
+  assert.equal(shouldSaveReading(last, [nba(1, 'Out'), nba(2, 'Out')], at + 60_000), true);
+});
 
 test('the trial counts who was listed out before the game and who then played', () => {
   const readings = [
