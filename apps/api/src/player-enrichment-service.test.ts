@@ -251,6 +251,48 @@ test('a suffix only one side has is the same player on the same team only', asyn
   assert.equal(await find('Darius Acuff'), null, 'the other side names no team');
 });
 
+/** ESPN answers only for the name it is asked; `null` is a failed answer. */
+function espn(t: import('node:test').TestContext, answers: Record<string, [number, string, string, string][] | null>): string[] {
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const query = new URL(url).searchParams.get('query')!;
+    asked.push(query);
+    const rows = query.toLowerCase() in answers ? answers[query.toLowerCase()] : [];
+    return rows ? Response.json({ items: rows.map(([id, displayName, team, name]) => ({
+      id: String(id), displayName, team: { id: '1', displayName: `${team} ${name}`, name }, league: 'NFL' })) }) : new Response('', { status: 500 });
+  });
+  return asked;
+}
+const TITANS = ['Tennessee', 'Titans'] as const;
+const nfl = (name: string, teamId: string | null = 'TENNESSEE_TITANS_NFL') => resolveHeadshotUrl(name, 'NFL', null, { teamId });
+
+test('a player listed under a short first name or a joined last name is found on the same team', async (t) => {
+  espn(t, { 'cam ward': [[1, 'Cam Ward', ...TITANS]], 'keandre lambert-smith': [[2, 'KeAndre Lambert-Smith', ...TITANS]] });
+  assert.match((await nfl('Cameron Ward'))!, /\/1\.png/);
+  assert.match((await nfl('KeAndre LambertSmith'))!, /\/2\.png/);
+  assert.equal(await nfl('Cameron Ward', null), null, 'no team to compare');
+  assert.equal(await nfl('Cameron Ward', 'BUFFALO_BILLS_NFL'), null, 'another team');
+  assert.equal(await nfl('Caleb Ward'), null, 'another first name');
+});
+
+test('two players who could both match give no photo', async (t) => {
+  espn(t, { 'cam ward': [[1, 'Cam Ward', ...TITANS], [2, 'Camryn Ward', ...TITANS]] });
+  assert.match((await nfl('Cameron Ward'))!, /\/1\.png/, 'Camryn is not Cameron');
+  assert.equal(await nfl('Cam Ward Jr.'), null, 'both fit Cam');
+  espn(t, { 'cameron ward': [[3, 'Cameron Ward III', ...TITANS]], 'cam ward': [[1, 'Cam Ward', ...TITANS]] });
+  assert.equal(await nfl('Cameron Ward'), null, 'found by different searches');
+  espn(t, { 'cam ward': [[1, 'Cam Ward', ...TITANS], [2, 'Cam Ward', 'Buffalo', 'Bills']] });
+  assert.match((await nfl('Cameron Ward'))!, /\/1\.png/, 'the other one plays elsewhere');
+});
+
+test('a first name search that fails gives no photo, and a full match needs no second search', async (t) => {
+  espn(t, { 'andrew ogletree': [], 'andy ogletree': null, 'drew ogletree': [[1, 'Drew Ogletree', ...TITANS]] });
+  assert.equal(await nfl('Andrew Ogletree'), null);
+  const asked = espn(t, { 'cameron ward': [[1, 'Cameron Ward', ...TITANS]] });
+  assert.match((await nfl('Cameron Ward'))!, /\/1\.png/);
+  assert.deepEqual(asked, ['Cameron Ward']);
+});
+
 test('NFL selects the unique identity after an unrelated first hit and refuses duplicate exact hits', async (t) => {
   let items = [{ id: '1', displayName: 'Unrelated Player' }, { id: '2', displayName: 'Josh Allen' }];
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items }));

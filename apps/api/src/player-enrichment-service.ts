@@ -40,7 +40,7 @@ interface Candidate extends PlayerIdentity { name: string; url: string | null; i
 /** Punctuation joins initials/apostrophes; suffixes remain part of the identity.
  * Jr/Junior and Sr/Senior are equivalent on BOTH sides. Different suffixes are
  * refused rather than guessing a family member's identity; a missing one needs
- * the same team on both sides (`suffixMatch`). */
+ * the same team on both sides (`sameTeamMatch`). */
 export function normalizePlayerName(name: string): string {
   return name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[‐‑‒–—-]/g, ' ').replace(/[.'’ʼ]/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -139,18 +139,43 @@ function teamAgrees(expected: PlayerIdentity, actual: PlayerIdentity): boolean {
 }
 
 const SUFFIX = / (?:jr|sr|ii|iii|iv|v)$/;
-/** One source may say "Darius Acuff" and the other "Darius Acuff Jr.". That is the same player only
- * when one side has no suffix, both sides name the same team, and that team has no other player of the name. */
-function suffixMatch(expected: string, identity: PlayerIdentity, candidates: Candidate[]): HeadshotResolution {
-  const base = expected.replace(SUFFIX, '');
-  const sameBase = candidates.filter(({ name }) => normalizePlayerName(name).replace(SUFFIX, '') === base && base.includes(' '));
-  const onTeam = sameBase.filter(candidate => [candidate, ...(candidate.identities ?? [])].every(actual =>
+/** First names one player is listed under by different sources. A name may be in two groups: Andy can be
+ * Andrew or Andres, but Andrew is never Andres. */
+const FIRST_NAMES: readonly (readonly string[])[] = [
+  ['alex', 'alexander', 'alexandre'], ['andrew', 'andy', 'drew'], ['andres', 'andy'], ['andru', 'dru'],
+  ['anthony', 'tony'], ['ben', 'benjamin'], ['cam', 'cameron'], ['cam', 'camryn'], ['chris', 'christopher'],
+  ['dan', 'daniel', 'danny'], ['greg', 'gregory'], ['herb', 'herbert'], ['jam', 'jamarion'],
+  ['jake', 'jacob'], ['jeff', 'jeffrey'], ['joe', 'joseph'], ['jon', 'jonathan'], ['josh', 'joshua'],
+  ['kc', 'kevin'], ['ken', 'kenneth', 'kenny'], ['matt', 'matthew'], ['michael', 'mike'], ['mitch', 'mitchell'],
+  ['nicholas', 'nick'], ['pat', 'patrick'], ['reggie', 'reginald'], ['rob', 'robert'], ['sam', 'samuel'],
+  ['steve', 'steven'], ['tim', 'timothy'], ['tom', 'thomas'], ['will', 'william'], ['zach', 'zachary'],
+];
+const otherFirstNames = (first: string): string[] =>
+  [...new Set(FIRST_NAMES.filter(group => group.includes(first)).flat())].filter(name => name !== first);
+
+function nameParts(name: string): { first: string; last: string; suffix: string } {
+  const full = normalizePlayerName(name);
+  const suffix = full.match(SUFFIX)?.[0] ?? '';
+  const [first = '', ...rest] = full.slice(0, full.length - suffix.length).split(' ');
+  return { first, last: rest.join(''), suffix };
+}
+
+/** Sources differ on a suffix ("Darius Acuff Jr."), a first name ("Cam Ward", "Cameron Ward") and the space in
+ * a double last name. That is the same player only when both sides name the same team and league, and exactly
+ * one player there fits. Otherwise there is no photo: a wrong face is worse than a logo. */
+function sameTeamMatch(name: string, identity: PlayerIdentity, candidates: Candidate[]): HeadshotResolution {
+  const wanted = nameParts(name);
+  const fits = candidates.filter(candidate => {
+    const { first, last } = nameParts(candidate.name);
+    return Boolean(last) && last === wanted.last && (first === wanted.first || otherFirstNames(wanted.first).includes(first));
+  });
+  const onTeam = fits.filter(candidate => [candidate, ...(candidate.identities ?? [])].every(actual =>
     teamAgrees(identity, actual) && (!identity.league || !actual.league || normalizePlayerName(identity.league) === normalizePlayerName(actual.league)) &&
     (!identity.teamAbbrev || !actual.teamAbbrev || normalizePlayerName(identity.teamAbbrev) === normalizePlayerName(actual.teamAbbrev))));
   const only = onTeam.length === 1 ? onTeam[0]! : null;
   const named = only && [only, ...(only.identities ?? [])].some(actual => actual.teamId || actual.teamName || actual.teamNickname);
-  const oneSided = only && (expected === base) !== (normalizePlayerName(only.name) === base);
-  return identity.teamId && only?.url && named && oneSided
+  const suffix = only && nameParts(only.name).suffix;
+  return identity.teamId && only?.url && named && (!suffix || !wanted.suffix || suffix === wanted.suffix)
     ? { url: only.url, reason: 'confirmed' }
     : { url: null, reason: 'identity-mismatch' };
 }
@@ -162,7 +187,7 @@ function uniqueMatch(name: string, identity: PlayerIdentity, candidates: Candida
       teamAgrees(identity, actual) && (['teamAbbrev', 'league'] as const).every(key =>
         !identity[key] || !actual[key] || normalizePlayerName(identity[key]) === normalizePlayerName(actual[key]))));
   if (matches.length > 1) return { url: null, reason: 'ambiguous' };
-  if (!matches.length) return suffixMatch(expected, identity, candidates);
+  if (!matches.length) return sameTeamMatch(name, identity, candidates);
   return matches[0]!.url ? { url: matches[0]!.url, reason: 'confirmed' } : { url: null, reason: 'unresolved' };
 }
 
@@ -287,18 +312,49 @@ async function resolveNBAHeadshot(displayName: string, identity: PlayerIdentity)
   }));
 }
 
-async function resolveNFLHeadshot(displayName: string, identity: PlayerIdentity): Promise<HeadshotResolution> {
-  const url = `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(displayName)}&limit=100&type=player&sport=football&league=nfl`;
+interface EspnPlayer { id?: string; displayName?: string;
+  headshot?: string | { href?: string }; team?: { id?: string; abbreviation?: string; displayName?: string; name?: string }; league?: string;
+  teamRelationships?: Array<{ core?: { id?: string; abbreviation?: string; displayName?: string; name?: string } }>;
+  leagueRelationships?: Array<{ core?: { abbreviation?: string; slug?: string } }> }
+
+/** Null when ESPN gives no readable answer. */
+async function searchNFLPlayers(name: string): Promise<EspnPlayer[] | null> {
+  const url = `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(name)}&limit=100&type=player&sport=football&league=nfl`;
   const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  if (!res.ok) return { url: null, reason: 'unresolved' };
-  const data = await res.json() as { items?: Array<{ id?: string; displayName?: string;
-    headshot?: string | { href?: string }; team?: { id?: string; abbreviation?: string; displayName?: string; name?: string }; league?: string;
-    teamRelationships?: Array<{ core?: { id?: string; abbreviation?: string; displayName?: string; name?: string } }>;
-    leagueRelationships?: Array<{ core?: { abbreviation?: string; slug?: string } }> }> };
-  if (!Array.isArray(data.items)) return { url: null, reason: 'unresolved' };
+  if (!res.ok) return null;
+  const data = await res.json() as { items?: EspnPlayer[] };
+  return Array.isArray(data.items) ? data.items : null;
+}
+
+/** The same player's name as another source may write it, since ESPN finds only what is searched for. */
+function otherSpellings(displayName: string): string[] {
+  const spaced = displayName.replace(/(?<=[a-z]{3})(?=[A-Z][a-z]{2})/g, '-');
+  const [first = '', ...rest] = spaced.trim().split(/\s+/);
+  if (!rest.length) return [];
+  const names = otherFirstNames(normalizePlayerName(first)).map(other => `${other} ${rest.join(' ')}`);
+  return spaced === displayName ? names : [spaced, ...names];
+}
+
+async function resolveNFLHeadshot(displayName: string, identity: PlayerIdentity): Promise<HeadshotResolution> {
+  const found = await searchNFLPlayers(displayName);
+  if (!found) return { url: null, reason: 'unresolved' };
+  if (found.length >= 100) return { url: null, reason: 'ambiguous' };
+  const wanted = normalizePlayerName(displayName);
+  const exact = matchNFLPlayers(displayName, identity, found.filter(item => normalizePlayerName(item.displayName ?? '') === wanted));
+  const others = exact.reason === 'identity-mismatch' && identity.teamId ? otherSpellings(displayName) : [];
+  if (!others.length) return exact.reason === 'identity-mismatch' ? matchNFLPlayers(displayName, identity, found) : exact;
+  const more = await Promise.all(others.map(searchNFLPlayers));
+  // Every search counts: one that failed or was cut off may hide a second player who fits.
+  if (more.some(items => !items)) return { url: null, reason: 'unresolved' };
+  if (more.some(items => items!.length >= 100)) return { url: null, reason: 'ambiguous' };
+  const all = [...found, ...more.flatMap(items => items!)];
+  return matchNFLPlayers(displayName, identity, all.filter((item, at) => !item.id || all.findIndex(({ id }) => id === item.id) === at));
+}
+
+function matchNFLPlayers(displayName: string, identity: PlayerIdentity, items: EspnPlayer[]): HeadshotResolution {
   // A full search window may omit another credible namesake.
-  if (data.items.length >= 100) return { url: null, reason: 'ambiguous' };
-  return uniqueMatch(displayName, identity, data.items.map(item => ({
+  if (items.length >= 100) return { url: null, reason: 'ambiguous' };
+  return uniqueMatch(displayName, identity, items.map(item => ({
     name: item.displayName ?? '', teamId: item.team?.id ?? null, teamAbbrev: item.team?.abbreviation ?? null,
     teamName: item.team?.displayName ?? null, teamNickname: item.team?.name ?? null, league: item.league ?? 'NFL',
     identities: [
