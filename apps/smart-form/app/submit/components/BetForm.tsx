@@ -2486,6 +2486,18 @@ export function BetForm({
     };
   }
 
+  /**
+   * The game's listing names this player but not a team playing in it. The pick is then sent without a
+   * team: the API believes the listing, not the capper, and refuses any team beside this player.
+   */
+  function listedWithoutTeam(): boolean {
+    if (identityMode !== 'canonical' || !isTeamSport || selectedMarketType !== 'player-prop') return false;
+    const player = eventBrowse?.participants.find((participant) =>
+      participant.participantType === 'player' &&
+      (participant.participantId === selectedPlayerId || participant.canonicalId === selectedPlayerId));
+    return Boolean(player) && !findPlayerSide(player?.teamId, matchupTeams);
+  }
+
   function buildParticipantResolution(values: BetFormValues): SmartFormParticipantResolution {
     if (identityMode === 'manual') {
       return {
@@ -2528,7 +2540,7 @@ export function BetForm({
         homeTeam?.displayName ?? values.homeParticipantName,
         'team',
       ),
-      team: buildCanonicalIdentity(
+      team: listedWithoutTeam() ? null : buildCanonicalIdentity(
         selectedTeamId,
         selectedTeamParticipant?.displayName ?? values.team,
         'team',
@@ -2537,7 +2549,7 @@ export function BetForm({
         selectedPlayerId,
         selectedPlayerParticipant?.displayName ?? values.playerName,
         'player',
-        selectedPlayerParticipant?.teamId ?? selectedTeamId,
+        selectedPlayerParticipant ? selectedPlayerParticipant.teamId : selectedTeamId,
       ),
     };
     // WORK-2026110802: canonical teams stay; the player is a manual entry with unverified identity.
@@ -2616,7 +2628,7 @@ export function BetForm({
       return { title: 'Invalid matchup', description: 'Event sides must be different.' };
     }
 
-    if (selectedMarketType === 'player-prop' && isTeamSport && !values.team?.trim()) {
+    if (selectedMarketType === 'player-prop' && isTeamSport && !values.team?.trim() && !listedWithoutTeam()) {
       return { title: 'Choose the player’s team', description: `We couldn’t tell which team ${values.playerName?.trim() || 'this player'} is on. Tap the team, then send the pick.` };
     }
 
@@ -2653,11 +2665,12 @@ export function BetForm({
       : resolveSportsbookId(loadedCatalog, values.sportsbook);
     const resolvedEventId = identityMode === 'canonical' ? (selectedMatchup?.eventId ?? null) : null;
 
-    return buildSubmissionPayload(values, {
+    const teamless = listedWithoutTeam();
+    return buildSubmissionPayload(teamless ? { ...values, team: '' } : values, {
       submissionMode: selectedOffer ? 'live-offer' : 'manual',
       eventId: resolvedEventId,
       leagueId: eventBrowse?.leagueId ?? selectedMatchup?.leagueId ?? null,
-      teamId: selectedTeamId,
+      teamId: teamless ? null : selectedTeamId,
       playerId: selectedPlayerId,
       pickedSideIsPlayer: onePersonSides && identityMode !== 'manual',
       canonicalMarketTypeId: selectedOffer ? resolveOfferMarketTypeId(selectedOffer.offer) : null,
@@ -2758,8 +2771,7 @@ export function BetForm({
     const problem = findPickProblem(values);
     if (problem) {
       toast({ ...problem, variant: 'destructive' });
-      // The ticket itself asks for a missing team. Anything else is fixed where the pick was chosen.
-      if (!askPlayerTeam || values.team?.trim()) setTicketOpen(false);
+      setTicketOpen(false);
       return;
     }
     // Read at the tap, not at the last render: the form may have been open when the game began.
@@ -4690,11 +4702,6 @@ export function BetForm({
     !slipLegs.some((leg) => isSameBet(leg, watchedValues) && (legStarts[leg.id] ?? null) === gameStart);
   const reviewingParlay = slipLegs.length > 1 && !newLeg;
   const shownOffers = filteredOffers.length > 0;
-  // Some priced players come without a team, and a prop can't be sent without one.
-  const pricedPlayer = selectedOffer && selectedMarketType === 'player-prop' && isTeamSport ? offeredPlayer(selectedOffer.offer) : null;
-  const askPlayerTeam = Boolean(selectedOffer) && selectedMarketType === 'player-prop' && isTeamSport &&
-    !findPlayerSide(pricedPlayer?.teamId, matchupTeams) && !pricedPlayer?.teamName;
-
   return (
     <main id="main-content" data-step={step} data-entry={browseMode} data-parlay={reviewingParlay || undefined} data-new-leg={newLeg || undefined} className="smart-form-shell min-h-screen px-4 pb-40 sm:px-6 lg:px-8 lg:pb-12">
       {/* The room takes the colour of the team, or of both teams until there is one. */}
@@ -5032,28 +5039,6 @@ export function BetForm({
 
               {selectedSport && <section id="pick-review" className="review-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <h2 className="sr-only">Price, stake and conviction</h2>
-                {askPlayerTeam && (
-                  <div role="group" aria-labelledby="player-team" className="leg-terms space-y-2 lg:hidden">
-                    <p id="player-team" className="text-sm font-medium leading-none">Which team is {watchedValues.playerName || 'this player'} on?</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {matchupTeams.map((team) => (
-                        <button
-                          key={team.participantId}
-                          type="button"
-                          className="choice team-choice"
-                          aria-pressed={selectedTeamId === matchupTeamKey(team)}
-                          style={teamStyle(selectedSport, team.displayName)}
-                          onClick={() => {
-                            form.setValue('team', team.displayName, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-                            setSelectedTeamId(matchupTeamKey(team));
-                          }}
-                        >
-                          {team.displayName}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 <div className="leg-terms grid gap-4 md:grid-cols-2">
                   <FormField
                     control={form.control}

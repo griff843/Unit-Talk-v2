@@ -179,14 +179,13 @@ test('a phone goes from the games to a price to the ticket, and its back button 
   await expect(page.getByRole('button', { name: /Kings @ Suns/ })).toBeVisible();
 });
 
-test('a phone asks for the team of a priced player who came without one', async ({ page }) => {
+test('a priced player listed without a team is sent without one, because the API refuses a guess', async ({ page }) => {
   const sent = await openGame(page, '2026-04-03T01:00:00.000Z', 'NBA', null);
   await fillProp(page, /^Track Only/);
   await send(page).click();
-  await expect(page.getByText('Choose the player’s team', { exact: true })).toBeVisible();
-  expect(sent).toHaveLength(0);
-  await page.getByRole('group', { name: 'Which team is Test Guard on?' }).getByRole('button', { name: 'Kings' }).click();
-  await send(page).click();
   await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toBeVisible();
-  expect(JSON.stringify(sent[0])).toContain('"team":"Kings"');
+  const { metadata } = sent[0]!;
+  expect(metadata.team).toBeFalsy();
+  expect(metadata.teamId).toBeNull();
+  expect(metadata.participantResolution).toMatchObject({ team: null, player: { participantId: 'player-1', teamId: null } });
 });
