@@ -61,7 +61,8 @@ interface Runtime {
   fetchImpl?: typeof fetch | undefined;
   logger?: Pick<Console, 'warn' | 'info'> | undefined;
   now?: (() => number) | undefined;
-  leagueTimeoutMs?: number | undefined;
+  /** How long a full round waits for a check of its league. */
+  finishWaitMs?: number | undefined;
 }
 
 export class OpenPickChecks {
@@ -89,13 +90,20 @@ export class OpenPickChecks {
     await this.running?.done;
   }
 
-  /** Waits for a check of this league to end, so its own round can start. Short: a check is cut off. */
-  async finish(league: string): Promise<void> {
-    if (this.running?.league !== league) return;
-    const limit = (this.runtime.leagueTimeoutMs ?? LEAGUE_TIMEOUT_MS) + 10_000;
+  /**
+   * Waits a short while for a check of this league to end. False when it has not: a slow database
+   * write can't be cut off, and the league's own round must not write beside it.
+   */
+  async finish(league: string): Promise<boolean> {
+    if (this.running?.league !== league) return true;
+    const limit = this.runtime.finishWaitMs ?? LEAGUE_TIMEOUT_MS + 10_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.running.done, new Promise<void>((done) => { timer = setTimeout(done, limit); })]);
+    const ended = await Promise.race([
+      this.running.done.then(() => true),
+      new Promise<boolean>((done) => { timer = setTimeout(() => done(false), limit); }),
+    ]);
     clearTimeout(timer);
+    return ended;
   }
 
   /** One check of every league with an open pick. Never throws, and never overlaps itself. */
@@ -133,7 +141,7 @@ export class OpenPickChecks {
   }
 
   private async check(league: string, games: OpenPickGame[]): Promise<void> {
-    const signal = AbortSignal.timeout(this.runtime.leagueTimeoutMs ?? LEAGUE_TIMEOUT_MS);
+    const signal = AbortSignal.timeout(LEAGUE_TIMEOUT_MS);
     const snapshotAt = new Date(this.now()).toISOString();
     const props = games.flatMap((game) => game.props);
     const lineGames = new Set(games.filter((game) => game.gameLines).map((game) => game.providerEventId));

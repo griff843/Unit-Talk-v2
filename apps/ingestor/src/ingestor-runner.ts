@@ -389,7 +389,13 @@ export async function runIngestorCycles(
       // WORK-2026121527: the league is never released early. Two cycles writing the
       // same league is what ran the process out of memory, so a cycle that does not
       // stop is reported to a person instead.
-      await openPickChecks?.finish(league);
+      if (openPickChecks && !(await openPickChecks.finish(league))) {
+        const message = `[ingestor] cycle=${cycle} league=${league} SKIP — a price check of games with an open pick has not stopped; trying again next cycle`;
+        options.logger?.warn?.(message);
+        void options.onStalenessAlert?.(message).catch(() => {/* fire-and-forget */});
+        recordProgress(cycle, 'league-skip', league);
+        continue;
+      }
       const inFlight = leagueInFlight.get(league);
       if (inFlight) {
         const heldMs = now() - inFlight.since;

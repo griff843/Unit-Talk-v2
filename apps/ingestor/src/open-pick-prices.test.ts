@@ -50,6 +50,7 @@ function setup(options: {
   busy?: () => boolean;
   spare?: () => boolean;
   answer?: (url: URL) => Response | Promise<Response>;
+  finishWaitMs?: number;
 }) {
   const repositories = createInMemoryIngestorRepositoryBundle();
   const urls: URL[] = [];
@@ -80,6 +81,7 @@ function setup(options: {
     },
     logger: { info: () => {}, warn: (message: string) => void warnings.push(message) },
     now: () => clock.now,
+    finishWaitMs: options.finishWaitMs,
   });
   const current = (providerEventId: string, providerParticipantId: string | null) =>
     repositories.providerOffers.listCurrentMarketOffers!({
@@ -169,7 +171,7 @@ test('a full round waits for a running check of its own league only, and checks 
   await new Promise((done) => setTimeout(done, 20));
   await checks.pass();
   assert.equal(urls.length, 1);
-  await checks.finish('NFL');
+  assert.equal(await checks.finish('NFL'), true);
   let finished = false;
   const waiting = checks.finish('NBA').then(() => { finished = true; });
   await new Promise((done) => setTimeout(done, 20));
@@ -177,6 +179,36 @@ test('a full round waits for a running check of its own league only, and checks 
   answer();
   await Promise.all([pass, waiting]);
   assert.equal(finished, true);
+});
+
+test('a league whose check does not stop is not free for its full round', async () => {
+  let answer!: () => void;
+  const { checks } = setup({
+    games: () => [game('a', { gameLines: true })],
+    answer: (url) => new Promise((done) => { answer = () => done(reply(url)); }),
+    finishWaitMs: 20,
+  });
+  const pass = checks.pass();
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(await checks.finish('NBA'), false);
+  answer();
+  await pass;
+  assert.equal(await checks.finish('NBA'), true);
+});
+
+test('the collector skips a league, and says so, while its price check has not stopped', async (t) => {
+  t.mock.method(OpenPickChecks.prototype, 'finish', async (league: string) => league !== 'NBA');
+  const alerts: string[] = [];
+  const [cycle] = await runIngestorCycles({
+    repositories: createInMemoryIngestorRepositoryBundle(),
+    leagues: ['NBA', 'NFL'], apiKey: 'test-key', maxCycles: 1, skipResults: true,
+    fetchImpl: async () => Response.json({ data: [] }),
+    logger: { info: () => {}, warn: () => {} },
+    onStalenessAlert: async (message) => void alerts.push(message),
+    openPickChecks: { intervalMs: 60_000, readOpenPicks: async () => [] },
+  });
+  assert.deepEqual(cycle!.results.map((result) => result.league), ['NFL']);
+  assert.match(alerts.join(), /league=NBA SKIP/);
 });
 
 test('the collector runs the checks between rounds, and only when they are on', async () => {
