@@ -117,6 +117,6 @@ test('the bottom line says one true thing for each alert', async () => {
   assert.equal(await line('prop-photo', warn({ line: 25.5, odds: -112 }, { alert: 'turned' })), 'The market moved away from our side. Check the news before you bet.');
   assert.equal(await line('prop-photo', both(31.5, [28, 31])), 'Got the posted bet? Adding Under 31.5 wins both if it lands 28 to 31.');
   assert.equal(await line('prop-photo', both(28.5, [28, 28])), 'Got the posted bet? Adding Under 28.5 wins both if it lands on 28.');
-  assert.equal(await line('mavericks-ml', covered(null, 105), { odds: 120 }), 'Got the posted bet? $107 on the Nets for each $100 ends at least $12 up.');
-  assert.equal(await line('clippers-hornets-over', covered(211, 112, { push: true }), { line: 211 }), 'Got the posted bet? $107 on Under 211 for each $100 ends at least $12 up, unless it pushes.');
+  assert.equal(await line('mavericks-ml', covered(null, 105), { odds: 120 }), 'Got the posted bet? $107 at +105 on the Nets per $100 ends at least $12 up.');
+  assert.equal(await line('clippers-hornets-over', covered(211, 112, { push: true }), { line: 211 }), 'Got the posted bet? $107 at +112 on Under 211 per $100 ends at least $12 up, unless it pushes.');
 });
