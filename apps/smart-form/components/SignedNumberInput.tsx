@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { NumberRuler, type NumberRulerProps } from './NumberRuler';
 
 export const SIGNED_INTEGER_PATTERN = '[+-]?[0-9]+';
 export const SIGNED_DECIMAL_PATTERN = '[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)';
@@ -30,40 +31,70 @@ export function nextSignedInputValue(raw: string): number | string | undefined |
   return String(parsed) === raw ? parsed : raw;
 }
 
-export interface SignedNumberInputProps
-  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'inputMode' | 'onChange' | 'pattern' | 'type'> {
-  integerOnly?: boolean;
-  onValueChange: (value: number | string | undefined) => void;
+/** The same number with the other sign. An empty field takes a minus, ready for the digits. */
+export function flipSign(value: number | string | undefined): number | string {
+  const raw = String(value ?? '').replace(/^\+/, '');
+  const flipped = raw.startsWith('-') ? raw.slice(1) : `-${raw}`;
+  return nextSignedInputValue(flipped) ?? '';
 }
 
+export interface SignedNumberInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'inputMode' | 'onChange' | 'pattern' | 'type' | 'value'> {
+  integerOnly?: boolean;
+  value?: number | string | undefined;
+  onValueChange: (value: number | string | undefined) => void;
+  /** Adds a ruler with minus and plus under the field. It rests on `from`, or on the placeholder's example. */
+  ruler?: Pick<NumberRulerProps, 'kind' | 'name'> & { from?: number | undefined };
+}
+
+/** "e.g. -3.5" is also where an empty ruler rests. */
+const example = (placeholder: string | undefined) => {
+  const found = placeholder?.match(/[+-]?\d+(\.\d+)?/)?.[0];
+  return found === undefined ? undefined : Number(found);
+};
+
 /**
- * Text input is intentional: mobile numeric and decimal keypads commonly omit
- * the minus key. The signed pattern preserves browser validation semantics,
- * while the form schema remains authoritative for numeric ranges.
+ * Phone number pads have no minus key, so the field carries its own plus/minus button. The two go
+ * together: never ask for a number pad here without the button, or -110 can't be entered.
+ * The form schema remains authoritative for numeric ranges.
  */
 export const SignedNumberInput = React.forwardRef<HTMLInputElement, SignedNumberInputProps>(
-  ({ className, integerOnly = false, onValueChange, value, ...props }, ref) => (
-    <input
-      {...props}
-      ref={ref}
-      type="text"
-      inputMode="text"
-      pattern={integerOnly ? SIGNED_INTEGER_PATTERN : SIGNED_DECIMAL_PATTERN}
-      className={[
-        'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors',
-        'placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        className,
-      ].filter(Boolean).join(' ')}
-      value={value ?? ''}
-      onChange={(event) => {
-        const next = nextSignedInputValue(event.target.value);
-        if (next === null) {
-          return;
-        }
-        onValueChange(next);
-      }}
-    />
+  ({ className, integerOnly = false, onValueChange, value, ruler, ...props }, ref) => (
+    <div className="signed-number" data-ruler={ruler ? true : undefined}>
+      <input
+        {...props}
+        ref={ref}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        pattern={integerOnly ? SIGNED_INTEGER_PATTERN : SIGNED_DECIMAL_PATTERN}
+        className={[
+          'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors',
+          'placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+          className,
+        ].filter(Boolean).join(' ')}
+        value={value ?? ''}
+        onChange={(event) => {
+          const next = nextSignedInputValue(event.target.value);
+          if (next === null) {
+            return;
+          }
+          onValueChange(next);
+        }}
+      />
+      <button
+        type="button"
+        aria-label="Switch between plus and minus"
+        disabled={props.disabled}
+        // Keeps the keypad open.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onValueChange(flipSign(value))}
+      >
+        ±
+      </button>
+      {ruler && <NumberRuler {...ruler} from={ruler.from ?? example(props.placeholder)} value={value} onPick={onValueChange} />}
+    </div>
   ),
 );
 

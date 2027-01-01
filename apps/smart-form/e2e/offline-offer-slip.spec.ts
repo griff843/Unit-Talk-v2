@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test, openSetup, openTicket } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY, never staging/persistence evidence.
 // NFL archived pages audited 2026-09-13 contain no events. All fixture names
@@ -333,32 +334,31 @@ async function installOfflineFixture(page: Page) {
 }
 
 const cases = [
-  { name: 'moneyline', marketButton: /ML\s*Moneyline|Moneyline/i, offerButton: /Fixture Away Football Fanatics \+125/i, market: 'moneyline', odds: 125, line: null, offerIndex: 0 },
+  { name: 'moneyline', marketButton: /Moneyline/i, offerButton: /Fixture Away Football Fanatics \+125/i, market: 'moneyline', odds: 125, line: null, offerIndex: 0 },
   { name: 'negative spread', marketButton: /Spread/i, offerButton: /Fixture Away Football Fanatics -3.5 -110/i, market: 'spread', odds: -110, line: -3.5, offerIndex: 1 },
   { name: 'total under', marketButton: /Total/i, offerButton: /^Under -110$/, market: 'total', odds: -110, line: 47.5, offerIndex: 2 },
-  { name: 'passing yards over', marketButton: /PROP\s*Player Prop|Player Prop/i, offerButton: /^Over -115$/, market: 'player.passing_yards', odds: -115, line: 245.5, offerIndex: 3 },
+  { name: 'passing yards over', marketButton: /Player Prop/i, offerButton: /^Over -115$/, market: 'player.passing_yards', odds: -115, line: 245.5, offerIndex: 3 },
 ] as const;
 for (const scenario of cases) {
   test(`offline synthetic NFL ${scenario.name} reaches the Track Only slip`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { submitted, denied } = await installOfflineFixture(page);
     await page.goto('/submit');
+    await openSetup(page);
     await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
     await page.getByRole('button', { name: 'NFL', exact: true }).click();
+    await openSetup(page);
     await page.getByLabel('Date', { exact: true }).fill('2026-09-13');
     await page.getByRole('button', { name: /Fixture Away Football @ Fixture Home Football/i }).click();
     await page.getByRole('button', { name: scenario.marketButton }).first().click();
-    if (scenario.offerIndex === 3) {
-      await page.getByRole('button', { name: /Fixture Away Football Filter players to this team/i }).click();
-      await page.getByRole('button', { name: 'Fixture Quarterback', exact: true }).click();
-    }
     await page.getByRole('button', { name: scenario.offerButton }).click();
     await expect(page.getByLabel('Odds', { exact: true })).toHaveValue(scenario.odds > 0 ? '+' + scenario.odds : String(scenario.odds));
-    const selectionText = ['Fixture Away Football', 'Fixture Away Football -3.5', 'U 47.5', 'Fixture Quarterback Passing Yards O 245.5'][scenario.offerIndex];
-    await expect(page.getByText(selectionText, { exact: true }).last()).toBeVisible();
+    const cardText = [/Fixture Away Football\s*To win/i, /Fixture Away Football\s*-3\.5/i, /Under 47\.5/i, /Fixture Quarterback\s*Over 245\.5 Passing Yards/i][scenario.offerIndex];
+    await expect(page.locator('.live-card [data-slip-label="Pick"]')).toContainText(cardText);
+    await openTicket(page);
     await page.getByRole('button', { name: '8', exact: true }).click();
-    await expect(page.getByText('Track Only requested', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    await chooseTrackOnly(page);
+    await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
     await expect.poll(() => submitted.length).toBe(1);
     // The fixture reports no delivery outcome, so the receipt (UTV2-1925) states only that the pick was saved.
     await expect(page.getByRole('heading', { name: 'Pick saved', exact: true })).toBeVisible();

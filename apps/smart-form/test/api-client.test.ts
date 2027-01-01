@@ -731,7 +731,7 @@ test('a server that said nothing is undetermined, never a reassuring default', (
 test('a queued delivery is reported even when the server named no target', () => {
   const d = resolveDeliveryDisposition({ outboxEnqueued: true, promotionTarget: null });
   assert.equal(d.kind, 'queued');
-  assert.match(d.detail, /created a delivery record/i);
+  assert.match(d.detail, /queued to post to members/i);
 });
 
 test('enqueued wins over awaiting_approval, because a created record is the stronger fact', () => {
@@ -756,8 +756,7 @@ test('a server-declared track-only posture is reported as Track Only', () => {
   const d = resolveDeliveryDisposition({ ...response, deliveryPosture: 'track-only' });
   assert.equal(d.kind, 'track-only');
   assert.match(d.headline, /Track Only/);
-  assert.match(d.detail, /no delivery record/i);
-  assert.match(d.detail, /never delivered/i);
+  assert.match(d.detail, /never be posted to members/i);
 
   const withoutPosture = resolveDeliveryDisposition(response);
   assert.equal(withoutPosture.kind, 'not-enqueued');
@@ -864,4 +863,22 @@ test('describeSubmitFailure says a moved player in words, never by ids', async (
   assert.equal(describeSubmitFailure(other, { player: 'X', team: 'Y' }), 'event is not in sport NBA');
   assert.equal(describeSubmitFailure(new Error('Submit failed: 500')), 'Submit failed: 500');
   assert.equal(describeSubmitFailure('nope'), 'Unknown error');
+});
+
+test('a repeated pick says it was already in, whatever it was saved as', () => {
+  const repeat = { duplicate: true, outboxEnqueued: false, lifecycleState: 'validated' };
+  for (const [deliveryPosture, words] of [
+    ['track-only', /as Track Only/],
+    ['delivered', /official pick before.*or posted/],
+    ['delivery-refused', /has not been posted/],
+    [undefined, /Nothing new was saved/],
+  ] as const) {
+    const d = resolveDeliveryDisposition({ ...repeat, deliveryPosture });
+    assert.equal(d.kind, 'already-saved');
+    assert.match(d.detail, words);
+  }
+});
+
+test('a repeated pick that was posted this time is reported as queued', () => {
+  assert.equal(resolveDeliveryDisposition({ duplicate: true, outboxEnqueued: true }).kind, 'queued');
 });

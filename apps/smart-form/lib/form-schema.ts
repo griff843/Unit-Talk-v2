@@ -103,7 +103,8 @@ export const betFormSchema = z
     // capper identity is derived from the bearer token on the server (UTV2-658)
     capper: z.string().optional(),
     gameDate: z.string().min(1, 'Date is required'),
-    trackOnly: z.boolean().default(true),
+    // No default: a pick is official or Track Only because the capper said so.
+    trackOnly: z.boolean({ required_error: 'Choose Official pick or Track Only' }),
   })
   .superRefine((data, ctx) => {
     const marketFamily = getMarketTypeFamily(data.marketType);

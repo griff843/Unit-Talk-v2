@@ -12,6 +12,7 @@ import type {
 import { normalizeApiError } from '../errors.js';
 import type { ApiResponse } from '../http.js';
 import { errorResponse, successResponse } from '../http.js';
+import { OFFICIAL_PICK_SPORTS } from '../official-pick-sports.js';
 
 export interface ReferenceDataAvailability {
   sportId: string;
@@ -45,10 +46,10 @@ export async function handleGetReferenceDataAvailability(
 
 export async function handleGetCatalog(
   repository: ReferenceDataRepository,
-): Promise<ApiResponse<ReferenceDataCatalog>> {
+): Promise<ApiResponse<ReferenceDataCatalog & { officialPickSports: readonly string[] }>> {
   try {
     const catalog = await repository.getCatalog();
-    return successResponse(200, catalog);
+    return successResponse(200, { ...catalog, officialPickSports: OFFICIAL_PICK_SPORTS });
   } catch (error) {
     const apiError = normalizeApiError(error);
     return errorResponse(apiError.status, apiError.code, apiError.message);

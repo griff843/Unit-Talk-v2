@@ -35,4 +35,6 @@ export interface CatalogData {
   sportsbooks: SportsbookDefinition[];
   ticketTypes: TicketTypeDefinition[];
   cappers: CapperDefinition[];
+  /** Sports whose picks may be official. Absent when the API didn't say. */
+  officialPickSports?: string[];
 }

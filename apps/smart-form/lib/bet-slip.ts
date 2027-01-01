@@ -18,7 +18,7 @@ import {
 } from '@unit-talk/contracts/ticket';
 import type { SubmitPickPayload } from './api-client';
 import { betFormSchema, type BetFormValues } from './form-schema';
-import { buildSelectionString } from './form-utils';
+import { buildSelectionString, distributionModeFor } from './form-utils';
 import { getMarketTypeLabel, type MarketTypeId } from './market-types';
 
 /** Ticket-level ceiling. Beyond this the slip is refused rather than truncated. */
@@ -228,10 +228,16 @@ export function summarizeSlip(legs: readonly SlipLeg[]): readonly LegSummary[] {
   return legs.map(summarizeLeg);
 }
 
+/** Whether a leg is this same bet. First half and full game read alike, so the words alone can't tell. */
+export function isSameBet(leg: SlipLeg, values: BetFormValues): boolean {
+  return (['sport', 'gameDate', 'eventName', 'marketType'] as const).every((field) => leg.values[field] === values[field]) &&
+    buildSelectionString(leg.values) === buildSelectionString(values);
+}
+
 /** What applies to the whole parlay rather than to a leg. */
 export interface ParlayTerms {
   units: number;
-  trackOnly: boolean;
+  trackOnly: boolean | undefined;
   capper?: string | undefined;
   /** The combined price the sportsbook shows, as typed. Blank means work it out from the legs. */
   sportsbookOdds?: number | string | undefined;
@@ -289,7 +295,7 @@ export function buildParlayPayload(legs: readonly SlipLeg[], terms: ParlayTerms)
     stakeUnits: terms.units,
     metadata: {
       ticketType: 'parlay',
-      distributionMode: terms.trackOnly ? 'track-only' : 'delivery-eligible',
+      distributionMode: distributionModeFor(terms.trackOnly),
       capper: terms.capper,
       ...(books.size === 1 ? { sportsbook, sportsbookId } : {}),
     },
