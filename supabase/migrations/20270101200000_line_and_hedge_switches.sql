@@ -11,8 +11,18 @@
 --
 -- An update saved before this keeps its old switches and expires within 15 minutes.
 --
--- NO-PRECONDITION-REQUIRED: it only replaces two functions. No table, row or switch changes, and
--- a failure rolls the whole file back, leaving the old functions in place.
+-- It refuses to overwrite a function of the new shape that someone else created.
+-- FAIL-CLOSED-PRECONDITION: public.record_pick_notice(text, text, uuid, text, text, timestamptz, jsonb)
+BEGIN;
+
+DO $precondition$
+BEGIN
+  IF to_regprocedure('public.record_pick_notice(text, text, uuid, text, text, timestamptz, jsonb)') IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '42723', MESSAGE = 'public.record_pick_notice(text, text, uuid, text, text, timestamptz, jsonb) already exists';
+  END IF;
+END;
+$precondition$;
+
 CREATE OR REPLACE FUNCTION public.pick_notice_save(
   p_key text, p_kind text, p_pick_id uuid, p_body jsonb, p_expires_at timestamptz)
 RETURNS boolean
@@ -71,3 +81,5 @@ BEGIN
   END IF;
 END;
 $$;
+
+COMMIT;
