@@ -81,7 +81,7 @@ export function pickHedgeText(
   selection: string,
   hedge: Exclude<PickHedgeUpdate, { state: 'none' }>,
 ): { title: string; text: string } {
-  const price = `The other side is ${hedge.other} at ${hedge.book}. Posted ${hedge.posted}.`;
+  const price = `From our posted ${hedge.posted}: ${hedge.book} now has the other side, ${hedge.other}.`;
   if (hedge.state === 'covered') {
     return {
       title: `Both sides covered · ${selection}`,

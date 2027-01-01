@@ -57,12 +57,12 @@ test('the text says what wins and gives no advice', () => {
   assert.ok(both.state !== 'none');
   assert.deepEqual(pickHedgeText('Darius Acuff Points O 13.5', both), {
     title: 'Both can win · Darius Acuff Points O 13.5',
-    text: 'The other side is Under 16.5 at -110 at DraftKings. Posted Over 13.5 at -110.\nAnything from 14 to 16 wins both, about 18 times in 100. Any other result wins one and loses one.',
+    text: 'From our posted Over 13.5 at -110: DraftKings now has the other side, Under 16.5 at -110.\nAnything from 14 to 16 wins both, about 18 times in 100. Any other result wins one and loses one.',
   });
   const covered = evaluatePickHedge(pick('moneyline', 'under', null, 150), two(null, 100, -120), now, points);
   assert.ok(covered.state !== 'none');
   assert.deepEqual(pickHedgeText('Knicks', covered), {
     title: 'Both sides covered · Knicks',
-    text: 'The other side is +100 at DraftKings. Posted +150.\nAt these two prices, splitting the money right comes out slightly ahead whoever wins.',
+    text: 'From our posted +150: DraftKings now has the other side, +100.\nAt these two prices, splitting the money right comes out slightly ahead whoever wins.',
   });
 });
