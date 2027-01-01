@@ -44,6 +44,7 @@ import {
   describeStartedGame,
   distributionModeFor,
   findPlayerSide,
+  isSameSide,
   evaluateSubmissionGuards,
   getMarketTypesForSport,
   getStatTypesForSport,
@@ -131,6 +132,7 @@ import {
 import { BetSlipPanel } from './BetSlipPanel';
 import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
+import { LatePickDialog } from './LatePickDialog';
 import { ParlayReceipt, SuccessReceipt, type SubmittedParlay } from './SuccessReceipt';
 
 export { buildParticipantSearchUrl, normalizeParticipantSearchResults };
@@ -169,6 +171,8 @@ interface ParticipantAutocompleteFieldProps {
   teamId?: string | null;
   sport: string;
   datasetAvailable?: boolean | null;
+  /** The same team's other id. Search may name a player's team by either. */
+  teamAlias?: string | null;
   allowedParticipantIds?: ReadonlySet<string> | null;
   onSuggestionSelected: (suggestion: ParticipantSuggestion) => void | Promise<void>;
   onManualChange: (value: string) => void;
@@ -457,6 +461,7 @@ function ParticipantAutocompleteField({
   teamId,
   sport,
   datasetAvailable = null,
+  teamAlias,
   allowedParticipantIds,
   onSuggestionSelected,
   onManualChange,
@@ -528,7 +533,7 @@ function ParticipantAutocompleteField({
           searchType,
         );
         const scopedSuggestions = searchType === 'player' && teamId
-          ? normalizedSuggestions.filter((suggestion) => suggestion.teamId === teamId)
+          ? normalizedSuggestions.filter((suggestion) => suggestion.teamId === teamId || (teamAlias && suggestion.teamId === teamAlias))
           : normalizedSuggestions;
         const nextSuggestions = allowedParticipantIds
           ? scopedSuggestions.filter((suggestion) => allowedParticipantIds.has(suggestion.participantId))
@@ -554,7 +559,7 @@ function ParticipantAutocompleteField({
       controller.abort();
       window.clearTimeout(timeoutId);
     };
-  }, [allowedParticipantIds, eventId, name, onResolutionStateChange, searchType, sport, teamId, value, retryAttempt]);
+  }, [allowedParticipantIds, eventId, name, onResolutionStateChange, searchType, sport, teamAlias, teamId, value, retryAttempt]);
 
   const shouldShowMenu =
     isFocused &&
@@ -639,7 +644,7 @@ function ParticipantAutocompleteField({
                       type="button"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        if (searchType === 'player' && teamId && suggestion.teamId !== teamId) return;
+                        if (searchType === 'player' && teamId && suggestion.teamId !== teamId && suggestion.teamId !== teamAlias) return;
                         form.setValue(name, suggestion.displayName, {
                           shouldDirty: true,
                           shouldTouch: true,
@@ -994,6 +999,10 @@ export function BetForm({
   // values, not live references, so editing the form after adding a leg cannot
   // retroactively change what the operator already put on the slip.
   const [slipLegs, setSlipLegs] = useState<readonly SlipLeg[]>([]);
+  /** Listed start of each leg's game, by leg id, so a parlay can tell when one has begun. */
+  const [legStarts, setLegStarts] = useState<Record<string, string | null>>({});
+  /** A pick on a started game waits here until the capper confirms it. */
+  const [lateConfirm, setLateConfirm] = useState<{ notice: string; official: boolean; send: () => void } | null>(null);
   const [slipRefusal, setSlipRefusal] = useState<string | null>(null);
   const [sportsbookOdds, setSportsbookOdds] = useState<number | string | undefined>(undefined);
   const [submittedParlay, setSubmittedParlay] = useState<SubmittedParlay | null>(null);
@@ -1059,6 +1068,8 @@ export function BetForm({
       setSlipRefusal(result.refusal.message);
       return;
     }
+    const added = result.legs[result.legs.length - 1];
+    if (added) setLegStarts((current) => ({ ...current, [added.id]: gameStart }));
     setSlipLegs(result.legs);
     setSlipRefusal(null);
     setSportsbookOdds(undefined);
@@ -1077,12 +1088,17 @@ export function BetForm({
 
   const selectedSport = watchedValues.sport;
   const isTeamSport = TEAM_SPORTS.has(selectedSport);
-  const startedNotice = describeStartedGame(
-    identityMode === 'structured-fallback'
-      ? fallbackStart
-      : matchups.find((matchup) => matchup.eventId === selectedMatchupId)?.startTime,
-    Date.now(),
-  );
+  const gameStart = (identityMode === 'structured-fallback'
+    ? fallbackStart
+    : matchups.find((matchup) => matchup.eventId === selectedMatchupId)?.startTime) ?? null;
+  const startedNotice = describeStartedGame(gameStart, Date.now());
+  function describeStartedLegs(): string | null {
+    const notices = slipLegs.flatMap((leg) => {
+      const notice = describeStartedGame(legStarts[leg.id], Date.now());
+      return notice ? [`${leg.values.eventName}: ${notice}`] : [];
+    });
+    return notices.length > 0 ? notices.join(' ') : null;
+  }
   // Every sport on the ticket must be open for official picks. Unknown means the API decides.
   const ticketSports = slipLegs.length > 0 ? slipLegs.map((leg) => leg.values.sport) : selectedSport ? [selectedSport] : [];
   const closedSport = catalog?.officialPickSports
@@ -1129,7 +1145,7 @@ export function BetForm({
       eventBrowse.participants
         .filter((participant) => participant.participantType === 'player')
         .filter((participant) => !selectedTeamId || participant.teamId === selectedTeamId)
-        .map((participant) => participant.participantId),
+        .flatMap((participant) => participant.canonicalId ? [participant.participantId, participant.canonicalId] : [participant.participantId]),
     );
   }, [eventBrowse, selectedTeamId]);
   const allowedTeamIds = useMemo(() => {
@@ -1253,9 +1269,14 @@ export function BetForm({
       ) {
         return false;
       }
+      if (selectedMarketType === 'player-prop' && selectedTeamId) {
+        const player = eventBrowse.participants.find((participant) => participant.participantId === offer.participantId);
+        const side = findPlayerSide(player?.teamId, matchupTeams);
+        if (side && matchupTeamKey(side) !== selectedTeamId) return false;
+      }
       return true;
     });
-  }, [eventBrowse, selectedMarketType, selectedOfferParticipantId, watchedValues.statType]);
+  }, [eventBrowse, matchupTeams, selectedMarketType, selectedOfferParticipantId, selectedTeamId, watchedValues.statType]);
   const filteredOffers = useMemo(() => {
     if (!selectedCatalogSportsbook) {
       return marketScopedOffers;
@@ -1287,6 +1308,9 @@ export function BetForm({
     Boolean(selectedMarketType) &&
     marketScopedOffers.length > 0 &&
     filteredOffers.length === 0;
+  // Still choosable, so a player the book has not priced can be typed in with their team kept.
+  const unpricedPlayers = groupedPlayers.flatMap((group) => group.players)
+    .filter((player) => !selectedOfferParticipantId && !filteredOffers.some((offer) => offer.participantId === player.participantId));
   const matchupAwayTeam = matchupTeams.find((team) => team.role === 'away');
   const matchupHomeTeam = matchupTeams.find((team) => team.role === 'home');
   // A player can be chosen before a price is, and only the price sets the team field.
@@ -1900,11 +1924,14 @@ export function BetForm({
   }
 
   async function handlePlayerSuggestionSelection(suggestion: ParticipantSuggestion) {
-    if (selectedTeamId && suggestion.teamId !== mediaTeamParticipantId(selectedTeamId, selectedMatchup?.teams ?? [])) return;
+    if (selectedTeamId && !isSameSide(suggestion.teamId, selectedTeamId, selectedMatchup?.teams ?? [])) return;
+    // A price names its player by the listing's id, which can differ from the one search returns.
+    const listed = eventBrowse?.participants.find((participant) =>
+      participant.participantId === suggestion.participantId || participant.canonicalId === suggestion.participantId);
     const request = ++selectionRequestRef.current;
     const scope = selectionScopeRef.current;
     setSelectedPlayerId(suggestion.participantId);
-    setSelectedOfferParticipantId(suggestion.participantId);
+    setSelectedOfferParticipantId(listed?.participantId ?? suggestion.participantId);
 
     const browseResult = await resolveBrowseResultForSelection(
       suggestion.displayName,
@@ -1914,7 +1941,7 @@ export function BetForm({
 
     if (request !== selectionRequestRef.current || scope !== selectionScopeRef.current || form.getValues('playerName') !== suggestion.displayName) return;
     if (!browseResult || (suggestion.teamId &&
-      mediaTeamParticipantId(browseResult.teamId, browseResult.matchup.teams) !== suggestion.teamId)) {
+      !isSameSide(browseResult.teamId, suggestion.teamId, browseResult.matchup.teams))) {
       return;
     }
 
@@ -2206,6 +2233,12 @@ export function BetForm({
     });
   }
 
+  /** Back to every player's price, for a tap on the wrong one. */
+  function clearPlayerChoice() {
+    clearMatchupDependentSelection();
+    form.clearErrors();
+  }
+
   function clearMatchupDependentSelection() {
     setSelectedTeamId(null);
     setSelectedPlayerId(null);
@@ -2435,7 +2468,7 @@ export function BetForm({
   function confirmNoneOfManualPlayerCandidates() {
     manualPlayerConfirmationRef.current = manualPlayerCandidates ?? [];
     setManualPlayerCandidates(null);
-    void form.handleSubmit(onSubmit, onInvalid)();
+    void form.handleSubmit((values) => sendPick(values), onInvalid)();
   }
 
   /** The form stopped the pick, so say so: the message under a field may be off screen. */
@@ -2563,7 +2596,7 @@ export function BetForm({
   }
 
   /** Sends the slip. The form gives only the units, Track Only and the capper. */
-  async function submitParlay() {
+  async function submitParlay(lateConfirmed = false) {
     if (refuseMissingQaIdentity()) return;
     const odds = parlayOdds(slipLegs, sportsbookOdds);
     if (slipProblem || odds === null) {
@@ -2575,12 +2608,18 @@ export function BetForm({
       form.setError('trackOnly', { type: 'required', message: 'Choose Official pick or Track Only' });
       return;
     }
+    const lateNotice = describeStartedLegs();
+    if (lateNotice && !lateConfirmed) {
+      setLateConfirm({ notice: lateNotice, official: !form.getValues('trackOnly'), send: () => void submitParlay(true) });
+      return;
+    }
     if (!beginSubmission()) return;
     try {
       const { units, trackOnly, capper } = form.getValues();
       const terms = { units, trackOnly, sportsbookOdds, capper: effectiveCapper?.capperId ?? capper };
       const result = await submitPick(buildParlayPayload(slipLegs, terms));
       dismiss();
+      setSubmittedStartedNotice(lateNotice);
       setSubmittedParlay({ legs: legSummaries, odds, units, capper: terms.capper });
       setSuccessResult(result);
     } catch (err) {
@@ -2594,11 +2633,17 @@ export function BetForm({
     }
   }
 
-  async function onSubmit(values: BetFormValues) {
+  async function sendPick(values: BetFormValues, lateConfirmed = false) {
     if (refuseMissingQaIdentity() || !catalog) return;
     const problem = findPickProblem(values);
     if (problem) {
       toast({ ...problem, variant: 'destructive' });
+      return;
+    }
+    // Read at the tap, not at the last render: the form may have been open when the game began.
+    const lateNotice = describeStartedGame(gameStart, Date.now());
+    if (lateNotice && !lateConfirmed) {
+      setLateConfirm({ notice: lateNotice, official: !values.trackOnly, send: () => void sendPick(values, true) });
       return;
     }
     if (!beginSubmission()) return;
@@ -2610,7 +2655,7 @@ export function BetForm({
       const result = await submitPick(payload);
       dismiss();
       setSubmittedValues(submissionValues);
-      setSubmittedStartedNotice(startedNotice);
+      setSubmittedStartedNotice(lateNotice);
       setSubmittedPlayerProvenance(manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null);
       setSubmittedRejectedCandidateCount(
         manualPlayerActive ? (manualPlayerConfirmationRef.current?.length ?? 0) : 0,
@@ -2659,6 +2704,7 @@ export function BetForm({
         <ParlayReceipt
           result={successResult}
           parlay={submittedParlay}
+          startedNotice={submittedStartedNotice}
           onSubmitAnother={() => {
             setSuccessResult(null);
             setSubmittedParlay(null);
@@ -2759,6 +2805,28 @@ export function BetForm({
           <div className="loading-bars" aria-hidden="true"><span /><span /><span /></div>
         </div>
       </main>
+    );
+  }
+
+  function renderPlayerChoice(player: EventBrowseResult['participants'][number]) {
+    return (
+      <Button
+        key={player.participantId}
+        type="button"
+        variant={selectedOfferParticipantId === player.participantId ? 'default' : 'outline'}
+        size="sm"
+        onClick={() => {
+          setSelectedOfferParticipantId(player.participantId);
+          setSelectedPlayerId(player.canonicalId ?? player.participantId);
+          form.setValue('playerName', player.displayName, {
+            shouldDirty: true,
+            shouldTouch: true,
+            shouldValidate: true,
+          });
+        }}
+      >
+        {player.displayName}
+      </Button>
     );
   }
 
@@ -3020,6 +3088,7 @@ export function BetForm({
                         searchType="player"
                         eventId={selectedMatchupId}
                         teamId={mediaTeamParticipantId(selectedTeamId, selectedMatchup?.teams ?? [])}
+                        teamAlias={selectedTeamId}
                         sport={selectedSport}
                         allowedParticipantIds={allowedPlayerIds}
                         onSuggestionSelected={handlePlayerSuggestionSelection}
@@ -3064,27 +3133,7 @@ export function BetForm({
                         {groupedPlayers.map((group) => (
                           <div key={group.teamName} className="space-y-2">
                             <p className="text-xs text-muted-foreground">{group.teamName}</p>
-                            <div className="flex flex-wrap gap-2">
-                              {group.players.map((player) => (
-                                <Button
-                                  key={player.participantId}
-                                  type="button"
-                                  variant={selectedOfferParticipantId === player.participantId ? 'default' : 'outline'}
-                                  size="sm"
-                                  onClick={() => {
-                                    setSelectedOfferParticipantId(player.participantId);
-                                    setSelectedPlayerId(player.canonicalId ?? player.participantId);
-                                    form.setValue('playerName', player.displayName, {
-                                      shouldDirty: true,
-                                      shouldTouch: true,
-                                      shouldValidate: true,
-                                    });
-                                  }}
-                                >
-                                  {player.displayName}
-                                </Button>
-                              ))}
-                            </div>
+                            <div className="flex flex-wrap gap-2">{group.players.map(renderPlayerChoice)}</div>
                           </div>
                         ))}
                       </div>
@@ -3242,6 +3291,9 @@ export function BetForm({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-medium text-muted-foreground">Player prop offers</p>
+                      {(selectedTeamId || selectedOfferParticipantId) && (
+                        <Button type="button" variant="outline" size="sm" onClick={clearPlayerChoice}>All players</Button>
+                      )}
                     </div>
                     <div className="space-y-2">
                       {filteredOffers.map((offer) => {
@@ -3301,6 +3353,13 @@ export function BetForm({
                       })}
                     </div>
                   </div>
+                ) : null}
+
+                {selectedMarketType === 'player-prop' && filteredOffers.length > 0 && unpricedPlayers.length > 0 ? (
+                  <details className="limit-field">
+                    <summary>Players without a price ({unpricedPlayers.length})</summary>
+                    <div className="flex flex-wrap gap-2">{unpricedPlayers.map(renderPlayerChoice)}</div>
+                  </details>
                 ) : null}
 
                 {selectedMarketType ? (
@@ -3539,7 +3598,7 @@ export function BetForm({
               <FormLabel>{label}</FormLabel>
               <div role="group" aria-label={label} className="grid grid-cols-2 gap-2" data-testid="manual-matchup-team-choices">
                 {manualMatchupTeamChoices.map((choice, index) => (
-                  <Button key={choice.key} ref={index === 0 ? field.ref : undefined} type="button" variant={selectedKey === choice.key ? 'default' : 'outline'} aria-pressed={selectedKey === choice.key} aria-label={choice.label} className="h-auto min-h-11 whitespace-normal break-words px-3 py-3" onClick={() => selectTeam(choice)}>
+                  <Button key={choice.key} ref={index === 0 ? field.ref : undefined} type="button" variant={selectedKey === choice.key ? 'default' : 'outline'} aria-pressed={selectedKey === choice.key} aria-label={choice.label} className="team-choice h-auto min-h-11 whitespace-normal break-words px-3 py-3" onClick={() => selectTeam(choice)}>
                     {choice.label}
                   </Button>
                 ))}
@@ -4463,7 +4522,7 @@ export function BetForm({
           <Form {...form}>
             <form
               className="space-y-6"
-              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+              onSubmit={form.handleSubmit((values) => sendPick(values), onInvalid)}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <h2 className="sr-only">Game setup</h2>
@@ -5004,11 +5063,11 @@ export function BetForm({
               secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
             submissionBlocked={missingQaIdentity}
-            started={startedNotice !== null}
+            started={(slipLegs.length > 0 ? describeStartedLegs() : startedNotice) !== null}
             sportsbookName={selectedCatalogSportsbook?.name}
             values={watchedValues}
             isSubmitting={isSubmitting}
-            onSubmit={() => void (slipLegs.length > 0 ? submitParlay() : form.handleSubmit(onSubmit, onInvalid)())}
+            onSubmit={() => void (slipLegs.length > 0 ? submitParlay() : form.handleSubmit((values) => sendPick(values), onInvalid)())}
             legs={legSummaries}
             onRemoveLeg={handleRemoveLeg}
             onMoveLeg={handleMoveLeg}
@@ -5027,6 +5086,17 @@ export function BetForm({
       </div>
 
       <footer className="workspace-footer mx-auto max-w-7xl"><span>UNIT TALK</span></footer>
+      {lateConfirm && (
+        <LatePickDialog
+          notice={lateConfirm.notice}
+          official={lateConfirm.official}
+          onCancel={() => setLateConfirm(null)}
+          onConfirm={() => {
+            setLateConfirm(null);
+            lateConfirm.send();
+          }}
+        />
+      )}
       <Separator className="sr-only" />
     </main>
   );

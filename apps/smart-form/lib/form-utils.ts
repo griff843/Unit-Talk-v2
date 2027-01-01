@@ -1184,6 +1184,13 @@ export function findPlayerSide<Side extends MatchupSide>(
   return sides.find((side) => [side.participantId, side.teamId].some((value) => value?.toLowerCase() === id)) ?? null;
 }
 
+/** Whether two team ids name the same team, when each may be either of its ids. */
+export function isSameSide(left: string | null | undefined, right: string | null | undefined, sides: readonly MatchupSide[]): boolean {
+  if (!left || !right) return false;
+  const side = findPlayerSide(left, sides);
+  return left === right || (side !== null && side === findPlayerSide(right, sides));
+}
+
 /** Says a game has started, and how long ago. Null before the start or when it isn't known. */
 export function describeStartedGame(startTime: string | null | undefined, now: number): string | null {
   const start = startTime ? Date.parse(startTime) : Number.NaN;

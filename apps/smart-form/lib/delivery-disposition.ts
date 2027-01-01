@@ -117,6 +117,8 @@ export function resolveDeliveryDisposition(
         ? 'You saved this same pick before, as Track Only. Nothing new was saved.'
         : earlier === 'delivered'
         ? 'You sent this same official pick before. Nothing new was saved or posted.'
+        : earlier === 'delivery-refused'
+        ? 'You saved this same pick before. Nothing new was saved, and it has not been posted to members.'
         : 'You saved this same pick before. Nothing new was saved.',
     };
   }

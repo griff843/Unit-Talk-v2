@@ -204,6 +204,10 @@ contradiction this resolves.
 The price has one definition, `priceParlay` in `@unit-talk/contracts/ticket`. The legs are rows in
 `pick_legs`, and only the API writes them.
 
+**Official or Track Only** is chosen for each pick and nothing is preselected, so the form can't be
+sent until the capper picks one. The choice, the submit button and the receipt all name it, in gold
+for Official and blue for Track Only. Sports not open for official picks show Official as unavailable.
+
 ### 3.7 Submit
 
 `POST /api/submissions`, source pinned to `smart-form`, body capped at 64KB. Client-side guards
@@ -217,11 +221,17 @@ verifies it against reference data; then `processSubmission` runs the pipeline.
 **Verified by:** `apps/api/src/smart-form-validation.test.ts`, `submission-service.test.ts`, and the
 submission e2e specs — and, decisively, by an actual submission through the deployed form.
 
+**A game that has already started** (decided by Griff, 2027-01-01): the form warns and asks the capper
+to confirm before anything is sent. This covers Official, Track Only and every leg of a parlay. It
+warns, it does not refuse, because live picks are allowed (§1.1). The check uses the listed start
+time, so a pick on a typed-in matchup with no start time gets no warning. No live label is stored yet.
+
 ### 3.8 Receive a truthful receipt
 
 `SuccessReceipt.tsx` reports what was actually created, including enrichment/domain-analysis status
 (`SMART_FORM_V1_OPERATOR_SUBMISSION_CONTRACT.md` criterion 15). The receipt must never claim more
-than the response supports.
+than the response supports. Sending the same pick again creates nothing new, and the receipt says
+"Already in" with when the first one was saved instead of reporting a second success.
 
 ### 3.9 Persist Track Only truth
 
@@ -404,6 +414,10 @@ it with the placeholder `e.g. -3.5`. `inputMode="decimal"` offers digits and a d
 **no minus key**, so a negative spread is unenterable on mobile for exactly the same reason. Griff
 reported only the odds; reporting only what was reported would have left the identical defect one
 field away. Decimal *odds* keep `decimal` — that range is genuinely unsigned.
+
+**Updated 2027-01-01.** Both signed fields now use the number keypad together with a `±` button in
+the field (`components/SignedNumberInput.tsx`), so the sign no longer depends on the keyboard. The
+keypad may not be used on a signed field without that button.
 
 ### 6.2 Confidence on the operator form — CORRECTED
 

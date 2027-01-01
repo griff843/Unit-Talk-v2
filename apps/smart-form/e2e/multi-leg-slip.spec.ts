@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test } from './form-test';
 
 // UTV2-1915 — browser proof for the multi-leg bet slip.
 //
@@ -114,8 +115,9 @@ const TEAMS = ['Fixture Ants', 'Fixture Bees', 'Fixture Cats', 'Fixture Dogs'];
 async function openMoneyline(page: Page) {
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await page.getByLabel('Date', { exact: true }).fill(fixture.eventDate);
-  await page.getByRole('button', { name: /ML\s*Moneyline/i }).first().click();
+  await page.getByRole('button', { name: /Moneyline/i }).first().click();
 }
 
 async function chooseGame(page: Page, away: string, home: string) {
@@ -130,6 +132,7 @@ async function fillLeg(page: Page, team: string, odds: string) {
   await page.getByRole('group', { name: 'Team to Win' }).getByRole('button', { name: team, exact: true }).click();
   await page.getByLabel('Odds', { exact: true }).fill(odds);
   await page.getByRole('button', { name: '7', exact: true }).click();
+  await chooseTrackOnly(page);
 }
 
 const submit = (page: Page) => page.locator('[data-testid="smart-form-submit-button"]:visible').click();
@@ -155,6 +158,7 @@ for (const viewport of [
     await expect(page.getByTestId('parlay-problem')).toContainText('Add another leg');
     await submit(page);
     expect(submitted).toEqual([]);
+    await expect(page.getByLabel('Close slip')).toHaveCount(0);
 
     // A refused leg names its field, blames no row, and keeps the legs already there.
     await page.getByLabel('Odds', { exact: true }).fill('');
@@ -162,6 +166,8 @@ for (const viewport of [
     await expect(page.getByTestId('slip-refusal')).toContainText('Odds');
     await expect(page.getByTestId('slip-leg-refusal')).toHaveCount(0);
     await expect(legs).toHaveCount(1);
+    // On a phone the slip opened over the form to show that.
+    await page.keyboard.press('Escape');
 
     await chooseGame(page, 'Fixture Cats', 'Fixture Dogs');
     await fillLeg(page, 'Fixture Dogs', '+150');

@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test } from './form-test';
 
 // WORK-2026110802 -- canonical teams + one manually entered player.
 //
@@ -102,7 +103,7 @@ async function openStructuredMatchup(page: Page, shape: Shape) {
   await page.getByRole('button', { name: new RegExp(`${shape.awayQuery}\\s+team`, 'i') }).first().click();
   await page.getByLabel('Home Team').fill(shape.homeQuery);
   await page.getByRole('button', { name: new RegExp(`${shape.homeQuery}\\s+team`, 'i') }).first().click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop/i }).first().click();
+  await page.getByRole('button', { name: /Player Prop/i }).first().click();
   // With both sides chosen, the team field is a choice between those two sides.
   await page.getByTestId('manual-matchup-team-choices')
     .getByRole('button', { name: new RegExp(shape.teamQuery, 'i') }).first().click();
@@ -111,12 +112,12 @@ async function openStructuredMatchup(page: Page, shape: Shape) {
 async function fillLine(page: Page, shape: Shape) {
   await page.getByRole('combobox', { name: 'Stat Type' }).click();
   await page.getByRole('option', { name: shape.statType, exact: true }).click();
-  await page.getByLabel('Over / Under').click();
-  await page.getByRole('option', { name: 'Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Over', exact: true }).click();
   await page.locator('input[name="line"]').fill(shape.line);
   await page.locator('input[name="odds"]').fill('-110');
   await page.getByRole('button', { name: '1u', exact: true }).first().click();
   await page.getByRole('button', { name: '7', exact: true }).click();
+  await chooseTrackOnly(page);
 }
 
 async function submitAndWait(page: Page, trigger: () => Promise<void>) {

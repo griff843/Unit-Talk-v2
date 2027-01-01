@@ -106,13 +106,14 @@ export interface SubmittedParlay {
   capper?: string | undefined;
 }
 
-export function ParlayReceipt({ result, parlay, onSubmitAnother }: {
+export function ParlayReceipt({ result, parlay, onSubmitAnother, startedNotice = null }: {
   result: SubmitPickResult;
   parlay: SubmittedParlay;
+  startedNotice?: string | null;
   onSubmitAnother: () => void;
 }) {
   return (
-    <Receipt result={result} onSubmitAnother={onSubmitAnother}>
+    <Receipt result={result} onSubmitAnother={onSubmitAnother} startedNotice={startedNotice}>
       <div className="space-y-2.5" data-testid="parlay-receipt">
         {parlay.capper && <Row label="Capper" value={parlay.capper} />}
         {parlay.legs.map((leg, index) => (

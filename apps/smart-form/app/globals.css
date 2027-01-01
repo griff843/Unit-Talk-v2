@@ -334,6 +334,9 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .smart-form-shell .mode-options label { position: relative; display: flex; align-items: center; min-height: 68px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; cursor: pointer; color: hsl(var(--foreground)); }
 .mode-options input { position: absolute; opacity: 0; inset: 0; }
 .mode-options label:focus-within { outline: 2px solid hsl(var(--foreground)); outline-offset: 2px; }
+/* Beats the focus-visible:outline-none utility on the shared inputs. */
+.smart-form-shell :is(input, textarea, [role="combobox"]):focus-within { outline: 2px solid hsl(var(--primary)); outline-offset: 1px; }
+.smart-form-shell .mode-options input:focus-within { outline: none; }
 .mode-options strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.25; }
 .mode-options small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: hsl(var(--muted-foreground)); }
 .smart-form-shell .mode-options label:has(:checked) { background: hsl(var(--mode) / .16); border-color: hsl(var(--mode)); box-shadow: inset 0 0 0 1px hsl(var(--mode)); }
@@ -394,6 +397,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .price-sides button { border: 1px solid hsl(var(--border)); background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
 .price-sides button.bg-primary { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); color: hsl(var(--background)); }
 .smart-form-shell .market-choice[aria-pressed="true"] { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); color: hsl(var(--background)); }
+.smart-form-shell .team-choice[aria-pressed="true"] { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); color: hsl(var(--background)); }
 @media (max-width: 1023px) {
   .setup-collapsed { display: none; }
   .slip-sheet .participant-artwork-stage { height: 120px; }
@@ -406,3 +410,11 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .receipt-actions button { border: 1px solid hsl(var(--border)); }
 .offers-section [data-testid="offer-status"] { flex: none; }
 .smart-form-shell .setup-body { margin-top: 0 !important; }
+
+.late-dialog { width: min(360px, calc(100vw - 32px)); margin: auto; padding: 20px; border: 1px solid hsl(var(--warning) / .5); border-radius: 14px; background: hsl(var(--card)); color: hsl(var(--foreground)); }
+.late-dialog::backdrop { background: rgb(0 0 0 / .7); }
+.late-dialog h2 { font-size: 20px; font-weight: 600; }
+.late-dialog p { margin-top: 8px; font-size: 15px; line-height: 1.45; color: hsl(var(--muted-foreground)); }
+.late-dialog > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
+.late-dialog button { min-height: 48px; font-size: 16px; }
+.late-dialog button.bg-background { border: 1px solid hsl(var(--border)); }

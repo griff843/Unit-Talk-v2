@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from '@playwright/test';
+import { chooseTrackOnly } from './form-test';
 
 const baseURL = process.env.SMART_FORM_UI_BASE_URL ?? 'http://127.0.0.1:4106';
 const outputDirectory = new URL('../../../.out/smart-form-ui/', import.meta.url);
@@ -58,14 +59,16 @@ async function fixtureReferenceData(page: Page) {
 async function enterManualMoneyline(page: Page) {
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NCAAF', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
   await page.getByLabel('Away Team', { exact: true }).fill('Temple');
   await page.getByText(/No canonical team found for.*Temple/).waitFor();
   await page.getByLabel('Home Team', { exact: true }).fill('Navy');
   await page.getByTestId('coverage-gap-manual-entry').click();
-  await page.getByRole('button', { name: /ML\s*Moneyline/ }).click();
+  await page.getByRole('button', { name: /Moneyline/ }).click();
   await page.getByTestId('manual-matchup-team-choices').getByRole('button', { name: 'Navy', exact: true }).click();
   await page.getByLabel('Odds', { exact: true }).fill('-110');
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
 }
 
 for (const scenario of [
@@ -88,9 +91,9 @@ for (const scenario of [
     });
     await enterManualMoneyline(page);
     if (scenario.requestDelivery) {
-      await page.getByRole('radio', { name: /Request Official Pick Delivery/ }).check();
+      await page.getByRole('radio', { name: /^Official pick/ }).check();
     }
-    assert.equal(await page.locator('input[name="odds"]').getAttribute('inputmode'), 'text');
+    assert.equal(await page.locator('input[name="odds"]').getAttribute('inputmode'), 'decimal');
     assert.equal(await page.locator('input[name="odds"]').inputValue(), '-110');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
     await page.screenshot({ path: screenshotPath(scenario.requestDelivery ? 'desktop-form.png' : 'mobile-form.png'), fullPage: true });
@@ -103,7 +106,7 @@ for (const scenario of [
     const metadata = submissions[0]?.metadata as Record<string, unknown>;
     assert.equal(metadata.distributionMode, scenario.requestDelivery ? 'delivery-eligible' : 'track-only');
     assert.equal(await disposition.getAttribute('data-disposition'), scenario.requestDelivery ? 'awaiting-approval' : 'track-only');
-    assert.match(await disposition.innerText(), scenario.requestDelivery ? /held for review/ : /server recorded this pick as Track Only/);
+    assert.match(await disposition.innerText(), scenario.requestDelivery ? /held for review/ : /never be posted to members/);
     await page.screenshot({ path: screenshotPath(scenario.requestDelivery ? 'approval-receipt.png' : 'track-only-receipt.png'), fullPage: true });
   });
 }
@@ -146,15 +149,17 @@ test('mobile player-prop entry keeps long names and canonical payload identity',
   await page.getByRole('button', { name: 'NCAAF', exact: true }).click();
   await page.getByLabel('Date', { exact: true }).fill('2026-10-27');
   await page.getByRole('button', { name: /TCU @ UNC/i }).click();
-  await page.getByRole('button', { name: /PROP\s*Player Prop/ }).first().click();
-  await page.getByRole('button', { name: /TCU Filter players to this team/ }).click();
-  await page.getByRole('button', { name: playerName, exact: true }).click();
+  await page.getByRole('button', { name: /Player Prop/ }).first().click();
+  await page.getByRole('button', { name: 'TCU', exact: true }).click();
   await page.getByRole('button', { name: 'Over -110', exact: true }).click();
   await page.getByRole('button', { name: '8', exact: true }).click();
+  await chooseTrackOnly(page);
+  await page.locator('.slip-peek').click();
   assert.match(await page.locator('[data-slip-label="Pick"]').innerText(), /Montgomery-Washington III/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
   await page.screenshot({ path: screenshotPath('mobile-player-prop.png'), fullPage: true });
   await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
+  await page.getByRole('button', { name: 'Save anyway' }).click();
   await page.getByTestId('delivery-disposition').waitFor();
   assert.equal(submissions.length, 1);
   const metadata = submissions[0]?.metadata as Record<string, unknown>;
@@ -203,7 +208,7 @@ test('catalog failure offers a working retry without changing authentication', a
   const requestsBeforeRetry = requests;
   allowSuccess = true;
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await page.getByRole('heading', { name: 'Build your pick.' }).waitFor();
+  await page.getByRole('heading', { name: 'New pick' }).waitFor();
   assert.ok(requests > requestsBeforeRetry, 'Retry must request the catalog again');
   assert.equal(await page.getByRole('img', { name: 'Unit Talk', exact: true }).count(), 1);
 });

@@ -261,6 +261,12 @@ export function BetSlipPanel({
   const needsLeg = Boolean(parlay) && legs.length < 2;
   const submitLabel = needsLeg ? 'Add another leg' : nextField ? `Add: ${nextField}`
     : mode === 'official' ? `Post Official ${noun}` : `Save as Track Only`;
+  function send() {
+    setSheetOpen(false);
+    // One leg can't be sent, so the button leads back to choosing the next game.
+    if (needsLeg) window.scrollTo({ top: 0 });
+    else onSubmit();
+  }
   const barPick = parlay
     ? `${legs.length} ${legs.length === 1 ? 'leg' : 'legs'}${parlay.odds === null ? '' : ` at ${formatOdds(parlay.odds)}`}`
     : selection || (values.sport ? marketLabel ?? (values.eventName ? 'Choose a market' : 'Choose a game') : 'Choose a sport to start');
@@ -368,7 +374,7 @@ export function BetSlipPanel({
           <Button
             data-testid="smart-form-submit-button"
             type="submit"
-            onClick={onSubmit}
+            onClick={send}
             disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
             data-mode={nextField || needsLeg ? 'unset' : mode}
             className="submit-button hidden lg:flex w-full"
@@ -403,7 +409,7 @@ export function BetSlipPanel({
         <Button
           data-testid="smart-form-submit-button"
           type="submit"
-          onClick={() => { setSheetOpen(false); onSubmit(); }}
+          onClick={send}
           disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
           data-mode={nextField || needsLeg ? 'unset' : mode}
           className="submit-button w-full"

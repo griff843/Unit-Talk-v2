@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
 // database or delivery is involved, and no name below is a real team.
@@ -65,7 +66,8 @@ const odds = (page: Page) => page.getByLabel('Odds', { exact: true });
 const recheck = (page: Page) => page.getByRole('button', { name: 'Re-check offers' }).click();
 async function submit(page: Page) {
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await chooseTrackOnly(page);
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 }
 
 test('a moved price leaves the ticket until the capper taps the new one, which is then saved', async ({ page }) => {

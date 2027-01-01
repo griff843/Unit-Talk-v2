@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { chooseTrackOnly, expect, test } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
 // database or delivery is involved, and no name below is a real team.
@@ -56,14 +57,17 @@ async function openSpread(page: Page) {
 const price = (page: Page, team: string) => page.getByRole('button', { name: new RegExp(`^${team} Fanatics`) });
 const limitLine = (page: Page) => page.getByLabel('Worst number', { exact: true });
 const limitOdds = (page: Page) => page.getByLabel('Worst price', { exact: true });
+const openLimit = (page: Page) => page.getByText('Good down to (optional)').click();
 async function submit(page: Page) {
   await page.getByRole('button', { name: '8', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await chooseTrackOnly(page);
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
 }
 
 test('a limit is saved with the pick and shown on the receipt', async ({ page }) => {
   const submitted = await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('-4.5');
   await limitOdds(page).pressSequentially('-115');
   await submit(page);
@@ -83,6 +87,7 @@ test('a pick without a limit is saved without one', async ({ page }) => {
 test('a limit better than the pick blocks the submission and says why', async ({ page }) => {
   const submitted = await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('4.5');
   await submit(page);
   await expect(page.getByText(/This line is better than your pick/)).toBeVisible();
@@ -92,6 +97,7 @@ test('a limit better than the pick blocks the submission and says why', async ({
 test('choosing the other team clears the limit', async ({ page }) => {
   await openSpread(page);
   await price(page, 'Fixture Away').click();
+  await openLimit(page);
   await limitLine(page).pressSequentially('-4.5');
   await limitOdds(page).pressSequentially('-115');
   await price(page, 'Fixture Home').click();

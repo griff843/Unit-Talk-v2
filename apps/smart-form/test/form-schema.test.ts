@@ -32,6 +32,7 @@ function validProp(overrides: Record<string, unknown> = {}) {
     capperConviction: 8,
     capper: 'griff843',
     gameDate: '2026-03-22',
+    trackOnly: true,
     ...overrides,
   };
 }
@@ -49,6 +50,7 @@ function validMoneyline(overrides: Record<string, unknown> = {}) {
     capperConviction: 8,
     capper: 'griff843',
     gameDate: '2026-03-22',
+    trackOnly: true,
     ...overrides,
   };
 }
@@ -92,6 +94,7 @@ describe('valid submissions parse successfully', () => {
         capperConviction: 8,
         capper: 'griff843',
         gameDate: '2026-03-22',
+        trackOnly: true,
       }),
     );
   });
@@ -110,6 +113,7 @@ describe('valid submissions parse successfully', () => {
         capperConviction: 8,
         capper: 'griff843',
         gameDate: '2026-03-22',
+        trackOnly: true,
       }),
     );
   });
@@ -129,6 +133,7 @@ describe('valid submissions parse successfully', () => {
         capperConviction: 8,
         capper: 'griff843',
         gameDate: '2026-03-22',
+        trackOnly: true,
       }),
     );
   });
@@ -147,6 +152,7 @@ describe('valid submissions parse successfully', () => {
         capperConviction: 8,
         capper: 'griff843',
         gameDate: '2026-03-22',
+        trackOnly: true,
       }),
     );
   });
@@ -434,6 +440,7 @@ describe('spread conditional fields', () => {
       capperConviction: 8,
       capper: 'griff843',
       gameDate: '2026-03-22',
+      trackOnly: true,
       ...overrides,
     };
   }
@@ -480,6 +487,7 @@ describe('total conditional fields', () => {
       capperConviction: 8,
       capper: 'griff843',
       gameDate: '2026-03-22',
+      trackOnly: true,
       ...overrides,
     };
   }
@@ -524,6 +532,7 @@ describe('team-total conditional fields', () => {
       capperConviction: 8,
       capper: 'griff843',
       gameDate: '2026-03-22',
+      trackOnly: true,
       ...overrides,
     };
   }
@@ -712,4 +721,14 @@ test('a double-double is taken only at 0.5, where over is yes and under is no', 
     betFormSchema.safeParse({ ...validProp(), statType: 'Double-Double', line }).success;
   assert.equal(at(0.5), true);
   assert.equal(at(1.5), false);
+});
+
+describe('Official pick or Track Only', () => {
+  test('a pick with neither chosen is refused, never assumed', () => {
+    assert.deepEqual(errorFields(validProp({ trackOnly: undefined })), ['trackOnly']);
+  });
+  test('both choices are accepted', () => {
+    assert.ok(passes(validProp({ trackOnly: false })));
+    assert.ok(passes(validProp({ trackOnly: true })));
+  });
 });
