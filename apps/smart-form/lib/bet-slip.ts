@@ -18,7 +18,7 @@ import {
 } from '@unit-talk/contracts/ticket';
 import type { SubmitPickPayload } from './api-client';
 import { resolveBreakdown } from './breakdown';
-import { legSchema, type BetFormValues } from './form-schema';
+import { betFormSchema, type BetFormValues } from './form-schema';
 import { buildSelectionString, distributionModeFor } from './form-utils';
 import { getMarketTypeLabel, type MarketTypeId } from './market-types';
 
@@ -122,7 +122,7 @@ function labelFor(path: PropertyKey | undefined): string {
  * Empty means the leg is complete enough to enter the slip.
  */
 export function describeIncompleteLeg(values: Partial<BetFormValues>): readonly string[] {
-  const parsed = legSchema.safeParse(values);
+  const parsed = betFormSchema.safeParse(values);
   if (parsed.success) return [];
   return [...new Set(parsed.error.issues.map((issue) => labelFor(issue.path[0])))];
 }
@@ -154,7 +154,7 @@ export function addLeg(
     };
   }
 
-  const parsed = legSchema.safeParse(values);
+  const parsed = betFormSchema.safeParse(values);
   if (!parsed.success) {
     const fields = describeIncompleteLeg(values);
     return {

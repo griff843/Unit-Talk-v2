@@ -16,13 +16,10 @@ const errors = (values: Record<string, unknown>) => {
 const payload = (values: Record<string, unknown>) =>
   buildSubmissionPayload(betFormSchema.parse({ ...base, ...values }) as BetFormValues);
 
-test('an official pick needs a breakdown from 3 units, and no other pick does', () => {
-  assert.deepEqual(errors({}), ['breakdownWhy']);
-  assert.deepEqual(errors({ units: 5, breakdownWhy: '   ' }), ['breakdownWhy']);
-  assert.deepEqual(errors({ breakdownWhy: 'Too short.' }), ['breakdownWhy']);
-  assert.deepEqual(errors({ breakdownWhy: WHY }), []);
-  assert.deepEqual(errors({ units: 2.5 }), []);
-  assert.deepEqual(errors({ units: 5, trackOnly: true }), []);
+test('no pick needs a breakdown, whatever its size', () => {
+  for (const values of [{}, { units: 5 }, { breakdownWhy: '   ' }, { breakdownWhy: 'Short.' }, { breakdownWhy: WHY }, { units: 5, trackOnly: true }])
+    assert.deepEqual(errors(values), []);
+  assert.equal('breakdown' in (payload({ units: 5 }).metadata ?? {}), false);
 });
 
 test('the breakdown is saved trimmed, and a blank one is not saved', () => {
@@ -31,11 +28,13 @@ test('the breakdown is saved trimmed, and a blank one is not saved', () => {
   assert.equal('breakdown' in (payload({ units: 1, breakdownRisk: 'He sits.' }).metadata ?? {}), false);
 });
 
-test('a parlay carries one breakdown for the ticket, and its legs are never asked for one', () => {
+test('a parlay carries one breakdown for the ticket, and its legs carry none', () => {
   const values = { ...base, breakdownWhy: undefined } as unknown as BetFormValues;
   const added = addLeg([], values, (leg) => buildSubmissionPayload(leg), () => 'leg-1');
   assert.equal(added.ok, true);
   const ticket = buildParlayPayload([...added.legs, ...added.legs], { units: 3, trackOnly: false, sportsbookOdds: 264, breakdownWhy: WHY });
   assert.deepEqual(ticket.metadata?.breakdown, { why: WHY });
+  const without = buildParlayPayload([...added.legs, ...added.legs], { units: 5, trackOnly: false, sportsbookOdds: 264 });
+  assert.equal('breakdown' in (without.metadata ?? {}), false);
   assert.equal(ticket.legs?.some((leg) => 'breakdown' in (leg.metadata ?? {})), false);
 });

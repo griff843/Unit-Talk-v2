@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { breakdownProblem } from './breakdown';
 import { goodDownToProblem } from './good-down-to';
 import {
   BREAKDOWN_RISK_MAX,
@@ -58,8 +57,7 @@ function blankToUndefined(value: unknown): unknown {
   return value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value;
 }
 
-/** One leg of a parlay. The breakdown is for the whole ticket, so a leg is never asked for one. */
-export const legSchema = z
+export const betFormSchema = z
   .object({
     sport: z.string().min(1, 'Sport is required'),
     marketType: z.enum(MARKET_TYPE_IDS, { required_error: 'Market type is required' }),
@@ -183,10 +181,5 @@ export const legSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: limitProblem.message, path: [limitProblem.field] });
     }
   });
-
-export const betFormSchema = legSchema.superRefine((data, ctx) => {
-  const message = breakdownProblem(data);
-  if (message) ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ['breakdownWhy'] });
-});
 
 export type BetFormValues = z.infer<typeof betFormSchema>;

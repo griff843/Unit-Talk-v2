@@ -1,9 +1,6 @@
 import {
   BREAKDOWN_RISK_MAX,
-  BREAKDOWN_UNITS,
   BREAKDOWN_WHY_MAX,
-  BREAKDOWN_WHY_MIN,
-  isHumanCapperDeliveryAuthorized,
   readPickBreakdown,
   type SubmissionPayload,
 } from '@unit-talk/contracts';
@@ -11,20 +8,10 @@ import { ApiError } from './errors.js';
 
 /**
  * Checks a pick's breakdown before anything is saved, and returns the submission with only the
- * breakdown's own trimmed text in it. An official pick of BREAKDOWN_UNITS or more is refused
- * without one. A Track Only pick is never posted, so it never needs one.
+ * breakdown's own trimmed text in it. A pick without one is always accepted.
  */
 export function withCheckedBreakdown(payload: SubmissionPayload): SubmissionPayload {
   const breakdown = readPickBreakdown(payload.metadata);
-  const required =
-    isHumanCapperDeliveryAuthorized(payload.metadata) && (payload.stakeUnits ?? 0) >= BREAKDOWN_UNITS;
-  if (required && (breakdown?.why.length ?? 0) < BREAKDOWN_WHY_MIN) {
-    throw new ApiError(
-      422,
-      'BREAKDOWN_REQUIRED',
-      `An official pick of ${BREAKDOWN_UNITS} units or more needs a breakdown: say why you like it, in at least ${BREAKDOWN_WHY_MIN} characters. If the form has no box for it, reload the page.`,
-    );
-  }
   if (breakdown && (breakdown.why.length > BREAKDOWN_WHY_MAX || (breakdown.risk?.length ?? 0) > BREAKDOWN_RISK_MAX)) {
     throw new ApiError(
       422,

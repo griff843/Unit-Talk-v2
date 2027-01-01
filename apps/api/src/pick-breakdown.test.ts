@@ -17,11 +17,16 @@ const official = {
   }),
 };
 
-test('only an official pick of 3 units or more is refused without a breakdown', () => {
-  assert.throws(() => withCheckedBreakdown(pick(3, official)), { code: 'BREAKDOWN_REQUIRED' });
-  for (const allowed of [pick(2.5, official), pick(5, { distributionMode: 'track-only' }), pick(5, {})]) {
+test('a pick of any size is accepted without a breakdown, and unchanged', () => {
+  for (const allowed of [pick(3, official), pick(5, official), pick(5, { distributionMode: 'track-only' }), pick(5, {})]) {
     assert.equal(withCheckedBreakdown(allowed), allowed);
   }
+});
+
+test('a short breakdown is kept, and one too long to post is refused', () => {
+  const given = (why: string) => withCheckedBreakdown(pick(3, { ...official, breakdown: { why } }));
+  assert.deepEqual(given('Too short.').metadata?.['breakdown'], { why: 'Too short.' });
+  assert.throws(() => given('x'.repeat(601)), { code: 'BREAKDOWN_TOO_LONG' });
 });
 
 test('only the trimmed words are kept', () => {

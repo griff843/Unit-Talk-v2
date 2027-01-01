@@ -62,7 +62,6 @@ import {
   type SmartFormIdentityMode,
 } from '@/lib/form-utils';
 import { BEST_BET_UNITS, BREAKDOWN_RISK_MAX, BREAKDOWN_WHY_MAX } from '@unit-talk/contracts/submission';
-import { breakdownProblem, needsBreakdown } from '@/lib/breakdown';
 import {
   betFormSchema,
   clampUnits,
@@ -2756,12 +2755,6 @@ export function BetForm({
       form.setError('trackOnly', { type: 'required', message: 'Choose Official pick or Track Only' });
       return;
     }
-    const missingBreakdown = breakdownProblem(form.getValues());
-    if (missingBreakdown) {
-      onInvalid({ breakdownWhy: { type: 'required', message: missingBreakdown } });
-      form.setError('breakdownWhy', { type: 'required', message: missingBreakdown });
-      return;
-    }
     const lateNotice = describeStartedLegs();
     if (lateNotice && !lateConfirmed) {
       setLateConfirm({ notice: lateNotice, official: !form.getValues('trackOnly'), send: () => void submitParlay(true) });
@@ -5267,9 +5260,9 @@ export function BetForm({
 
                   <details
                     className="limit-field breakdown-field md:col-span-2"
-                    open={needsBreakdown(watchedValues) || Boolean(form.formState.errors.breakdownWhy || form.formState.errors.breakdownRisk) || undefined}
+                    open={Boolean(form.formState.errors.breakdownWhy || form.formState.errors.breakdownRisk) || undefined}
                   >
-                    <summary>Breakdown{needsBreakdown(watchedValues) ? '' : ' (optional)'}</summary>
+                    <summary>Breakdown (optional)</summary>
                     <p className="text-xs leading-relaxed text-muted-foreground">
                       {watchedValues.trackOnly ? 'Saved with your pick. Track Only is never posted.'
                         : `Members read this under the pick card.${watchedValues.units >= BEST_BET_UNITS ? ` At ${BEST_BET_UNITS}u and up it is posted as a Best Bet.` : ''}`}
