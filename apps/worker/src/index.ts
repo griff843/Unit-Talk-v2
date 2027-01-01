@@ -98,7 +98,7 @@ function shutdown(code: number, liveness: WorkerLivenessMonitor | null): Promise
 }
 
 if (runtime.autorun) {
-  // WORK-2026121553: cards only ever follow a real Discord post.
+  // WORK-2026121553: cards are only drawn for a real Discord post.
   const pickCards =
     pickCardsEnabled(loadEnvironment()) &&
     runtime.adapterKind === 'discord' &&
@@ -112,8 +112,8 @@ if (runtime.autorun) {
     staleClaimMs: runtime.staleClaimMs,
   });
   assertLoopWatchdogCoversCycle(process.env, loopWatchdogMs, {
-    // One card per cycle at most, so its time is added once.
-    pollIntervalMs: runtime.pollIntervalMs + (pickCards?.PICK_CARD_CYCLE_MS ?? 0),
+    // A card is drawn inside the delivery, so the delivery watchdog covers it.
+    pollIntervalMs: runtime.pollIntervalMs,
     targetCount: runtime.distributionTargets.length,
     deliveryWatchdogMs: runtime.watchdogMs,
   });
@@ -146,20 +146,16 @@ if (runtime.autorun) {
     }),
   );
 
+  const drawCard = pickCards?.createPickCardDrawer({ repositories: runtime.repositories });
+  if (drawCard) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
+
   const deliveryAdapter = runtime.simulationMode
     ? createSimulationDeliveryAdapter()
     : createDeliveryAdapter({
         kind: runtime.adapterKind,
         dryRun: runtime.dryRun,
+        drawCard,
       });
-
-  const botToken = pickCards
-    ? (loadEnvironment().DISCORD_BOT_TOKEN ?? process.env['DISCORD_BOT_TOKEN'])
-    : undefined;
-  const afterSent = pickCards && botToken
-    ? pickCards.createPickCardStep({ repositories: runtime.repositories, botToken })
-    : undefined;
-  if (afterSent) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
 
   // WORK-2026122995: results and updates on published picks. Every notice also waits on its switches.
   const noticeToken = loadEnvironment().DISCORD_BOT_TOKEN ?? process.env['DISCORD_BOT_TOKEN'];
@@ -239,7 +235,6 @@ if (runtime.autorun) {
     watchdogMs: runtime.watchdogMs,
     workerHeartbeatIntervalMs: runtime.workerHeartbeatIntervalMs,
     persistenceMode: runtime.persistenceMode,
-    afterSent,
       });
     })
     .then((cycles) => {

@@ -1,4 +1,4 @@
-import { marketLabel } from '@unit-talk/domain';
+import { betMarketLabel } from '@unit-talk/domain';
 import {
   memberTextPages,
   createMemberEmbed,
@@ -112,7 +112,7 @@ function formatSettlementLine(
     settlement.result,
     pick && { ...pick, odds: readSettledOdds(settlement.payload, pick.odds) },
   );
-  const market = pick ? resultMarket(pick) : '';
+  const market = pick ? betMarketLabel(pick.market, pick.selection) : '';
 
   return [
     mark,
@@ -123,24 +123,6 @@ function formatSettlementLine(
   ]
     .filter(Boolean)
     .join(' ');
-}
-
-/**
- * A capper's prop names its stat in the selection. A generated one can be only a side, or
- * `Aaron Judge Over 0.5`, so its stat has to come from the market.
- */
-function resultMarket(pick: QueriedPick): string {
-  const label = marketLabel(pick.market);
-  if (label !== 'player prop') return label;
-  const stat = pick.market
-    .trim()
-    .toLowerCase()
-    .replace(/^player[._-]/u, '')
-    .replace(/(-all-game)?[._-]ou$/u, '')
-    .replace(/[._-]+/gu, ' ');
-  const selection = pick.selection.toLowerCase();
-  const generated = /\b(over|under)\b|^[ou]?[\s\d.]*$/u.test(selection);
-  return generated && !selection.includes(stat) ? stat : '';
 }
 
 function resultLabel(result: string | null | undefined) {

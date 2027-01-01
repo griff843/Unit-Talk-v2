@@ -5,8 +5,9 @@
 -- personal_notices  one private message to one member about one saved fact, and how that went
 --
 -- It only reads pick_notice_facts and pick_notices. Nothing here runs inside a settlement, and a
--- private message is made only after the same fact was sent in the pick's own channel, so a member
--- is never told privately what the channel was not told.
+-- alert about an open pick is made only after the same fact was sent in the pick's own channel, so a
+-- member is never told privately what the channel was not told. A result waits for the channel's turn
+-- to end, however it ended: the bet is over, and results are free for everyone.
 --
 -- FAIL-CLOSED-PRECONDITION: public.pick_follows, public.personal_notices
 DO $$
@@ -115,13 +116,15 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'claim_personal_notice needs a worker and a lease of at least 60 seconds';
   END IF;
 
-  -- Only what the channel was told after the member tapped. Older than a day is history, not an alert.
+  -- Only what happened in the channel after the member tapped. A result also goes out when Discord
+  -- refused or may have lost the channel's copy, such as a mark on a pick that was deleted. Older than a day is history, not an alert.
   INSERT INTO public.personal_notices (fact_id, discord_id, pick_id)
   SELECT f.id, w.discord_id, w.pick_id
   FROM public.pick_notices n
   JOIN public.pick_notice_facts f ON f.id = n.fact_id
   JOIN public.pick_follows w ON w.pick_id = f.pick_id AND w.stopped_at IS NULL AND n.changed_at > w.followed_at
-  WHERE n.status = 'sent' AND f.recorded_at > now() - interval '1 day'
+  WHERE (n.status = 'sent' OR (n.status IN ('refused', 'unresolved') AND f.kind IN ('result', 'correction')))
+    AND f.recorded_at > now() - interval '1 day'
   ORDER BY f.id, w.followed_at
   ON CONFLICT (fact_id, discord_id) DO NOTHING;
 

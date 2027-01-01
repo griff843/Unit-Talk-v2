@@ -8,6 +8,7 @@ import {
   DISCORD_MEDIA_HOST_ALLOWLIST,
 } from './discord-presentation.js';
 import { buildRecapEmbedData } from './recap-embed.js';
+import { buildResultReply, type ResultReplyInput } from './result-reply.js';
 
 // WORK-2026110302: the embed host guard. Every builder goes through it.
 
@@ -190,5 +191,43 @@ test('a parlay lists every leg under one price and one stake', () => {
     }
     assert.equal(embed.fields.find((field) => field.name === 'Odds')?.value, '+377');
     assert.equal(embed.fields.some((field) => field.name === 'Market'), false);
+  }
+});
+
+const reply = (input: Partial<ResultReplyInput>) =>
+  buildResultReply({ market: 'moneyline', selection: 'Thunder', result: 'win', profitLossUnits: 3.2, ...input });
+
+test('a result reply says the result, the units and the bet in one line', () => {
+  const cases: [Partial<ResultReplyInput>, string][] = [
+    [{}, '✅ **WIN** +3.2 units · Thunder moneyline'],
+    [{ selection: 'Yankees ML' }, '✅ **WIN** +3.2 units · Yankees ML'],
+    [{ market: 'spread', selection: 'Rockets -5.5', result: 'loss', profitLossUnits: -4 }, '❌ **LOSS** -4 units · Rockets -5.5'],
+    [{ market: 'game_total_ou', selection: 'O 208.5', result: 'loss', profitLossUnits: -1 }, '❌ **LOSS** -1 unit · O 208.5 game total'],
+    [{ market: 'rushing_yards-all-game-ou', selection: 'Justice Hill Rushing Yards O 35.5', profitLossUnits: 400 / 140 }, '✅ **WIN** +2.86 units · Justice Hill Rushing Yards O 35.5'],
+    [{ market: 'points-all-game-ou', selection: 'Over 24.5' }, '✅ **WIN** +3.2 units · Over 24.5 points'],
+    [{ result: 'push', profitLossUnits: 0 }, '➖ **PUSH** 0 units · Thunder moneyline'],
+    [{ result: 'void', profitLossUnits: -0 }, '⚪ **VOID** 0 units · Thunder moneyline'],
+    [{ result: 'loss', profitLossUnits: -4, correction: { was: 'win' } }, '✏️ **CORRECTION** Posted as WIN, now ❌ **LOSS** -4 units · Thunder moneyline'],
+    [{ correction: { was: null } }, '✏️ **CORRECTION** Now ✅ **WIN** +3.2 units · Thunder moneyline'],
+  ];
+  for (const [input, text] of cases) assert.equal(reply(input), text);
+});
+
+test('a parlay result adds one small line for each leg and always fits a message', () => {
+  const legs = [
+    { selection: 'Celtics -4.5', outcome: 'win' },
+    { selection: 'Lakers ML', outcome: 'push' },
+    { selection: 'O 220.5', outcome: 'loss' },
+    { selection: 'Heat +3', outcome: 'pending' },
+    { selection: 'Bulls +9' },
+  ];
+  assert.equal(
+    reply({ market: 'parlay', selection: 'Parlay', result: 'loss', profitLossUnits: -1, legs }),
+    '❌ **LOSS** -1 unit · 5-leg parlay\n-# ✅ Celtics -4.5\n-# ➖ Lakers ML (push)\n-# ❌ O 220.5\n-# ▫️ Heat +3 (not needed)\n-# ▫️ Bulls +9',
+  );
+  for (const count of [2, 10, 20]) {
+    const long = reply({ legs: Array.from({ length: count }, () => ({ selection: 'x'.repeat(900), outcome: 'pending' })) });
+    assert.ok(long.length <= 2000, `${count}: ${long.length}`);
+    assert.equal(long.split('\n').length, count + 1);
   }
 });

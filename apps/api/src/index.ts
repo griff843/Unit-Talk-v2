@@ -8,7 +8,7 @@ import { runTeamLogoEnrichmentPass } from './team-logo-enrichment-service.js';
 import { runSystemPickScan, loadSystemPickScannerConfig } from './system-pick-scanner.js';
 import { runMarketUniverseMaterializer } from './market-universe-materializer.js';
 import { runPickAvailabilityUpdates } from './pick-availability-updates.js';
-import { runPickLineUpdates } from './pick-line-updates.js';
+import { newPickLineMemory, runPickLineUpdates } from './pick-line-updates.js';
 import { runLineMovementDetection, DatabaseLineMovementRepository } from './line-movement-detector.js';
 import { runBoardScan } from './board-scan-service.js';
 import { runCandidateScoring } from './candidate-scoring-service.js';
@@ -169,12 +169,14 @@ server.listen(port, () => {
       return { started: false, reason: 'pick notice repository unavailable' };
     }
     let running = false;
+    const memory = newPickLineMemory();
     pickLineUpdatesTimer = setInterval(() => {
       if (running) return;
       running = true;
       runPickLineUpdates(runtime.repositories, {
         logger: console,
-        goodDownTo: environment.UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED === 'true',
+        memory,
+        hedges: environment.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED === 'true',
       })
         .catch((error: unknown) => {
           console.error(JSON.stringify({

@@ -415,6 +415,29 @@ test('nothing is private before the channel has it, and a silent test stays sile
   assert.deepEqual(posts.map((post) => post.channel), [CHANNEL, dm(ANA)], 'the channel comes first');
 });
 
+test('a follower still gets a result the channel could not show, but never such an open-pick alert', { skip }, async () => {
+  for (const [status, outcome] of [[404, 'refused'], [500, 'unresolved']] as const) {
+    const id = await pick();
+    await follow(ANA, id);
+    posts = [];
+    answer = () => ({ status });
+    await update(id, `a-${status}`);
+    await drain();
+    answer = () => ({ status: 200 });
+    await whisper();
+    assert.deepEqual(heard(ANA), [], `${outcome} update`);
+    await settle(id, 'win');
+    await whisper();
+    assert.deepEqual(heard(ANA), [], 'the channel has its turn first');
+    answer = () => ({ status });
+    await drain();
+    answer = () => ({ status: 200 });
+    assert.equal(await sql(`select string_agg(n.status, ',' order by n.id) from pick_notices n join pick_notice_facts f on f.id=n.fact_id where f.pick_id='${id}'`), `${outcome},${outcome}`);
+    await whisper(); await whisper();
+    assert.deepEqual(heard(ANA), ['Win · Over 220.5'], outcome);
+  }
+});
+
 test('its own switch and the channel switches both stop private messages', { skip }, async () => {
   const id = await pick();
   await follow(ANA, id);

@@ -21,7 +21,7 @@ import { readRuntimeVersionInfoFromProcessEnv } from '../../../../apps/api/src/r
 import { signCapperToken } from '../../../../apps/api/src/auth.js';
 import { createApiServer } from '../../../../apps/api/src/server.js';
 import { createDiscordDeliveryAdapter } from '../../../../apps/worker/src/delivery-adapters.js';
-import { createPickCardStep } from '../../../../apps/worker/src/pick-card.js';
+import { createPickCardDrawer } from '../../../../apps/worker/src/pick-card.js';
 import { runWorkerCycles } from '../../../../apps/worker/src/runner.js';
 import { resolveTargetRegistry, V1_REFERENCE_DATA } from '../../../../packages/contracts/src/index.js';
 import {
@@ -179,9 +179,9 @@ async function follow(market: string, pick: Record<string, unknown>, metadata: R
       const file = await readFile('packages/presentation-cards/assets/fixtures/nba-1628369.png');
       return new Response(new Uint8Array(file), { headers: { 'content-type': 'image/png' } });
     }
-    if (init.method === 'POST') return Response.json({ id: '9001' });
-    if (init.method === 'PATCH') {
-      const json = JSON.parse(String((init.body as FormData).get('payload_json'))) as {
+    if (init.method === 'POST') {
+      if (!(init.body instanceof FormData)) return Response.json({ id: '9001' });
+      const json = JSON.parse(String(init.body.get('payload_json'))) as {
         attachments: { description: string }[];
       };
       alt.push(json.attachments[0]!.description);
@@ -190,10 +190,8 @@ async function follow(market: string, pick: Record<string, unknown>, metadata: R
     return Response.json({ id: CHANNEL, guild_id: GUILD, type: 11, thread_metadata: { archived: false, locked: true } });
   }) as typeof fetch;
   const seen: unknown[] = [];
-  const step = createPickCardStep({
+  const draw = createPickCardDrawer({
     repositories,
-    botToken: 'made-up',
-    fetchImpl,
     photoFetchImpl: fetchImpl,
     cacheDir: await mkdtemp(join(tmpdir(), 'pick-card-proof-')),
     log: (line) => void logs.push(line),
@@ -203,14 +201,19 @@ async function follow(market: string, pick: Record<string, unknown>, metadata: R
     workerId: 'proof',
     targets: ['discord:official-picks'],
     targetRegistry: resolveTargetRegistry({ UNIT_TALK_ENABLED_TARGETS: 'official-picks' }),
-    deliver: createDiscordDeliveryAdapter({ dryRun: false, botToken: 'made-up', targetMap: {}, fetchImpl }),
+    deliver: createDiscordDeliveryAdapter({
+      dryRun: false,
+      botToken: 'made-up',
+      targetMap: {},
+      fetchImpl,
+      drawCard: async (outbox) => {
+        const payload = outbox.payload as { metadata: Record<string, unknown> };
+        seen.push(payload.metadata['participantResolution']);
+        return draw(outbox);
+      },
+    }),
     maxCycles: 1,
     persistenceMode: 'in_memory',
-    afterSent: async (result) => {
-      const payload = result.outbox.payload as { metadata: Record<string, unknown> };
-      seen.push(payload.metadata['participantResolution']);
-      await step(result);
-    },
   });
   assert.equal(cycle?.results[0]?.status, 'sent');
   assert.deepEqual(seen, [participantResolution], 'the checked ids reach the card step unchanged');

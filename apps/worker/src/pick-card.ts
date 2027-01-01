@@ -1,10 +1,11 @@
 /**
- * WORK-2026121553: adds the approved pick card to an official pick that has just
- * been posted.
+ * WORK-2026121553: draws the approved pick card for an official pick that is about
+ * to be posted.
  *
- * The text post and its receipt are finished before anything here starts, so a
- * card that is slow, broken or refused can never block, delay or repeat a pick.
- * One try, no retry: a failure is logged and the post stays text only.
+ * The delivery adapter posts the pick once, with this picture in it, so the post is
+ * never edited and Discord never marks it "(edited)". Nothing here posts anything.
+ * A card that is slow or broken holds a pick for `makeMs` at most: the reason is
+ * logged and the pick goes out as text.
  *
  * The card package (and its image library) loads inside the step, on the first
  * card. Only its types are imported here, so a worker with cards off never loads it.
@@ -19,12 +20,10 @@ import type {
 } from '@unit-talk/presentation-cards';
 import type { OutboxRecord, RepositoryBundle } from '@unit-talk/db';
 import { finiteMetric, knownText } from '@unit-talk/domain';
-import type { WorkerProcessSuccessResult } from './distribution-worker.js';
 
 export type Cards = typeof import('@unit-talk/presentation-cards');
 
 const TARGET = 'discord:official-picks';
-const KILL_SWITCH_TARGET = 'official-picks';
 const RIGHTS = 'owner-accepted';
 export const MAX_PNG_BYTES = 800 * 1024;
 /** NBA's grey stand-in for a player without a photo, by the file as downloaded. */
@@ -32,23 +31,14 @@ export const STAND_IN_PHOTOS: readonly string[] = [
   'e366885fc4212e3a4100f49ed48ad866fd05b32e2d25898c2c24205e789e2632',
 ];
 export const PICK_CARD_LIMITS = {
-  /** Loading the package, reading the teams, the photo and the drawing, together. */
+  /** Loading the package, reading the teams, the photo and the drawing, together. The longest a pick waits. */
   makeMs: 5000,
   drawMs: 2000,
   photoMs: 1500,
-  /** The stop check and the edit, together. */
-  editMs: 5000,
-  /** Image work still running this long after the start turns cards off until a restart. */
-  hangMs: 30_000,
 } as const;
-/** The longest this step can hold a cycle, for the loop watchdog's startup check. */
-export const PICK_CARD_CYCLE_MS = 40_000;
 
 export interface PickCardOptions {
-  repositories: Pick<RepositoryBundle, 'participants' | 'referenceData' | 'killSwitch'>;
-  botToken: string;
-  apiBaseUrl?: string;
-  fetchImpl?: typeof fetch;
+  repositories: Pick<RepositoryBundle, 'participants' | 'referenceData'>;
   photoFetchImpl?: typeof fetch;
   loadCards?: () => Promise<Cards>;
   cacheDir?: string;
@@ -61,7 +51,7 @@ const isRecord = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const record = (value: unknown): Json => (isRecord(value) ? value : {});
 
-/** A reason to leave the post as text. Its message is a fixed code and is safe to log. */
+/** A reason to post the pick as text. Its message is a fixed code and is safe to log. */
 export class NoCard extends Error {}
 
 // ---------------------------------------------------------------------------
@@ -350,25 +340,6 @@ async function within<T>(work: Promise<T>, ms: number): Promise<{ value: T } | '
   }
 }
 
-/** The message and channel to edit, or null when this post must not get a card. */
-function editTarget(result: WorkerProcessSuccessResult): { channel: string; message: string } | null {
-  const receipt = record(result.receipt),
-    sent = record(receipt['payload']);
-  const channel = knownText(receipt['channel']),
-    message = knownText(receipt['external_id']);
-  return result.target === TARGET &&
-    result.outbox?.target === TARGET &&
-    receipt['receipt_type'] === 'discord.message' &&
-    sent['dryRun'] === false &&
-    sent['recoveredFromDispatchLedger'] !== true &&
-    channel &&
-    /^\d+$/u.test(channel) &&
-    message &&
-    /^\d+$/u.test(message)
-    ? { channel, message }
-    : null;
-}
-
 /** Draws with the same code for real picks, the preview and the image check. */
 export async function drawPickCard(
   cards: Cards,
@@ -409,26 +380,32 @@ export async function loadCardPackage(): Promise<Cards> {
   return cards;
 }
 
-export function createPickCardStep(
+/** What the delivery adapter puts in the post. */
+export type PickCardPicture = Pick<RenderResult, 'png' | 'altText'>;
+
+/** Never throws. Null means: post the pick as text. */
+export function createPickCardDrawer(
   options: PickCardOptions,
-): (result: WorkerProcessSuccessResult) => Promise<void> {
+): (outbox: OutboxRecord) => Promise<PickCardPicture | null> {
   const limits = { ...PICK_CARD_LIMITS, ...options.limits };
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const apiBaseUrl = options.apiBaseUrl ?? 'https://discord.com/api/v10';
   const cacheDir = options.cacheDir ?? join(tmpdir(), 'unit-talk-player-photos');
   const loadCards = options.loadCards ?? loadCardPackage;
   let off = false;
+  /** Image work that is still running, also after its pick went out as text. */
+  const images = new Set<Promise<void>>();
   const log = (event: string, outboxId: string, fields: Record<string, unknown> = {}): void => {
     try {
       const line = { event, outboxId, ...fields };
       if (options.log) options.log(line);
       else console.log(JSON.stringify(line));
     } catch {
-      /* A failed log line must not stop the cycle. */
+      /* A failed log line must not stop the pick. */
     }
   };
 
   async function make(outbox: OutboxRecord): Promise<RenderResult> {
+    // A small container draws one picture at a time.
+    if (images.size > 0) throw new NoCard('still-drawing');
     const facts = readPickFacts(outbox);
     const start = performance.now();
     const left = (): number => limits.makeMs - (performance.now() - start);
@@ -436,7 +413,6 @@ export function createPickCardStep(
     const inTime = (): void => {
       if (stopped || left() <= 0) throw new NoCard('too-slow');
     };
-    const images = new Set<Promise<void>>();
     const track = (work: Promise<unknown>): void => {
       const settled: Promise<void> = work
         .then(
@@ -496,96 +472,34 @@ export function createPickCardStep(
       return card;
     };
 
-    let outcome: { value: RenderResult } | 'late' | { error: unknown };
+    let outcome: { value: RenderResult } | 'late';
     try {
       outcome = await within(run(), left());
-    } catch (error) {
-      outcome = { error };
-    }
-    stopped = true;
-    // Nothing else is claimed until image work that has started has really finished.
-    while (images.size > 0) {
-      const waited = await within(Promise.all(images), limits.hangMs - (performance.now() - start));
-      if (waited === 'late') {
-        off = true;
-        throw new NoCard('drawing-stuck-cards-off-until-restart');
-      }
+    } finally {
+      // The pick is posted now, so work that is still waiting must not start anything.
+      stopped = true;
     }
     if (outcome === 'late') throw new NoCard('too-slow');
-    if ('error' in outcome) throw outcome.error;
     if (outcome.value.png.length > MAX_PNG_BYTES) throw new NoCard('image-too-large');
     return outcome.value;
   }
 
-  async function edit(to: { channel: string; message: string }, card: RenderResult): Promise<void> {
+  return async (outbox) => {
+    if (off || outbox.target !== TARGET) return null;
     const start = performance.now();
-    const left = (): number => limits.editMs - (performance.now() - start);
-    const { killSwitch } = options.repositories;
-    if (!killSwitch) throw new NoCard('stop-check-missing');
-    let killed: { value: boolean } | 'late';
     try {
-      killed = await within(
-        (async () => killSwitch.isKilled(KILL_SWITCH_TARGET))(),
-        left(),
-      );
-    } catch {
-      throw new NoCard('stop-check-failed');
-    }
-    if (killed === 'late' || left() <= 0) throw new NoCard('stop-check-too-slow');
-    if (killed.value !== false) throw new NoCard('stop-engaged');
-    const form = new FormData();
-    // WORK-2026121705: the card replaces the text. `embeds: []` removes the
-    // text embed in the same edit, so members never see both. The post has
-    // no content and no flags, and Discord keeps whatever an edit does not mention.
-    form.append(
-      'payload_json',
-      JSON.stringify({
-        embeds: [],
-        attachments: [{ id: 0, filename: 'official-pick.png', description: card.altText }],
-        allowed_mentions: { parse: [] },
-      }),
-    );
-    form.append('files[0]', new Blob([new Uint8Array(card.png)], { type: 'image/png' }), 'official-pick.png');
-    const controller = new AbortController();
-    const request = (async (): Promise<number> => {
-      const response = await fetchImpl(`${apiBaseUrl}/channels/${to.channel}/messages/${to.message}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bot ${options.botToken}` },
-        body: form,
-        signal: controller.signal,
+      const card = await make(outbox);
+      log('worker.pick-card-drawn', outbox.id, {
+        drawnMs: Math.round(performance.now() - start),
+        bytes: card.png.length,
       });
-      void response.body?.cancel().catch(() => undefined);
-      return response.status;
-    })();
-    let status: { value: number } | 'late';
-    try {
-      status = await within(request, left());
-    } catch {
-      throw new NoCard('edit-failed');
-    }
-    if (status === 'late') {
-      controller.abort();
-      // It may still reach Discord. It is never sent a second time.
-      throw new NoCard('edit-timed-out');
-    }
-    if (status.value < 200 || status.value > 299) throw new NoCard(`edit-refused-${status.value}`);
-  }
-
-  return async (result) => {
-    const to = editTarget(result);
-    if (off || !to) return;
-    const outboxId = String(result.outbox.id);
-    const start = performance.now();
-    try {
-      const card = await make(result.outbox);
-      const drawnMs = Math.round(performance.now() - start);
-      await edit(to, card);
-      log('worker.pick-card-added', outboxId, { drawnMs, bytes: card.png.length });
+      return card;
     } catch (error) {
-      log('worker.pick-card-skipped', outboxId, {
+      log('worker.pick-card-skipped', outbox.id, {
         // Only fixed codes are logged, never an error's own text.
         reason: error instanceof NoCard ? error.message : 'unexpected-error',
       });
+      return null;
     }
   };
 }

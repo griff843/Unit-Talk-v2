@@ -8,7 +8,7 @@ Presentation source: [Discord Embed Contract](DISCORD_EMBED_CONTRACT.md). Routin
 | --- | --- | --- |
 | Worker governed human picks | Official Pick, gold | Existing outbox target resolution and kill switches |
 | Worker other admitted targets | Pick Posted, gold | Existing route gate; no new targets |
-| Grading settled result | Semantic settled embed | Existing receipt-derived result channel |
+| Grading settled result | One line of text, as a reply to the pick's own post; a correction is a new reply | Existing receipt-derived result channel |
 | API recap | Gold summary and all supplied rows, paged | Existing recap channel resolver and dry-run policy |
 | /stats, /recap, /results | Gold record/recap boards | Existing command role/API authorization |
 | /leaderboard | Gold paged board | Existing approved public-success path |

@@ -146,6 +146,9 @@ Omitting any of these on a `staging`/`production` host will cause that service t
 | `UNIT_TALK_PICK_CARDS_ENABLED` | false | true only when the variable of the same name is exactly `true` | same as `human-capper` | same as `human-capper` |
 | `UNIT_TALK_GAME_THREADS_ENABLED` | false | true only when the variable of the same name is exactly `true` and the channel id below is valid | same as `human-capper` | same as `human-capper` |
 | `UNIT_TALK_GAME_THREADS_CHANNEL_ID` | the secret of the same name if it is a valid Discord id, otherwise `0` | same | same | same |
+| `UNIT_TALK_PICK_NOTICES_ENABLED` | false | true only when the variable of the same name is exactly `true` | same as `human-capper` | same as `human-capper` |
+| `UNIT_TALK_PICK_LINE_UPDATES_ENABLED` | false | true only when the variable of the same name is exactly `true` | same as `human-capper` | same as `human-capper` |
+| `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` | false | true only when the variable of the same name is exactly `true` | same as `human-capper` | same as `human-capper` |
 
 How a mode is chosen:
 
@@ -169,6 +172,10 @@ naming the variable; unset, empty and `false` give no warning. Game threads also
 kept as the secret `UNIT_TALK_GAME_THREADS_CHANNEL_ID` and checked by the same rule as
 `DISCORD_GUILD_ID`. The deploy never prints it. `parked` turns both switches off.
 
+With pick cards on, the picture is drawn first and the pick is posted once with it. A card that isn't ready in
+5 seconds, or that Discord refuses, gives the text post instead. A posted pick is never edited, because
+Discord marks every edited message "(edited)".
+
 After every deploy, the production check reads all three settings from the worker twice, with
 `docker compose exec` and with `docker inspect`. A missing or different value fails the deploy.
 
@@ -183,6 +190,16 @@ Turning a switch on:
    line what each switch will be.
 
 Turning a switch off is the same with `false`.
+
+## Result, line and player updates on published picks
+
+`UNIT_TALK_PICK_NOTICES_ENABLED` lets the worker send updates. `UNIT_TALK_PICK_LINE_UPDATES_ENABLED`
+and `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` let the API save line and player updates. All three
+follow the steps above, and the production check reads the last two from the API.
+
+None of them posts by itself. While the `delivery_kill_switch` row `pick-updates` is missing or
+killed, saved line and player updates expire after 15 minutes and are never sent late. That one row
+opens result, line and player updates together.
 
 **Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the
 choice is made once, in the `verify` job.

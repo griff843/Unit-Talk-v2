@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { type CurrentBookOffer, type PublishedPickPosition } from './pick-line-update.js';
+import { booksMovedTogether, evaluatePickPlayable, pickPlayableText } from './pick-playable-update.js';
+
+const now = new Date('2026-12-29T22:00:00Z');
+const offer = (book: string, line: number | null, over = -110, under = -110, minutes = 1): CurrentBookOffer => ({
+  bookmakerKey: book, line, overOdds: over, underOdds: under, observedAt: new Date(now.getTime() - minutes * 60_000).toISOString() });
+const pick = (marketType: PublishedPickPosition['marketType'], side: 'over' | 'under', line: number | null, odds = -110): PublishedPickPosition => ({ marketType, side, line, odds });
+const points = { sport: 'NBA', providerMarketKey: 'points-all-game-ou' };
+const state = (position: PublishedPickPosition, offers: CurrentBookOffer[], market = points) => evaluatePickPlayable(position, offers, now, market).state;
+const two = (line: number | null, over = -110, under = -110) => [offer('draftkings', line, over, under), offer('fanduel', line, over, under)];
+
+test('price and line are judged together, not by how far the line moved', () => {
+  const over = pick('player_prop', 'over', 13.5);
+  assert.equal(state(over, two(14.5)), 'late', 'one point at the same price costs about six wins in 100');
+  assert.equal(state(over, two(14.5, 120, -145)), 'none', 'the better price pays for the point');
+  assert.equal(state(over, two(13.5, -135, 110)), 'late', 'the line never moved, but the price did');
+  assert.equal(state(over, two(13.5, -115, -105)), 'none');
+  assert.equal(state(over, two(13.5, -120, 100)), 'late', 'ten cents at -110 is the whole edge of a good capper');
+  assert.equal(state(over, two(13.5, 100, -120)), 'none', 'the same ten cents the other way is not a turn');
+  assert.equal(state(pick('moneyline', 'over', null, 110), two(null, -115, -105)), 'late');
+  assert.equal(state(pick('moneyline', 'over', null, -425), two(null, -445, 340)), 'none', 'twenty cents at -425 is nothing');
+  assert.equal(state(pick('spread', 'over', -3.5), two(-3.5, -130, 110)), 'late', 'a game line at the same number is judged by price');
+});
+
+test('a bigger move never counts for less, even far from a low line', () => {
+  const assists = { sport: 'NBA', providerMarketKey: 'assists-all-game-ou' };
+  let last = 0;
+  for (const line of [1.5, 2.5, 3.5, 4.5, 5.5, 9.5]) {
+    const update = evaluatePickPlayable(pick('player_prop', 'over', 0.5), two(line), now, assists);
+    assert.ok(update.state === 'late', `${line}`);
+    assert.ok(update.change! >= last && update.change! <= 1, `${line}`);
+    last = update.change!;
+  }
+});
+
+test('a pick is still worth betting while one book has the number', () => {
+  const over = pick('player_prop', 'over', 13.5);
+  assert.equal(state(over, [offer('draftkings', 15.5), offer('betmgm', 15.5), offer('fanduel', 13.5)]), 'none');
+  assert.equal(state(over, [offer('draftkings', 11.5), offer('betmgm', 11.5), offer('fanduel', 13.5)]), 'none', 'one book has not turned');
+  assert.equal(state(over, [offer('draftkings', 15.5)].concat(offer('fanduel', 13.5, -110, -110, 60))), 'none', 'one current price, and another book lists it');
+});
+
+test('each side is read from its own side', () => {
+  assert.equal(state(pick('player_prop', 'under', 13.5), two(11.5)), 'late');
+  assert.equal(state(pick('player_prop', 'under', 13.5), two(15.5)), 'turned');
+  assert.equal(state(pick('player_prop', 'over', 13.5), two(11.5)), 'turned');
+});
+
+test('a market nobody has measured needs a bigger move that every book agrees on', () => {
+  // Home -7 posted. The away side is the stored home line with its sign changed.
+  assert.equal(state(pick('spread', 'over', -7), two(-9.5)), 'late');
+  assert.equal(state(pick('spread', 'under', -7), two(4.5)), 'turned');
+  assert.equal(state(pick('spread', 'over', -7), two(-7.5)), 'none');
+  assert.equal(state(pick('total', 'over', 220.5), [offer('a', 224.5), offer('b', 224.5), offer('c', 220.5)]), 'none', 'a book still has it');
+  assert.equal(state(pick('total', 'under', 220.5), two(224.5)), 'turned');
+});
+
+test('the real December 31 picks: an unmeasured line stays quiet when the price may pay for it', () => {
+  const nfl = (providerMarketKey: string) => ({ sport: 'NFL', providerMarketKey });
+  const hill = [offer('betmgm', 37.5, -125, -105), offer('draftkings', 39.5, -113, -111), offer('fanduel', 38.5, -113, -113), offer('pinnacle', 38.5, -120, -104)];
+  assert.equal(state(pick('player_prop', 'over', 35.5, -140), hill, nfl('rushing_yards-all-game-ou')), 'none');
+  assert.equal(state(pick('player_prop', 'over', 35.5, -110), hill.map((quote) => ({ ...quote, overOdds: -113 })), nfl('rushing_yards-all-game-ou')), 'late', 'the same move at the same price');
+  assert.equal(state(pick('player_prop', 'over', 8.5, -155), [offer('draftkings', 9.5, 104, -135)], nfl('defense_combinedTackles-all-game-ou')), 'none');
+  // Spurs and Hornets over 208.5, which lost. Every book had gone below it at about the same price.
+  const spurs = [offer('draftkings', 205.5, -108, -112), offer('fanduel', 206.5, -105, -115), offer('pinnacle', 206.5, -104, -108), offer('bovada', 206.5)];
+  assert.equal(state(pick('total', 'over', 208.5), spurs), 'turned');
+  assert.equal(state(pick('total', 'over', 208.5), spurs.map((quote) => ({ ...quote, overOdds: -125 }))), 'none', 'the easier line costs more');
+});
+
+test('a better price everywhere counts as turned only when the posted price no longer pays', () => {
+  assert.equal(state(pick('moneyline', 'over', null, -110), two(null, 105, -125)), 'turned');
+  assert.equal(state(pick('moneyline', 'over', null, 150), two(null, 190, -230)), 'turned');
+  assert.equal(state(pick('moneyline', 'over', null, 150), two(null, 175, 175)), 'none', 'no fee in these prices, so the chance still covers +150');
+});
+
+test('a pick without a usable number is left alone', () => {
+  assert.equal(state(pick('total', 'over', null), two(224.5)), 'none');
+  assert.equal(state(pick('moneyline', 'over', null, 0), two(null, -200, 170)), 'none');
+  assert.equal(state(pick('player_prop', 'over', 13.5), []), 'none');
+});
+
+test('the texts say what it costs and never promise a result', () => {
+  const said = (position: PublishedPickPosition, offers: CurrentBookOffer[], market = points) => {
+    const update = evaluatePickPlayable(position, offers, now, market);
+    assert.ok(update.state !== 'none');
+    return pickPlayableText('Payton Pritchard Over 13.5', update);
+  };
+  assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(15.5)), {
+    title: 'Too late to bet · Payton Pritchard Over 13.5',
+    text: 'Posted at Over 13.5 at -110. The best of 2 books is now Over 15.5 at -110 (DraftKings).\n'
+      + 'That costs about 12 wins in 100, too much for this pick. If you already have the posted number, you have the better bet.',
+  });
+  assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(11.5)), {
+    title: 'Market turned · Payton Pritchard Over 13.5',
+    text: 'Posted at Over 13.5 at -110. All 2 books now offer an easier bet, such as Over 11.5 at -110 (FanDuel).\n'
+      + "The market now gives the posted bet about 38 wins in 100. It needs 52. We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.",
+  });
+  const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
+  assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nThe number this pick was made for is gone\./);
+});
+
+test('books moved together only when three or more made the same real move', () => {
+  const over = pick('player_prop', 'over', 13.5);
+  const at = (...lines: Array<[string, number, number?]>) => lines.map(([bookmakerKey, line, odds = -110]) => ({ bookmakerKey, line, odds, observedAt: now.toISOString() }));
+  const before = at(['pinnacle', 13.5], ['draftkings', 13.5], ['fanduel', 13.5], ['bet365', 13.5]);
+  const together = (after: ReturnType<typeof at>, direction: 'late' | 'turned' = 'late', from = before) => booksMovedTogether(over, from, after, direction, points);
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 13.5, -130])), true);
+  assert.equal(together(at(['bet365', 12.5], ['draftkings', 12.5], ['fanduel', 12.5]), 'turned'), true);
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 13.5])), false, 'two books');
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['fanduel', 12.5])), false, 'one went the other way');
+  assert.equal(together(at(['pinnacle', 14.5, 120], ['draftkings', 14.5, 120], ['fanduel', 14.5, 120])), false, 'the price paid for the line');
+  assert.equal(together(at(['pinnacle', 14.5], ['draftkings', 14.5], ['bovada', 14.5])), false, 'a book with no earlier price');
+});
