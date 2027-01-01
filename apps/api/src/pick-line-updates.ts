@@ -46,6 +46,8 @@ export async function runPickLineUpdates(
      * come back before the game.
      */
     memory?: PickLineMemory;
+    /** How much newer the second price must be. 0 when not set: any newer price. */
+    confirmAfterMs?: number;
     /** Also looks for a hedge worth its fees on the other side. Off unless true. */
     hedges?: boolean;
   } = {},
@@ -92,6 +94,9 @@ export async function runPickLineUpdates(
         };
         // Only prices for the pick's own side count as a reading. The other side can update alone.
         const newest = quotes.reduce((latest, quote) => (quote.observedAt > latest ? quote.observedAt : latest), '');
+        // A second price, far enough after the first. Without memory every reading counts.
+        const confirmed = (firstAt: string) => !options.memory
+          || (newest > firstAt && Date.parse(newest) - Date.parse(firstAt) >= (options.confirmAfterMs ?? 0));
         const last = options.memory?.prices.get(pick.id);
         next.prices.set(pick.id, last && last.at >= newest ? last : { at: newest, quotes });
         const limit = readGoodDownTo(feed.position, pick.metadata);
@@ -125,7 +130,7 @@ export async function runPickLineUpdates(
           const key = `${pick.id}:line:moved-${move.direction}`;
           const waiting = options.memory?.waiting.get(key) ?? { at: newest, together: false };
           next.waiting.set(key, waiting);
-          if (options.memory && !(newest > waiting.at)) continue;
+          if (!confirmed(waiting.at)) continue;
           if (await pickNotices.recordUpdate({
             key, kind: 'line', pickId: pick.id, ...pickMoveText(pick.selection, move), expiresAt, details: { alert: 'moved', ...numbers, move },
           })) result.saved += 1;
@@ -139,7 +144,7 @@ export async function runPickLineUpdates(
         };
         next.waiting.set(key, waiting);
         // The same price read twice is still one reading.
-        if (options.memory && !(newest > waiting.at)) continue;
+        if (!confirmed(waiting.at)) continue;
         const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1], showQuote(feed.position, feed.position))
           : pickPlayableText(pick.selection, playable as Parameters<typeof pickPlayableText>[1], waiting.together);
         const saved = await pickNotices.recordUpdate({
