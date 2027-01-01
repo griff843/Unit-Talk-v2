@@ -191,15 +191,25 @@ Turning a switch on:
 
 Turning a switch off is the same with `false`.
 
-## Result, line and player updates on published picks
+## Result, line, hedge and player updates on published picks
 
-`UNIT_TALK_PICK_NOTICES_ENABLED` lets the worker send updates. `UNIT_TALK_PICK_LINE_UPDATES_ENABLED`
-and `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` let the API save line and player updates. All three
-follow the steps above, and the production check reads the last two from the API.
+`UNIT_TALK_PICK_NOTICES_ENABLED` lets the worker send updates. `UNIT_TALK_PICK_LINE_UPDATES_ENABLED`,
+`UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED` and `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` let the API
+save line, hedge and player updates. Hedges need line updates on too. All four follow the steps
+above, and the production check reads the last three from the API.
 
-None of them posts by itself. While the `delivery_kill_switch` row `pick-updates` is missing or
-killed, saved line and player updates expire after 15 minutes and are never sent late. That one row
-opens result, line and player updates together.
+None of them posts by itself. Each kind waits for its `delivery_kill_switch` rows, and a missing row
+counts as closed:
+
+| Update | Needs open, besides the pick's own channel |
+| --- | --- |
+| Result, correction | `pick-updates`, `human-capper-recaps` |
+| Player | `pick-updates` |
+| Line | `pick-updates`, `line-updates` |
+| Hedge | `pick-updates`, `hedge-updates` |
+
+A saved line, hedge or player update expires after 15 minutes and is never sent late. Apply migration
+`20270101200000` before turning line or hedge updates on: without it, `pick-updates` alone opens both.
 
 **Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the
 choice is made once, in the `verify` job.

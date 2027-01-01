@@ -3,6 +3,7 @@
  * update when it is no longer worth betting. Saving is all this does: the worker sends it later, behind the
  * pick-notice switches, and the database refuses a pick that was never delivered to members.
  */
+import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
   BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo, TOGETHER_WITHIN_MS,
@@ -16,7 +17,7 @@ const EXPIRES_AFTER_MS = 15 * 60_000;
 
 type Repositories = Pick<
   RepositoryBundle,
-  'picks' | 'outbox' | 'providerOffers' | 'participants' | 'events' | 'eventParticipants' | 'pickNotices'
+  'picks' | 'outbox' | 'providerOffers' | 'participants' | 'events' | 'eventParticipants' | 'pickNotices' | 'killSwitch'
 >;
 
 /** What earlier passes saw. Kept by the caller, in memory only. */
@@ -54,6 +55,9 @@ export async function runPickLineUpdates(
   const next = newPickLineMemory();
   const { pickNotices, providerOffers } = repositories;
   if (!pickNotices || !providerOffers.listCurrentMarketOffers) return result;
+  // Without a readable, open switch members are not shown hedges, so a hedge must not take the line update's place.
+  const hedgesShown = options.hedges === true
+    && (await repositories.killSwitch?.isKilled(hedgeUpdatesControl).catch(() => true)) === false;
 
   for (let offset = 0; ; offset += PAGE) {
     const picks = await repositories.picks.listByLifecycleStates(['posted'], PAGE, offset);
@@ -77,6 +81,11 @@ export async function runPickLineUpdates(
         const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
         const market = { sport: pick.sport_id, providerMarketKey: feed.providerMarketKey };
         const quotes = currentQuotes(feed.position, offers, now);
+        // What each book offered on both sides when this was decided. It can't be rebuilt later.
+        const numbers = {
+          position: feed.position, quotes,
+          otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
+        };
         // Only prices for the pick's own side count as a reading. The other side can update alone.
         const newest = quotes.reduce((latest, quote) => (quote.observedAt > latest ? quote.observedAt : latest), '');
         const last = options.memory?.prices.get(pick.id);
@@ -92,13 +101,15 @@ export async function runPickLineUpdates(
         const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
         if (hedge && hedge.state !== 'none') {
           const { title, text } = pickHedgeText(pick.selection, hedge);
-          // Said once for a pick, and in place of the plain line update, which would tell members less.
+          // Said once for a pick. Once members are shown hedges it takes the place of the plain line
+          // update, which would tell them less. Until then the line update is saved as well.
           // Its key marks it as a hedge. The kind stays `line`, which the database already allows.
           if (await pickNotices.recordUpdate({
             key: `${pick.id}:line:hedge`, kind: 'line', pickId: pick.id,
             title, text: ending && ending !== 'worse' ? `${text}\nIt is too late to bet the posted side now.` : text, expiresAt,
+            details: { alert: 'hedge', ...numbers, hedge, late: ending !== null && ending !== 'worse' },
           })) result.saved += 1;
-          continue;
+          if (hedgesShown) continue;
         }
         if (!state) continue;
         const key = `${pick.id}:line:${ending}`;
@@ -115,6 +126,7 @@ export async function runPickLineUpdates(
         const saved = await pickNotices.recordUpdate({
           key, kind: 'line', pickId: pick.id, title: said.title, expiresAt,
           text: state === 'past-limit' && waiting.together ? `${said.text}\n${BOOKS_TOGETHER_TEXT}.` : said.text,
+          details: { alert: state, ...numbers, playable, ...(limit ? { limit } : {}), together: waiting.together },
         });
         if (saved) result.saved += 1;
       } catch (error) {
