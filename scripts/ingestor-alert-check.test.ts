@@ -11,6 +11,7 @@ import {
   evaluateAgeFinding,
   evaluateAlertRunFinding,
   evaluateMonitoringSnapshot,
+  latestReportableCycle,
   sgoResultsAreOff,
   notifyCriticalFindings,
   parseThreshold,
@@ -770,6 +771,49 @@ test('main() wires the loaded configuration into the scheduled pass', () => {
     /runScheduledAlertPass\(\s*repositories\s*\)/u,
     'runScheduledAlertPass must never be called without an explicit environment',
   );
+});
+
+test('a league with no games listed is passed over, and listed games without prices are not', () => {
+  const quiet = { league: 'UFC', failure_category: 'zero_offers', metadata: { noGamesListed: true } };
+  const healthy = { league: 'NCAAF', failure_category: null, metadata: null };
+  const broken = { league: 'NHL', failure_category: 'zero_offers', metadata: { noGamesListed: false } };
+  assert.equal(latestReportableCycle([quiet, healthy]), healthy);
+  // The league read before it is still reported, not hidden by the quiet one.
+  assert.equal(latestReportableCycle([quiet, broken, healthy]), broken);
+  assert.equal(latestReportableCycle([broken]), broken);
+  assert.equal(latestReportableCycle([{ ...broken, metadata: {} }])?.league, 'NHL');
+  assert.equal(latestReportableCycle([quiet]), null);
+});
+
+test('UFC fights that are listed with stale or missing prices still fail the check', () => {
+  const now = new Date('2027-01-16T20:00:00.000Z');
+  for (const failureCategory of ['stale_after_cycle', 'zero_offers']) {
+    const row = latestReportableCycle([
+      { failureCategory, metadata: failureCategory === 'zero_offers' ? { noGamesListed: false } : { directWrite: true } },
+    ]);
+    assert.ok(row);
+    const findings = evaluateMonitoringSnapshot(
+      {
+        ...healthySnapshot(now),
+        latestCycleFailure: {
+          providerKey: 'sgo',
+          league: 'UFC',
+          stageStatus: failureCategory === 'zero_offers' ? 'failed' : 'merged',
+          freshnessStatus: failureCategory === 'zero_offers' ? 'unknown' : 'stale',
+          failureCategory: row.failureCategory,
+          failureScope: 'sport',
+          affectedProviderKey: 'sgo',
+          affectedSportKey: 'UFC',
+          affectedMarketKey: null,
+          lastError: null,
+          updatedAt: now.toISOString(),
+        },
+      },
+      defaultThresholds(),
+      now,
+    );
+    assert.ok(findings.some((finding) => finding.level === 'CRITICAL' && finding.message.includes('sgo/UFC')));
+  }
 });
 
 // WORK-2026120603: parked provider ingestion is a distinct verdict, never OK,
