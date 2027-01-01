@@ -20,9 +20,22 @@ export type PickMoveUpdate =
 /**
  * Points away from the posted line before it is said (line-move/v1). A named stat wins over the
  * bet type's default, because 2 is a lot of rebounds and few rushing yards. PROVISIONAL.
+ *
+ * NBA: counted from stored prices in the last five hours before the start, all books moving the
+ * same way in two readings. Few lines reach these (points 1 to 3 in 100; rebounds, assists and
+ * threes 3 to 4 in 100). NFL yards and receptions are GUESSES: no usable prices were stored.
  */
 export const LINE_MOVE_SIZE = { spread: 2, total: 2, player_prop: 2 } as const;
-export const LINE_MOVE_SIZE_BY_STAT: Readonly<Record<string, Readonly<Record<string, number>>>> = {};
+export const LINE_MOVE_SIZE_BY_STAT: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  NBA: { 'rebounds-all-game-ou': 1, 'assists-all-game-ou': 1, 'threePointersMade-all-game-ou': 1 },
+  NFL: {
+    'passing_yards-all-game-ou': 10,
+    'rushing_yards-all-game-ou': 5,
+    'receiving_yards-all-game-ou': 5,
+    'rushing+receiving_yards-all-game-ou': 5,
+    'receiving_receptions-all-game-ou': 1,
+  },
+};
 
 export function lineMoveSize(position: PublishedPickPosition, market?: PickMarket): number | null {
   if (position.marketType === 'moneyline') return null;
