@@ -959,6 +959,8 @@ async function withPhotos(
     /** The photo on file now for the sample's player, and what confirming it finds. */
     onFile?: string;
     confirmed?: string | null;
+    /** Confirming never answers. */
+    stuck?: boolean;
   } = {},
 ) {
   const bytes = await readFile(
@@ -988,8 +990,10 @@ async function withPhotos(
       botToken: 'fixture-token',
       fetchImpl: fake.fetchImpl,
       photoCacheDir,
+      ...(options.stuck ? { limits: { confirmMs: 50 } } : {}),
       resolveHeadshot: async (name) => {
         confirming.push(name);
+        if (options.stuck) await new Promise(() => undefined);
         const url = options.confirmed === undefined ? (options.onFile ?? null) : options.confirmed;
         return { url, reason: url ? 'confirmed' : 'identity-mismatch' };
       },
@@ -1098,6 +1102,9 @@ test('recap cards: a pick saved without a photo shows the one its player has now
   assert.equal(refused.patches.length, 1);
   assert.equal(heads(refused.svgs[0]!), 0);
   assert.deepEqual(refused.fetched, []);
+  const stuck = await withPhotos([...december16(), unsaved, wonProp()], { onFile: PHOTO_URL, stuck: true });
+  assert.equal(stuck.patches.length, 1);
+  assert.equal(heads(stuck.svgs[0]!), 1, 'a slow check costs only its own photo');
   const saved = await withPhotos([...december16(), wonProp()], { onFile: PHOTO_URL });
   assert.deepEqual(saved.confirming, [], 'a saved photo needs no second look');
 });

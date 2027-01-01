@@ -261,6 +261,7 @@ and results as the text.
   or logo small. The record and ROI are in the alt text only.
 - **Which photo:** only the address the API confirmed for exactly that player when the pick was submitted, by the pick
   card's rule. A pick saved before its player had a photo uses the one on file now, confirmed the same way (2027-01-01).
+  Those checks share 5 seconds for the whole recap, apart from the photo limits below. Past that, the team logo is shown.
   Only approved hosts are read.
 - **A photo never costs a card.** One that is unconfirmed, missing or over 1.5 seconds, or past 12 seconds for the whole
   recap, gives the team logo. A card that can't be used with photos, or is over 800 KB, is drawn again without them.

@@ -44,6 +44,8 @@ export const RECAP_CARD_LIMITS = {
   /** One player's photo, and all of a recap's photos together. Past either, the row shows the team logo. */
   photoMs: 1_500,
   photosMs: 12_000,
+  /** All checks of photos on file for picks saved without one, together. It never takes time from the photos. */
+  confirmMs: 5_000,
   /** The stop check and the edit, together. */
   editMs: 20_000,
   /** WORK-2026121705: the stop check and every delete of the later pages, together. */
@@ -436,6 +438,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       const teams = new Map<string, Promise<Awaited<ReturnType<Cards['loadTeam']>>>>();
       const photos = new Map<string, RecapPhoto | null>();
       let photosLeft: number = limits.photosMs;
+      let confirmLeft: number = limits.confirmMs;
       const current = new Map<string, Awaited<ReturnType<typeof resolvePickArtwork>>>();
       /** A pick saved before its player had a photo: the photo on file now, confirmed as at submission. */
       const currentPhoto = async (queued: ReturnType<typeof queuedPick>) => {
@@ -443,16 +446,16 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
         const id = metadata['participantId'] ?? metadata['playerId'];
         if (typeof id !== 'string') return null;
         if (!current.has(id)) {
-          if (photosLeft <= 0) return null;
+          if (confirmLeft <= 0) return null;
           const from = performance.now();
           current.set(
             id,
             await resolvePickArtwork({ participantId: id, marketKey: market }, repositories.participants, {
-              deadlineMs: Math.max(0, Math.min(limits.photoMs * 2, photosLeft, left())),
+              deadlineMs: Math.max(0, Math.min(confirmLeft, left())),
               ...(options.resolveHeadshot ? { resolveHeadshot: options.resolveHeadshot } : {}),
             }),
           );
-          photosLeft -= performance.now() - from;
+          confirmLeft -= performance.now() - from;
           inTime();
         }
         const { url, verified } = current.get(id)!;
