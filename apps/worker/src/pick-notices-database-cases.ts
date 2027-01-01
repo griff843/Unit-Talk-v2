@@ -21,6 +21,8 @@ const local = host.startsWith('/') || host === 'localhost' || host === '127.0.0.
 const skip = database && local ? false : 'needs PICK_NOTICES_TEST_DATABASE on a local server';
 const run = promisify(execFile);
 const CHANNEL = '100000000000000001';
+/** Where the migration sends updates until the setting is changed. */
+const ALERTS = '1418224476004290620';
 
 const literal = (value: unknown) => (value === null || value === undefined ? 'NULL' : `'${String(value).replaceAll("'", "''")}'`);
 async function sql(text: string, role?: string): Promise<string> {
@@ -103,7 +105,8 @@ if (!skip) {
   after(() => discord.close());
   beforeEach(async () => {
     posts = []; asked = 0; answer = () => ({ status: 200 });
-    await sql(`set session_replication_role = replica; truncate pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
+    await sql(`set session_replication_role = replica; truncate pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions, events cascade`);
+    await sql(`update pick_notice_settings set updates_channel_id = '${ALERTS}'`);
     await own(true);
     await switchTo(false, 'pick-updates', 'line-updates', 'hedge-updates', 'official-picks', 'human-capper-recaps');
   });
@@ -213,6 +216,70 @@ test('a line update and a hedge each also wait for a switch of their own', { ski
   await switchTo(false, 'hedge-updates');
   await drain();
   assert.deepEqual(await statuses(), ['sent', 'sent', 'sent']);
+});
+
+test('updates go to the alerts channel, which is a setting, and results stay with the pick', { skip }, async () => {
+  const id = await pick();
+  await update(id, `${id}:line:worse`);
+  await notices.recordUpdate({ key: `${id}:availability`, kind: 'availability', pickId: id, title: 'Player out', text: 'Out.', expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  await sql(`update pick_notice_settings set updates_channel_id = '200000000000000002'`);
+  await update(id, `${id}:line:better`);
+  await drain();
+  await settle(id, 'win');
+  await drain();
+  assert.deepEqual(posts.map((post) => post.channel), [ALERTS, ALERTS, '200000000000000002', CHANNEL]);
+  await assert.rejects(sql(`update pick_notice_settings set updates_channel_id = 'alerts-feed'`), /violates check constraint/);
+});
+
+test('an update is dropped once its game has started, even if the start moved after it was saved', { skip }, async () => {
+  const id = await pick();
+  const start = (text: string) => sql(`insert into events(sport_id, event_name, event_date, external_id, metadata) values((select id from sports limit 1), 'A @ B', current_date, 'game', ${literal(JSON.stringify({ starts_at: text }))})
+    on conflict (external_id) do update set metadata = excluded.metadata`);
+  const about = (key: string, eventId: string) => notices.recordUpdate({ key, kind: 'line', pickId: id, title: key, text: 'x', details: { eventId }, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  await start(new Date(Date.now() + 3_600_000).toISOString());
+  await about('before', 'game');
+  await drain();
+  await about('saved-before', 'game');
+  await start(new Date(Date.now() - 1_000).toISOString());
+  await drain();
+  await start('soon');
+  await about('unreadable-start', 'game');
+  await about('unknown-game', 'other');
+  await drain();
+  assert.deepEqual([posts.map((post) => post.title), await statuses()], [['before', 'unreadable-start', 'unknown-game'], ['sent', 'expired', 'sent', 'sent']]);
+});
+
+test('closing a switch stops the very next update, and only one already on its way can still post', { skip }, async () => {
+  const id = await pick();
+  for (const key of ['first', 'second', 'third']) await update(id, key);
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  answer = () => ({ status: 200, hold });
+  const sending = drain();
+  while (asked === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  await switchTo(true, 'line-updates');
+  release();
+  await sending;
+  await drain();
+  assert.deepEqual([posts.length, await statuses()], [1, ['sent', 'pending', 'pending']]);
+});
+
+test('"the line moved" never follows an update that said more', { skip }, async () => {
+  for (const said of ['better', 'worse', 'past-limit', 'hedge']) {
+    const id = await pick();
+    assert.equal(await update(id, `${id}:line:${said}`), true);
+    assert.equal(await update(id, `${id}:line:moved-harder`), false, said);
+    assert.equal(await update(id, `${id}:line:steam-with`), false, said);
+  }
+  const steam = await pick();
+  assert.equal(await update(steam, `${steam}:line:steam-with`), true);
+  assert.equal(await update(steam, `${steam}:line:moved-harder`), false, 'books moving together');
+  const hidden = await pick();
+  await update(hidden, `${hidden}:line:hedge`);
+  await sql(`update pick_notices set status = 'expired'`);
+  assert.equal(await update(hidden, `${hidden}:line:moved-harder`), true, 'a hedge members never saw');
+  assert.equal(await update(hidden, `${hidden}:line:moved-easier`), true);
+  assert.equal(await update(hidden, `${hidden}:line:better`), true, 'the stronger update still follows');
 });
 
 test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
