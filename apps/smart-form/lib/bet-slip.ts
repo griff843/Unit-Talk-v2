@@ -228,6 +228,12 @@ export function summarizeSlip(legs: readonly SlipLeg[]): readonly LegSummary[] {
   return legs.map(summarizeLeg);
 }
 
+/** Whether a leg is this same bet. First half and full game read alike, so the words alone can't tell. */
+export function isSameBet(leg: SlipLeg, values: BetFormValues): boolean {
+  return (['sport', 'gameDate', 'eventName', 'marketType'] as const).every((field) => leg.values[field] === values[field]) &&
+    buildSelectionString(leg.values) === buildSelectionString(values);
+}
+
 /** What applies to the whole parlay rather than to a leg. */
 export interface ParlayTerms {
   units: number;

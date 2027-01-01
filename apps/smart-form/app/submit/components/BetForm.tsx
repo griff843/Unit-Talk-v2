@@ -38,7 +38,6 @@ import {
   describeSearchResultContext,
   describeOffersState,
   describeUnreadOffers,
-  buildSelectionString,
   formatObservedAt,
   easternDateIso,
   describeInvalidFields,
@@ -112,6 +111,7 @@ import {
   removeLeg,
   revalidateSlip,
   summarizeSlip,
+  isSameBet,
   type SlipLeg,
 } from '@/lib/bet-slip';
 import { Spinner } from '@/components/ui/spinner';
@@ -4682,7 +4682,7 @@ export function BetForm({
   const selectionReady = selectionIssues(watchedValues).length === 0;
   // The form keeps the leg that was just added, so only a different selection is a new leg.
   const newLeg = slipLegs.length > 0 && selectionReady &&
-    !legSummaries.some((leg) => leg.eventName === watchedValues.eventName && leg.selection === buildSelectionString(watchedValues));
+    !slipLegs.some((leg) => isSameBet(leg, watchedValues) && (legStarts[leg.id] ?? null) === gameStart);
   const reviewingParlay = slipLegs.length > 1 && !newLeg;
   const shownOffers = filteredOffers.length > 0;
 
