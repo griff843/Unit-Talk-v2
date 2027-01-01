@@ -91,8 +91,10 @@ test('a player over/under uses only that player\'s prices', async () => {
   await g.offers('points-all-game-ou', 224.5);
   assert.equal((await g.run()).saved, 0, 'the game total is not this player\'s line');
   await g.offers('points-all-game-ou', 26.5, -110, -110, 'JALEN BRUNSON');
+  assert.equal((await g.run()).saved, 0, 'two points is an ordinary move at 28.5');
+  await g.offers('points-all-game-ou', 25.5, -110, -110, 'JALEN BRUNSON', '2026-12-17T22:59:00.000Z');
   assert.equal((await g.run()).saved, 1);
-  assert.equal(g.saved.get(`${id}:line:better`)!.text.split('\n')[0], 'Now Under 26.5. Posted at Under 28.5.');
+  assert.equal(g.saved.get(`${id}:line:better`)!.text.split('\n')[0], 'Now Under 25.5. Posted at Under 28.5.');
 });
 
 test('"Good down to" is silent unless switched on, and then replaces the line update once every book is past it', async () => {
