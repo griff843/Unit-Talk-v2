@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { BrandLogo } from './BrandLogo';
 import { useForm, useWatch, type FieldErrors, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -132,6 +132,7 @@ import {
 import { BetSlipPanel } from './BetSlipPanel';
 import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
+import { teamColor } from '@/lib/team-colors';
 import { LatePickDialog } from './LatePickDialog';
 import { ParlayReceipt, SuccessReceipt, type SubmittedParlay } from './SuccessReceipt';
 
@@ -725,6 +726,30 @@ function OfferButton({
     >
       {buildOfferButtonLabel(offer, side)}
     </Button>
+  );
+}
+
+const teamStyle = (sport: string | null | undefined, team: string | null | undefined) => {
+  const color = teamColor(sport, team);
+  return color ? { '--team': color } as CSSProperties : undefined;
+};
+
+function gameColors(matchup: MatchupBrowseResult, sport: string | null | undefined) {
+  const color = (role: string) => teamColor(sport, matchup.teams.find((team) => team.role === role)?.displayName) ?? '#2c3038';
+  return { '--away': color('away'), '--home': color('home') } as CSSProperties;
+}
+
+/** Away over home, each beside its colour. Read aloud as "Away @ Home". */
+function GameName({ matchup, sport }: { matchup: MatchupBrowseResult; sport: string | null | undefined }) {
+  const away = matchup.teams.find((team) => team.role === 'away');
+  const home = matchup.teams.find((team) => team.role === 'home');
+  if (!away || !home) return <span className="game-side">{formatMatchup(matchup)}</span>;
+  return (
+    <>
+      <span className="game-side" style={teamStyle(sport, away.displayName)}>{away.displayName}</span>
+      <span className="sr-only"> @ </span>
+      <span className="game-side" style={teamStyle(sport, home.displayName)}>{home.displayName}</span>
+    </>
   );
 }
 
@@ -2836,10 +2861,10 @@ export function BetForm({
     }
 
     return (
-      <section className="offers-section space-y-4">
-        <div className="flex items-center justify-between gap-3">
+      <section className="offers-section space-y-4" data-chosen={selectedMatchup ? true : undefined} style={selectedMatchup ? gameColors(selectedMatchup, selectedSport) : undefined}>
+        <div className="offers-heading">
           <div>
-            <h2>{selectedMatchup ? formatMatchup(selectedMatchup) : 'Games'}</h2>
+            <h2>{selectedMatchup ? <GameName matchup={selectedMatchup} sport={selectedSport} /> : 'Games'}</h2>
             {selectedMatchup && (
               <p className="text-sm text-muted-foreground">
                 {formatTimestampLabel(selectedMatchup.startTime ?? selectedMatchup.eventDate)}
@@ -2974,30 +2999,17 @@ export function BetForm({
                   key={matchup.eventId}
                   type="button"
                   onClick={() => applyMatchupSelection(matchup)}
-                  className={cn(
-                    'rounded-xl border px-4 py-3 text-left transition-colors',
-                    isSelected
-                      ? 'border-primary bg-primary/10'
-                      : 'border-border bg-card hover:border-primary/50',
-                  )}
+                  aria-current={isSelected || undefined}
+                  className="game-row"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="font-medium text-foreground">{formatMatchup(matchup)}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatTimestampLabel(matchup.startTime ?? matchup.eventDate)}
-                        {isLive ? (
-                          <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
-                            LIVE
-                          </span>
-                        ) : null}
-                      </p>
+                      <GameName matchup={matchup} sport={selectedSport} />
                     </div>
-                    {matchup.leagueId ? (
-                      <span className="text-xs uppercase tracking-wide text-muted-foreground">
-                        {matchup.leagueId}
-                      </span>
-                    ) : null}
+                    <p className="game-time">
+                      {formatTimestampLabel(matchup.startTime ?? matchup.eventDate)}
+                      {isLive ? <span className="live-tag">LIVE</span> : null}
+                    </p>
                   </div>
                 </button>
               );
@@ -3073,6 +3085,7 @@ export function BetForm({
                                 onClick={() => applyPlayerPropTeamSelection(team)}
                                 aria-pressed={isSelected}
                                 className="choice team-choice"
+                                style={teamStyle(selectedSport, team.displayName)}
                               >
                                 {team.displayName}
                               </button>
@@ -3165,8 +3178,10 @@ export function BetForm({
                             key={team.participantId}
                             type="button"
                             onClick={() => applyMoneylineTeamSelection(team)}
+                            aria-pressed={isSelected}
+                            style={teamStyle(selectedSport, team.displayName)}
                             className={cn(
-                              'rounded-xl border px-4 py-4 text-left transition-colors',
+                              'team-price rounded-xl border px-4 py-4 text-left',
                               isSelected
                                 ? 'border-primary bg-primary/10'
                                 : 'border-border bg-background hover:border-primary/50',
@@ -3179,7 +3194,7 @@ export function BetForm({
                                   {offer?.sportsbookName ?? (selectedSportsbookValue ? watchedValues.sportsbook : 'Manual fallback')}
                                 </p>
                               </div>
-                              <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
+                              <span className="price-number">
                                 {buildOddsLabel(offer?.overOdds)}
                               </span>
                             </div>
@@ -3207,8 +3222,10 @@ export function BetForm({
                             key={`${teamKey}:${offer.line ?? 'line'}`}
                             type="button"
                             onClick={() => applyLiveOfferSelection(offer, 'side')}
+                            aria-pressed={isSelected}
+                            style={teamStyle(selectedSport, offer.participantName)}
                             className={cn(
-                              'rounded-xl border px-4 py-4 text-left transition-colors',
+                              'team-price rounded-xl border px-4 py-4 text-left',
                               isSelected
                                 ? 'border-primary bg-primary/10'
                                 : 'border-border bg-background hover:border-primary/50',
@@ -3257,7 +3274,7 @@ export function BetForm({
                               </p>
                               <OfferAge snapshotAt={offer.snapshotAt} />
                             </div>
-                            <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
+                            <span className="price-number">
                               {offer.line != null ? String(offer.line) : 'Line pending'}
                             </span>
                           </div>
@@ -3324,7 +3341,7 @@ export function BetForm({
                                 </p>
                                 <OfferAge snapshotAt={offer.snapshotAt} />
                               </div>
-                              <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
+                              <span className="price-number">
                                 {lineLabel}
                               </span>
                             </div>
@@ -3598,7 +3615,7 @@ export function BetForm({
               <FormLabel>{label}</FormLabel>
               <div role="group" aria-label={label} className="grid grid-cols-2 gap-2" data-testid="manual-matchup-team-choices">
                 {manualMatchupTeamChoices.map((choice, index) => (
-                  <Button key={choice.key} ref={index === 0 ? field.ref : undefined} type="button" variant={selectedKey === choice.key ? 'default' : 'outline'} aria-pressed={selectedKey === choice.key} aria-label={choice.label} className="team-choice h-auto min-h-11 whitespace-normal break-words px-3 py-3" onClick={() => selectTeam(choice)}>
+                  <Button key={choice.key} ref={index === 0 ? field.ref : undefined} type="button" variant={selectedKey === choice.key ? 'default' : 'outline'} aria-pressed={selectedKey === choice.key} aria-label={choice.label} style={teamStyle(selectedSport, choice.label)} className="team-choice h-auto min-h-11 whitespace-normal break-words px-3 py-3" onClick={() => selectTeam(choice)}>
                     {choice.label}
                   </Button>
                 ))}
@@ -3884,8 +3901,10 @@ export function BetForm({
                       key={team.participantId}
                       type="button"
                       onClick={() => applyMoneylineTeamSelection(team)}
+                            aria-pressed={isSelected}
+                            style={teamStyle(selectedSport, team.displayName)}
                       className={cn(
-                        'rounded-xl border px-4 py-4 text-left transition-colors',
+                        'team-price rounded-xl border px-4 py-4 text-left',
                         isSelected
                           ? 'border-primary bg-primary/10'
                           : 'border-border bg-background hover:border-primary/50',
@@ -3898,7 +3917,7 @@ export function BetForm({
                             {offer?.sportsbookName ?? (selectedSportsbookValue ? watchedValues.sportsbook : 'Manual odds')}
                           </p>
                         </div>
-                        <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
+                        <span className="price-number">
                           {buildOddsLabel(offer?.overOdds)}
                         </span>
                       </div>
@@ -3993,7 +4012,7 @@ export function BetForm({
                             setSelectedTeamId(teamKey);
                           }}
                           className={cn(
-                            'rounded-xl border px-4 py-4 text-left transition-colors',
+                            'team-price rounded-xl border px-4 py-4 text-left',
                             isSelected
                               ? 'border-primary bg-primary/10'
                               : 'border-border bg-background hover:border-primary/50',
@@ -4172,7 +4191,7 @@ export function BetForm({
                           });
                         }}
                         className={cn(
-                          'rounded-xl border px-4 py-4 text-left transition-colors',
+                          'team-price rounded-xl border px-4 py-4 text-left',
                           isSelected
                             ? 'border-primary bg-primary/10'
                             : 'border-border bg-background hover:border-primary/50',
@@ -4319,7 +4338,7 @@ export function BetForm({
                           setSelectedTeamId(teamKey);
                         }}
                         className={cn(
-                          'rounded-xl border px-4 py-4 text-left transition-colors',
+                          'team-price rounded-xl border px-4 py-4 text-left',
                           isSelected
                             ? 'border-primary bg-primary/10'
                             : 'border-border bg-background hover:border-primary/50',
@@ -4367,7 +4386,7 @@ export function BetForm({
                         });
                       }}
                       className={cn(
-                        'rounded-xl border px-4 py-4 text-left transition-colors',
+                        'team-price rounded-xl border px-4 py-4 text-left',
                         isSelected
                           ? 'border-primary bg-primary/10'
                           : 'border-border bg-background hover:border-primary/50',
@@ -4523,6 +4542,8 @@ export function BetForm({
             <form
               className="space-y-6"
               onSubmit={form.handleSubmit((values) => sendPick(values), onInvalid)}
+              // A short tick under the finger when a choice lands. Phones without it ignore this.
+              onClickCapture={(event) => { if ((event.target as Element).closest('[aria-pressed], .price-sides, .game-row')) navigator.vibrate?.(8); }}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <h2 className="sr-only">Game setup</h2>
@@ -4913,7 +4934,7 @@ export function BetForm({
                               −
                             </button>
                             <span className="units-value" aria-live="polite">
-                              {field.value ?? 1}u
+                              <span key={String(field.value)}>{field.value ?? 1}u</span>
                             </span>
                             <button
                               type="button"
@@ -4949,7 +4970,7 @@ export function BetForm({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Conviction</FormLabel>
-                        <div role="group" aria-label="Conviction" className="choice-row">
+                        <div role="group" aria-label="Conviction" className="choice-row conviction">
                           {CONVICTION_PRESETS.map((v) => (
                             <button
                               key={v}

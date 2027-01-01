@@ -418,3 +418,154 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .late-dialog > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
 .late-dialog button { min-height: 48px; font-size: 16px; }
 .late-dialog button.bg-background { border: 1px solid hsl(var(--border)); }
+
+/*
+ * The look of the live pick card, carried into the form: condensed type, one strong colour per
+ * team, filled surfaces instead of boxes inside boxes.
+ */
+:root { --fill: 220 11% 13%; --fill-2: 220 10% 18%; --gold-type: linear-gradient(180deg, #f4dd9c, #c79b41); --steel-type: linear-gradient(180deg, #d9e8f7, #8db1d6); --condensed: var(--font-barlow-condensed), sans-serif; }
+.smart-form-shell { background: hsl(var(--background)); }
+.smart-form-shell form > section, .smart-form-shell .offers-section { border: 0; border-radius: 0; background: none; padding: 0; }
+.smart-form-shell form { display: grid; gap: 30px; }
+.smart-form-shell form > * { margin: 0 !important; }
+.workspace-title, .smart-form-shell :is(.offers-section, .selection-section) h2, .slip-heading h2 { font-family: var(--condensed); font-size: 26px; font-weight: 700; letter-spacing: 0; line-height: 1; text-transform: uppercase; }
+.workspace-title { font-size: 20px; color: hsl(var(--muted-foreground)); }
+.smart-form-shell label, .smart-form-shell legend, .prop-filters p, .limit-field summary { font-family: var(--condensed); font-size: 15px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+
+/* Controls are filled. A border appears only where it carries meaning. */
+.choice, .sport-grid button, .sportsbook-field button, .smart-form-shell .market-choice, .price-sides button, .smart-form-shell .team-price {
+  border: 0; border-radius: 10px; background: hsl(var(--fill)); color: hsl(var(--foreground)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .05);
+}
+.smart-form-shell input:not([type="radio"]):not([type="checkbox"]), .smart-form-shell textarea, .smart-form-shell [role="combobox"], .smart-form-shell select { border-color: transparent; border-radius: 10px; background: hsl(var(--fill)); min-height: 48px; }
+.smart-form-shell :is(input, [role="combobox"])[aria-invalid="true"]:not([type="radio"]):not([type="checkbox"]) { border-color: hsl(var(--destructive)); }
+.smart-form-shell :is(.choice, .market-choice, .team-price, .game-row, .price-sides button, .sport-grid button, .sportsbook-field button, .submit-button) { transition: transform var(--dur-tap) var(--ease-out); }
+.smart-form-shell :is(.team-price, .game-row):active { transform: scale(.985); }
+@media (hover: hover) { .smart-form-shell :is(.choice, .market-choice, .team-price, .game-row, .price-sides button, .sport-grid button, .sportsbook-field button):not([aria-pressed="true"]):not(.bg-primary):hover { background-color: hsl(var(--fill-2)); } }
+.sport-grid button { min-height: 48px; padding-inline: 16px; font-family: var(--condensed); font-size: 20px; font-weight: 600; letter-spacing: .02em; }
+.smart-form-shell .market-choice { min-height: 48px; }
+.smart-form-shell .market-choice span { font-size: 15px; }
+
+/* One plate slides between the two halves. */
+.entry-mode { position: relative; isolation: isolate; border: 0; padding: 4px; border-radius: 12px; background: hsl(var(--fill)); }
+.entry-mode::before { content: ''; position: absolute; z-index: -1; inset: 4px 50% 4px 4px; border-radius: 9px; background: hsl(220 8% 27%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08); transition: transform var(--dur-base) var(--ease-out); }
+.entry-mode:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
+.entry-mode button[aria-pressed] { background: none; box-shadow: none; }
+
+.smart-form-shell button.bg-background:not(.sport-grid *, .sportsbook-field *), .receipt-actions button { border: 0; border-radius: 10px; background: hsl(var(--fill-2)); font-size: 15px; }
+.receipt-actions button { min-height: 52px; font-size: 17px; }
+.smart-form-shell [role="combobox"] { border: 0; }
+
+/* Games: who plays first, the time second. */
+.offers-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
+.offers-section:not([data-chosen]) [data-testid="offer-status"] { display: none; }
+.game-row { width: 100%; padding: 12px 14px; border-radius: 12px; background: hsl(var(--fill)); text-align: left; box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
+.game-side { display: flex; align-items: center; gap: 10px; font-family: var(--condensed); font-size: 21px; font-weight: 600; line-height: 1.35; }
+.game-side::before { content: ''; flex: none; width: 5px; height: 18px; border-radius: 2px; background: var(--team, hsl(var(--border))); box-shadow: 0 0 0 1px rgb(255 255 255 / .14); }
+.game-time { flex: none; display: grid; justify-items: end; gap: 4px; font-size: 14px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.live-tag { padding: 1px 7px; border-radius: 4px; background: #c8232c; color: #fff; font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+
+/* The chosen game wears both teams' colours. */
+.offers-section[data-chosen] .offers-heading { position: relative; isolation: isolate; min-height: 116px; padding: 16px; border-radius: 14px; overflow: hidden; background: #0c0d10; }
+.offers-section[data-chosen] .offers-heading::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, transparent 10%, rgb(8 9 11 / .74)), linear-gradient(104deg, color-mix(in srgb, var(--away) 78%, #0c0d10) 49.7%, #0c0d10 49.8% 50.2%, color-mix(in srgb, var(--home) 78%, #0c0d10) 50.3%); animation: rise var(--dur-base) var(--ease-out); }
+.offers-section[data-chosen] .offers-heading > div:first-child { width: 100%; }
+.smart-form-shell .offers-section[data-chosen] h2 { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: end; min-height: 76px; font-size: 27px; text-shadow: 0 1px 10px rgb(0 0 0 / .5); }
+.offers-section[data-chosen] .game-side { display: block; font-size: inherit; font-weight: 700; line-height: 1; text-wrap: balance; }
+.offers-section[data-chosen] .game-side::before { display: none; }
+.offers-section[data-chosen] .game-side:last-child { text-align: right; }
+.offers-section[data-chosen] .game-side:only-child { grid-column: 1 / -1; }
+.offers-section[data-chosen] .offers-heading p { margin-top: 10px; color: #e3e5e9; }
+.offers-section[data-chosen] [data-testid="offer-status"] { position: absolute; right: 12px; bottom: 12px; background: rgb(8 9 11 / .72); }
+
+/* Prices: the number is the biggest thing in the row. */
+.price-row { border: 0; border-radius: 14px; background: hsl(220 12% 10%); padding: 14px; }
+.price-row p.font-semibold, .team-price p.font-semibold { font-family: var(--condensed); font-size: 23px; font-weight: 600; line-height: 1.15; }
+.price-number { flex: none; font-family: var(--condensed); font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.price-row .text-xs, .team-price .text-xs { font-size: 13px; }
+.price-sides button { height: auto; min-height: 52px; padding-inline: 16px; font-size: 16px; }
+.price-sides button > span:last-child { font-family: var(--condensed); font-size: 22px; font-weight: 600; }
+.smart-form-shell .team-price { position: relative; padding: 14px 14px 14px 22px; overflow: hidden; }
+.smart-form-shell :is(.team-price, .team-choice)::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 6px; background: var(--team, transparent); }
+.team-choice { position: relative; overflow: hidden; }
+.smart-form-shell :is(.choice, .market-choice, .team-price)[aria-pressed="true"], .sport-grid button[aria-pressed="true"], .sportsbook-field button[aria-pressed="true"], .price-sides button.bg-primary { background: hsl(var(--foreground)); color: hsl(var(--background)); box-shadow: none; }
+.smart-form-shell .team-price[aria-pressed="true"] :is(p, span) { color: hsl(var(--background)); }
+
+/* Stake and conviction. */
+.units-field { padding: 6px; border-radius: 14px; background: hsl(var(--fill)); }
+.units-step .choice { min-height: 52px; background: hsl(var(--fill-2)); font-size: 24px; }
+.units-value { overflow: hidden; font-family: var(--condensed); font-size: 38px; font-weight: 700; line-height: 1.1; }
+.units-value > span, .pick-what, .pick-facts dd { display: inline-block; animation: rise 160ms var(--ease-out); }
+.units-field .choice-row .choice:not([aria-pressed="true"]) { background: none; box-shadow: none; }
+.conviction { gap: 3px; }
+.conviction .choice { min-height: 52px; border-radius: 4px; font-family: var(--condensed); font-size: 22px; font-weight: 600; }
+.conviction .choice:first-child { border-radius: 12px 4px 4px 12px; }
+.conviction .choice:last-child { border-radius: 4px 12px 12px 4px; }
+.conviction .choice:has(~ [aria-pressed="true"]) { background: hsl(220 8% 34%); }
+
+/* Official or Track Only: once chosen it is a solid block of its colour. */
+.smart-form-shell .mode-options label { min-height: 84px; padding: 14px; border: 0; border-radius: 14px; background: hsl(var(--fill)); box-shadow: inset 0 3px 0 hsl(var(--mode) / .75); text-transform: none; letter-spacing: 0; transition: transform var(--dur-tap) var(--ease-out); }
+.smart-form-shell .mode-options label:active { transform: scale(.98); }
+.mode-options strong { font-family: var(--condensed); font-size: 23px; font-weight: 700; line-height: 1.1; text-transform: uppercase; }
+.mode-options small { margin-top: 4px; font-family: var(--font-barlow), sans-serif; font-size: 14px; font-weight: 400; }
+.smart-form-shell .mode-options label:has(:checked) { background: linear-gradient(180deg, hsl(var(--mode)), hsl(var(--mode) / .86)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
+.smart-form-shell .mode-options label:has(:checked) :is(strong, small) { color: #12130f; }
+.smart-form-shell .mode-options label[data-closed] { border: 1px dashed hsl(var(--border)); background: none; box-shadow: none; }
+.limit-field { border: 0; border-radius: 12px; background: hsl(var(--fill)); }
+.review-section .bg-card { border: 0; background: none; padding-inline: 0; }
+
+/* The pick, drawn like the card members get. */
+.pick-card { position: relative; isolation: isolate; overflow: hidden; padding: 18px 18px 14px; border-radius: 14px; border-top: 4px solid hsl(var(--mode, 220 8% 40%)); background: #08090b; container-type: inline-size; }
+.pick-card::before { content: ''; position: absolute; inset: 0; z-index: -2; background: radial-gradient(120% 130% at 100% 15%, color-mix(in srgb, var(--team, #2b3038) 82%, #08090b), color-mix(in srgb, var(--team, #2b3038) 26%, #08090b) 52%, #08090b 78%); }
+.pick-card[data-sides]::before { background: linear-gradient(104deg, #08090b 34%, rgb(8 9 11 / .78) 60%, rgb(8 9 11 / .2)), linear-gradient(104deg, var(--away) 74.7%, #08090b 74.8% 75.3%, var(--home) 75.4%); }
+.pick-kicker { display: flex; flex-wrap: wrap; column-gap: 8px; padding-left: 10px; border-left: 4px solid hsl(var(--mode, 220 8% 50%)); font-family: var(--condensed); font-size: 15px; font-weight: 600; letter-spacing: .09em; line-height: 1.25; text-transform: uppercase; color: #d9dce1; }
+.pick-kicker b { font-weight: 600; color: hsl(var(--mode, 220 8% 78%)); }
+.pick-card .pick-words { display: block; min-height: 112px; margin-top: 12px; padding: 0; border: 0; font-family: var(--condensed); font-weight: 700; line-height: .98; text-transform: uppercase; overflow-wrap: anywhere; }
+.pick-who { font-size: clamp(34px, 14cqi, 52px); color: #fff; text-wrap: balance; }
+.pick-who[data-long] { font-size: clamp(28px, 10cqi, 38px); }
+.pick-who small { display: block; font-size: .56em; font-weight: 600; color: #d3d6db; }
+.pick-what { margin-top: 6px; padding-bottom: 2px; font-size: clamp(25px, 9cqi, 33px); background: linear-gradient(180deg, #fff, #c3c7ce); -webkit-background-clip: text; background-clip: text; color: transparent; }
+[data-mode="official"] .pick-what { background-image: var(--gold-type); }
+[data-mode="track-only"] .pick-what { background-image: var(--steel-type); }
+.pick-facts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; margin: 14px -18px 0; padding: 12px 18px 0; border-top: 1px solid hsl(var(--mode, 220 8% 50%) / .55); font-family: var(--condensed); }
+.pick-facts dt { font-size: 13px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: #b6bac1; }
+.pick-facts dd { font-size: 25px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.pick-facts dd[data-empty] { color: #8b9098; }
+.pick-where { margin-top: 8px; font-size: 14px; line-height: 1.4; color: #c6cad0; }
+.pick-card .participant-artwork { position: absolute; inset: 0 0 auto auto; z-index: -1; width: 62%; height: 190px; margin: 0; border: 0; opacity: .5; -webkit-mask-image: linear-gradient(90deg, transparent, #000 60%); mask-image: linear-gradient(90deg, transparent, #000 60%); }
+.pick-card .participant-artwork-stage { height: 190px; background: none; }
+.pick-card .participant-artwork-stage::after, .pick-card :is(.participant-artwork-watermark, .participant-artwork-caption, .participant-team-monogram) { display: none; }
+.pick-card :is(.participant-team-crest, .participant-primary-logo) { inset: 12px 8px auto auto; margin: 0; width: 160px; height: 160px; }
+.pick-card .participant-initials { inset: 30px 10px auto auto; width: 150px; height: 104px; color: rgb(255 255 255 / .28); }
+.pick-card .participant-matchup-logos { align-items: start; justify-content: end; gap: 8px; padding: 12px; }
+.pick-card .participant-matchup-logo { width: 64px; height: 64px; flex-basis: 64px; }
+.pick-card :is(.participant-matchup-initials, .participant-matchup-at) { display: none; }
+
+/* The slip, and the bar that is always in reach. */
+.bet-slip-panel { border: 0; border-radius: 18px; background: hsl(220 12% 9%); padding: 18px; box-shadow: 0 24px 60px rgb(0 0 0 / .4); }
+.slip-heading { display: flex; align-items: baseline; justify-content: space-between; padding: 0; border: 0; }
+.slip-heading p { color: hsl(var(--muted-foreground)); font-weight: 500; }
+.submit-button, .bet-slip-panel .submit-button[type="submit"] { height: auto; min-height: 54px; border-radius: 12px; font-size: 18px; }
+.bet-slip-panel [data-testid="slip-leg"] { border: 0; border-radius: 12px; background: hsl(var(--fill)); }
+.bet-slip-panel [data-testid="slip-leg"] p:first-child { font-family: var(--condensed); font-size: 21px; font-weight: 600; line-height: 1.15; }
+.bet-slip-panel [data-testid="slip-leg"] .text-xs { margin-top: 2px; font-size: 13px; }
+.late-dialog h2 { font-family: var(--condensed); font-size: 27px; font-weight: 700; line-height: 1; text-transform: uppercase; }
+.submit-button[data-mode="official"] { background: linear-gradient(180deg, #eed28d, #cda24c); }
+.submit-button[data-mode="track-only"] { background: linear-gradient(180deg, #cfe0f1, #93b4d6); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.receipt-shell .bet-slip-panel { background: none; box-shadow: none; padding: 0; }
+.receipt-outcome h2 { font-family: var(--condensed); font-size: 36px; font-weight: 700; line-height: 1; text-transform: uppercase; }
+.receipt-shell .pick-card { animation: settle var(--dur-base) var(--ease-out); }
+@keyframes settle { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+@media (min-width: 1024px) {
+  .slip-column { padding-top: 0; }
+}
+@media (max-width: 1023px) {
+  .slip-sheet .bet-slip-panel { border-radius: 22px 22px 0 0; padding-top: 22px; }
+  .mobile-slip-bar { grid-template-columns: minmax(0, 1fr); border-top: 0; background: linear-gradient(100deg, color-mix(in srgb, var(--team, #16181d) 46%, #0d0e11), #0d0e11 70%); box-shadow: 0 -14px 40px rgb(0 0 0 / .55); }
+  .slip-progress { position: absolute; inset: 0 0 auto; height: 3px; background: hsl(var(--foreground)); transform-origin: 0 0; transition: transform var(--dur-base) var(--ease-out); }
+  .slip-peek strong { font-family: var(--condensed); font-size: 22px; font-weight: 700; line-height: 1.15; text-transform: uppercase; }
+  .slip-peek strong:has(b) { display: flex; gap: 7px; }
+  .slip-peek strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .slip-peek > span { flex: 1; }
+  .slip-peek strong b { flex: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; color: hsl(var(--mode, 220 8% 82%)); }
+  .slip-peek small { color: #c3c7ce; }
+}

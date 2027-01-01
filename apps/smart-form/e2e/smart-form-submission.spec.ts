@@ -585,8 +585,8 @@ test('live-offer search flow supports canonical entity selection and successful 
   await expect(page.getByText('Pick Saved')).toBeVisible();
   await expect(page.getByText('Pick not submitted', { exact: true })).toHaveCount(0);
   await expect(page.getByText('pick_test_123')).toBeVisible();
-  await expect(page.getByText('Conviction')).toBeVisible();
-  await expect(page.getByText('8/10')).toBeVisible();
+  await expect(page.getByText('Conviction').first()).toBeVisible();
+  await expect(page.getByText('8/10').first()).toBeVisible();
 
   expect(submittedPayload).not.toBeNull();
   expect(submittedPayload?.market).toBe('player.assists');
@@ -1284,7 +1284,7 @@ test('total fallback keeps the selected matchup compact when live offers are mis
   await expect(page.locator('form').getByText('Market family', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Matchup locked from Browse Setup: Knicks @ Celtics')).toBeVisible();
   await expect(page.getByRole('button', { name: /Over.*Enter total/i })).toBeVisible();
-  await expect(page.getByTestId('participant-artwork').getByRole('heading')).toHaveText('Knicks @ Celtics');
+  await expect(page.locator('.bet-slip-panel [data-slip-label="Pick"]')).toContainText('Knicks @ Celtics');
   await expect(page.getByRole('button', { name: /Under.*Enter total/i })).toBeVisible();
   await expect(page.getByLabel('Matchup')).toHaveCount(0);
   await expect(page.getByLabel('Over / Under')).toHaveCount(0);

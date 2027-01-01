@@ -354,8 +354,8 @@ for (const scenario of cases) {
     }
     await page.getByRole('button', { name: scenario.offerButton }).click();
     await expect(page.getByLabel('Odds', { exact: true })).toHaveValue(scenario.odds > 0 ? '+' + scenario.odds : String(scenario.odds));
-    const selectionText = ['Fixture Away Football', 'Fixture Away Football -3.5', 'U 47.5', 'Fixture Quarterback Passing Yards O 245.5'][scenario.offerIndex];
-    await expect(page.getByText(selectionText, { exact: true }).last()).toBeVisible();
+    const cardText = [/Fixture Away Football\s*To win/i, /Fixture Away Football\s*-3\.5/i, /Under 47\.5/i, /Fixture Quarterback\s*Over 245\.5 Passing Yards/i][scenario.offerIndex];
+    await expect(page.locator('.bet-slip-panel [data-slip-label="Pick"]')).toContainText(cardText);
     await page.getByRole('button', { name: '8', exact: true }).click();
     await chooseTrackOnly(page);
     await page.locator('[data-testid="smart-form-submit-button"]:visible').click();

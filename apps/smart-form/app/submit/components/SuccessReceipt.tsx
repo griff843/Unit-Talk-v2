@@ -7,9 +7,10 @@ import type { SubmitPickResult } from '@/lib/api-client';
 import type { LegSummary } from '@/lib/bet-slip';
 import type { BetFormValues } from '@/lib/form-schema';
 import { resolveDeliveryDisposition } from '@/lib/delivery-disposition';
-import { buildSelectionString, formatObservedAt, MANUAL_PLAYER_PROVENANCE } from '@/lib/form-utils';
+import { buildSelectionString, calcPayout, formatObservedAt, MANUAL_PLAYER_PROVENANCE } from '@/lib/form-utils';
 import { formatGoodDownTo, resolveGoodDownTo } from '@/lib/good-down-to';
 import { getMarketTypeLabel } from '@/lib/market-types';
+import { PickCard } from './PickCard';
 
 interface SuccessReceiptProps {
   result: SubmitPickResult;
@@ -47,11 +48,12 @@ function formatOdds(odds: number): string {
 }
 
 /** What both receipts share: the server's outcome, the pick's id and the way back to the form. */
-function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, children }: {
+function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, card, children }: {
   result: SubmitPickResult;
   onSubmitAnother: () => void;
   onSameGame?: (() => void) | undefined;
   startedNotice?: string | null;
+  card?: React.ReactNode;
   children: React.ReactNode;
 }) {
   // UTV2-1925: read from `result` -- what the SERVER determined -- never from
@@ -63,8 +65,9 @@ function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, children 
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, []);
   return (
     <div className="bet-slip-panel rounded-2xl p-6 sm:p-8 max-w-md w-full mx-auto space-y-6">
+      {card}
       <div className="receipt-outcome" data-outcome={disposition.kind} role="status">
-        {(result.deliveryPosture === 'track-only' || result.deliveryPosture === 'delivered') && (
+        {!card && (result.deliveryPosture === 'track-only' || result.deliveryPosture === 'delivered') && (
           <p className="receipt-mode" data-mode={result.deliveryPosture === 'track-only' ? 'track-only' : 'official'}>
             {result.deliveryPosture === 'track-only' ? 'Track Only' : 'Official pick'}
           </p>
@@ -78,6 +81,11 @@ function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, children 
 
       {startedNotice && <p className="started-notice">{startedNotice}</p>}
 
+      <div className="receipt-actions">
+        <Button onClick={onSubmitAnother} variant="secondary">Submit Another Pick</Button>
+        {onSameGame && <Button onClick={onSameGame} variant="outline">Another on this game</Button>}
+      </div>
+
       <Separator className="bg-border/50" />
 
       {children}
@@ -87,13 +95,6 @@ function Receipt({ result, onSubmitAnother, onSameGame, startedNotice, children 
       <div className="space-y-2.5">
         <Row label="Pick ID" value={result.pickId} />
         <Row label="Status" value={result.lifecycleState} />
-      </div>
-
-      <Separator className="bg-border/50" />
-
-      <div className="receipt-actions">
-        <Button onClick={onSubmitAnother} variant="secondary">Submit Another Pick</Button>
-        {onSameGame && <Button onClick={onSameGame} variant="outline">Another on this game</Button>}
       </div>
     </div>
   );
@@ -142,10 +143,14 @@ export function SuccessReceipt({
   const oddsDisplay = formatOdds(v.odds);
   const goodDownTo = resolveGoodDownTo(v);
   // A repeat keeps the stake it was first saved with, whatever was typed this time.
-  const unitsDisplay = `${result.duplicate ? result.savedUnits ?? v.units : v.units}u`;
+  const stake = result.duplicate ? result.savedUnits ?? v.units : v.units;
+  const unitsDisplay = `${stake}u`;
+  // The card says Official or Track Only from the server's answer, never from what was asked for.
+  const mode = result.deliveryPosture === 'track-only' ? 'track-only' : result.deliveryPosture === 'delivered' ? 'official' : 'unset';
 
   return (
-    <Receipt result={result} onSubmitAnother={onSubmitAnother} onSameGame={onSameGame} startedNotice={startedNotice}>
+    <Receipt result={result} onSubmitAnother={onSubmitAnother} onSameGame={onSameGame} startedNotice={startedNotice}
+      card={<PickCard values={v} mode={mode} kicker={mode === 'unset' ? 'Your pick' : undefined} sportsbookName={sportsbookName ?? v.sportsbook} units={stake} wins={calcPayout(stake, v.odds)} />}>
       <div className="space-y-2.5">
         {v.capper && <Row label="Capper" value={v.capper} />}
         <Row label="Sport" value={v.sport.toUpperCase()} />
