@@ -264,3 +264,13 @@ export function resolveSgoUsagePolicy(
     errors: [],
   };
 }
+
+/** Used when a caller sets none. Production always does. */
+export const DEFAULT_DB_WRITE_POLICY: ProviderIngestionDbWritePolicy = {
+  statementTimeoutMs: 15_000,
+  lockTimeoutMs: 5_000,
+  maxBatchSize: 500,
+  mergeChunkSize: 250,
+  retryMaxAttempts: 2,
+  retryBackoffMs: 1_000,
+};

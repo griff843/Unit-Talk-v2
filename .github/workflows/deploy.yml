@@ -102,6 +102,7 @@ jobs:
           REQUESTED_IMAGE_TAG: ${{ inputs.image_tag }}
           UNIT_TALK_INGESTOR_LEAGUES: ${{ vars.UNIT_TALK_INGESTOR_LEAGUES }}
           UNIT_TALK_INGESTOR_POLL_MS: ${{ vars.UNIT_TALK_INGESTOR_POLL_MS }}
+          UNIT_TALK_OPEN_PICK_CHECK_MS: ${{ vars.UNIT_TALK_OPEN_PICK_CHECK_MS }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY }}
@@ -293,6 +294,7 @@ jobs:
               # NAME=value lines; the webhook is only checked for presence.
               if ! sgo_data_env=$(pnpm exec tsx -e '
                 import { resolveSgoUsagePolicy, resolveStorageLimits } from "./apps/ingestor/src/provider-ingestion-policy.ts";
+                import { openPickCheckMs } from "./packages/config/src/env.ts";
                 const env = process.env;
                 const text = (name: string) => env[name]?.trim() ?? "";
                 const { errors } = resolveSgoUsagePolicy(env);
@@ -307,6 +309,11 @@ jobs:
                 const poll = text("UNIT_TALK_INGESTOR_POLL_MS");
                 if (!/^[1-9][0-9]*$/.test(poll) || !Number.isSafeInteger(Number(poll))) {
                   problems.push("UNIT_TALK_INGESTOR_POLL_MS must be a positive whole number");
+                }
+                // Optional. Unset leaves the separate checks of games with an open pick off.
+                const openPicks = text("UNIT_TALK_OPEN_PICK_CHECK_MS");
+                if (openPicks && openPickCheckMs({ UNIT_TALK_OPEN_PICK_CHECK_MS: openPicks }) === null) {
+                  problems.push("UNIT_TALK_OPEN_PICK_CHECK_MS must be unset, or a whole number from 60000 to 300000");
                 }
                 if (!text("SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL")) {
                   problems.push("the secret UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing, so a recorded stop could not alert a person");
@@ -326,6 +333,7 @@ jobs:
                   ...limits.map((limit) => "UNIT_TALK_SGO_MAX_" + limit + "=" + text("UNIT_TALK_SGO_MAX_" + limit)),
                   "UNIT_TALK_SGO_BUDGET_HEADROOM=" + (text("UNIT_TALK_SGO_BUDGET_HEADROOM") || "0.7"),
                   "UNIT_TALK_SGO_STOP_FRACTION=" + (text("UNIT_TALK_SGO_STOP_FRACTION") || "0.8"),
+                  ...(openPicks ? ["UNIT_TALK_OPEN_PICK_CHECK_MS=" + openPicks] : []),
                   ...(clearId ? ["UNIT_TALK_SGO_STOP_CLEAR_ID=" + clearId] : []),
                   ...["UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES", "UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES"].filter((name) => text(name)).map((name) => name + "=" + text(name)),
                 ];
@@ -1055,7 +1063,7 @@ jobs:
           # output that contains a secret's value; that lands here too.)
           _data_env=()
           if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
-            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_OPEN_PICK_CHECK_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
             while IFS= read -r _line; do
               [ -n "$_line" ] || continue
               if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
@@ -2031,7 +2039,7 @@ jobs:
           # output that contains a secret's value; that lands here too.)
           _data_env=()
           if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
-            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_OPEN_PICK_CHECK_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
             while IFS= read -r _line; do
               [ -n "$_line" ] || continue
               if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then

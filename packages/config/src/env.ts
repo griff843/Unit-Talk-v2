@@ -35,6 +35,8 @@ export interface AppEnv {
   ODDS_API_KEY?: string | undefined;
   UNIT_TALK_INGESTOR_LEAGUES?: string | undefined;
   UNIT_TALK_INGESTOR_POLL_MS?: string | undefined;
+  /** How often games with an open pick are read on their own. Unset is off. See openPickCheckMs. */
+  UNIT_TALK_OPEN_PICK_CHECK_MS?: string | undefined;
   // Adaptive on-peak / off-peak poll scheduling (parsed by apps/ingestor/src/scheduler.ts).
   // Must live in AppEnv so loadEnvironment() surfaces them at runtime — values set only in
   // the container/deploy env are invisible to the ingestor unless declared here.
@@ -256,6 +258,7 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     ODDS_API_KEY: optionalEnv('ODDS_API_KEY', merged),
     UNIT_TALK_INGESTOR_LEAGUES: optionalEnv('UNIT_TALK_INGESTOR_LEAGUES', merged),
     UNIT_TALK_INGESTOR_POLL_MS: optionalEnv('UNIT_TALK_INGESTOR_POLL_MS', merged),
+    UNIT_TALK_OPEN_PICK_CHECK_MS: optionalEnv('UNIT_TALK_OPEN_PICK_CHECK_MS', merged),
     UNIT_TALK_INGESTOR_SCHEDULING_ENABLED: optionalEnv('UNIT_TALK_INGESTOR_SCHEDULING_ENABLED', merged),
     UNIT_TALK_INGESTOR_PEAK_POLL_MS: optionalEnv('UNIT_TALK_INGESTOR_PEAK_POLL_MS', merged),
     UNIT_TALK_INGESTOR_OFFPEAK_POLL_MS: optionalEnv('UNIT_TALK_INGESTOR_OFFPEAK_POLL_MS', merged),
@@ -826,4 +829,14 @@ function pushUniqueSgoKey(target: string[], seen: Set<string>, rawValue: string)
 
   seen.add(value);
   target.push(value);
+}
+
+/**
+ * How often games with an open pick are checked, or null when that is off. The collector reads
+ * their prices and the API judges them at this pace. Anything but 60000 to 300000 is off.
+ */
+export function openPickCheckMs(env: Pick<AppEnv, 'UNIT_TALK_OPEN_PICK_CHECK_MS'>): number | null {
+  const raw = env.UNIT_TALK_OPEN_PICK_CHECK_MS?.trim() ?? '';
+  const ms = Number(raw);
+  return /^\d+$/.test(raw) && ms >= 60_000 && ms <= 300_000 ? ms : null;
 }
