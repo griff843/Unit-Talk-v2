@@ -6,6 +6,7 @@ import {
   buildPresentationEmbed,
   buildResultPresentation,
   DISCORD_MEDIA_HOST_ALLOWLIST,
+  type PresentationEmbed,
 } from './discord-presentation.js';
 import { buildRecapEmbedData } from './recap-embed.js';
 import { buildResultReply, type ResultReplyInput } from './result-reply.js';
@@ -192,6 +193,22 @@ test('a parlay lists every leg under one price and one stake', () => {
     assert.equal(embed.fields.find((field) => field.name === 'Odds')?.value, '+377');
     assert.equal(embed.fields.some((field) => field.name === 'Market'), false);
   }
+});
+
+test('an open parlay gives each leg its own start when the games differ, and a settled one gives none', () => {
+  const ticket = (...starts: (string | undefined)[]) => ({
+    odds: 377,
+    eventTime: '2027-01-03T00:30:00Z',
+    legs: starts.map((startsAt, index) => ({ selection: `Leg ${index}`, eventName: 'A @ B', odds: 100, startsAt })),
+  });
+  const shown = (embed: PresentationEmbed) => embed.fields.find((field) => field.name === 'Legs')?.value;
+  const [first, second] = ['2027-01-03T00:30:00Z', '2027-01-04T18:00:00Z'];
+  const differ = buildPickPresentation('official-pick', ticket(first, second));
+  assert.equal(shown(differ), '1. Leg 0 (+100) · A @ B · <t:1798936200:f>\n2. Leg 1 (+100) · A @ B · <t:1799085600:f>');
+  assert.equal(differ.fields.find((field) => field.name === 'First Game')?.value, '<t:1798936200:F>');
+  assert.doesNotMatch(shown(buildPickPresentation('official-pick', ticket(first, first)))!, /<t:/u);
+  assert.match(shown(buildPickPresentation('official-pick', ticket(first, undefined)))!, /<t:1798936200:f>\n2\. Leg 1 \(\+100\) · A @ B$/u);
+  assert.doesNotMatch(shown(buildResultPresentation({ ...ticket(first, second), result: 'win' }))!, /<t:/u);
 });
 
 const reply = (input: Partial<ResultReplyInput>) =>

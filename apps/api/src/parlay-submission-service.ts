@@ -216,10 +216,16 @@ async function checkLeg(
   }
 
   const eventId = readText(metadata, 'eventId');
+  const shownStart = readText(metadata, 'eventTime');
   const sport = readText(metadata, 'sport') ?? readText(metadata, 'participantResolution', 'sportId') ?? '';
   return {
     saved,
-    display: { selection: legText(market, leg.selection), eventName: eventName || null, odds },
+    display: {
+      selection: legText(market, leg.selection),
+      eventName: eventName || null,
+      odds,
+      ...(shownStart ? { startsAt: shownStart } : {}),
+    },
     key: computeSubmissionIdempotencyKey(single),
     sport,
     games: [
@@ -241,6 +247,7 @@ function buildTicket(
   const starts = legs.flatMap((leg) => (leg.startsAt ? [leg.startsAt] : []));
   const breakdown = readPickBreakdown(given);
   const first = starts.sort((left, right) => Date.parse(left) - Date.parse(right))[0];
+  const shown = legs.every((leg) => leg.display.startsAt);
   return {
     source: payload.source,
     submittedBy: payload.submittedBy,
@@ -265,7 +272,7 @@ function buildTicket(
       sameGame,
       oddsSource: payload.odds === undefined ? 'legs' : 'sportsbook',
       // When the first leg starts, the ticket is closed.
-      ...(first && starts.length === legs.length ? { eventTime: first, eventStartTime: first } : {}),
+      ...(first && starts.length === legs.length ? { eventStartTime: first, ...(shown ? { eventTime: first } : {}) } : {}),
     },
   };
 }

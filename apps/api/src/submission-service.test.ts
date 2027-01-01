@@ -2923,6 +2923,25 @@ test('processSubmission normalizes event identity fields into pick metadata', as
   assert.equal(metadata['submittedBy'], 'griff843');
 });
 
+test('a game with a date but no start gives members no start time', async () => {
+  const repositories = createInMemoryRepositoryBundle();
+  const event = await repositories.events.upsertByExternalId({
+    externalId: 'evt-no-start', sportId: 'NBA', eventName: 'Lakers vs Celtics', eventDate: '2026-04-14',
+    status: 'scheduled', metadata: { starts_at: null },
+  });
+  const created = await processSubmission(
+    {
+      source: 'smart-form', submittedBy: 'griff843', market: 'player_points_ou', selection: 'LeBron James Over 27.5',
+      line: 27.5, odds: -110, eventName: 'Lakers vs Celtics', metadata: { eventId: event.id },
+    },
+    repositories,
+  );
+  const metadata = created.pick.metadata as Record<string, unknown>;
+  // Midnight UTC on the date would read as 8 PM the evening before.
+  assert.equal(metadata['eventTime'], undefined);
+  assert.equal(metadata['eventStartTime'], '2026-04-14T00:00:00Z');
+});
+
 test('processSubmission upgrades smart-form playerId metadata into canonical participantId', async () => {
   const repositories = createInMemoryRepositoryBundle();
   const participant = await repositories.participants.upsertByExternalId({

@@ -1,4 +1,5 @@
 import { BEST_BET_UNITS } from '@unit-talk/contracts';
+import { discordGameTime } from './game-time.js';
 
 /**
  * Pure Discord presentation. Callers supply canonical data and retain all
@@ -193,6 +194,8 @@ export interface PresentationLeg {
   selection: string;
   eventName?: string | null | undefined;
   odds?: number | null | undefined;
+  /** When the leg's game starts. Shown on an open parlay whose games start at different times. */
+  startsAt?: string | null | undefined;
   outcome?: string | null | undefined;
 }
 const LEG_OUTCOMES: Readonly<Record<string, string>> = {
@@ -206,7 +209,9 @@ const FIELD_MAX = 1024;
 /** Leaves room for the rest of the message: Discord allows 6000 characters in all. */
 const LEGS_MAX = 3600;
 /** Every leg on its own line, in as many fields as that takes. Only whole lines move to the next field. */
-function legFields(legs: readonly PresentationLeg[]): PresentationField[] {
+function legFields(legs: readonly PresentationLeg[], open = false): PresentationField[] {
+  const starts = legs.map((leg) => (open ? discordGameTime(leg.startsAt) : null));
+  const startsDiffer = new Set(starts).size > 1;
   const share = Math.min(FIELD_MAX, Math.floor(LEGS_MAX / Math.max(legs.length, 1)) - 1);
   const write = (withGame: boolean) =>
     legs.map((leg, index) => {
@@ -215,7 +220,7 @@ function legFields(legs: readonly PresentationLeg[]): PresentationField[] {
       const start = `${index + 1}. `;
       const end = [
         odds ? ` (${odds})` : '',
-        ...[withGame ? knownText(leg.eventName) : undefined, outcome].map((text) =>
+        ...[withGame ? knownText(leg.eventName) : undefined, startsDiffer ? starts[index] : undefined, outcome].map((text) =>
           text ? ` · ${text}` : '',
         ),
       ].join('');
@@ -315,7 +320,6 @@ export function buildPickPresentation(
   // The legs are listed in full below, so the title only says what kind of ticket it is.
   const selection = legs.length > 0 ? `${legs.length}-leg parlay` : knownText(input.selection);
   const line = pickTitleLine(selection, input.market, input.line);
-  const eventTime = sourceTimestamp(input.eventTime);
   return buildPresentationEmbed(family, {
     title: selection
       ? `${DISCORD_FAMILIES[family]} · ${selection}${line}`
@@ -324,7 +328,7 @@ export function buildPickPresentation(
       .filter(Boolean)
       .join(' | '),
     fields: [
-      ...legFields(legs),
+      ...legFields(legs, true),
       {
         name: 'Market',
         value: legs.length > 0 ? undefined : knownText(input.market),
@@ -345,9 +349,7 @@ export function buildPickPresentation(
       { name: 'Capper', value: knownText(input.capper), inline: true },
       {
         name: legs.length > 0 ? 'First Game' : 'Game Time',
-        value: eventTime
-          ? `<t:${Math.floor(Date.parse(eventTime) / 1000)}:f>`
-          : undefined,
+        value: discordGameTime(input.eventTime, 'F'),
         inline: true,
       },
       { name: 'Thesis', value: knownText(input.notes), inline: false },

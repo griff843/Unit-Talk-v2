@@ -211,8 +211,8 @@ test('a parlay is one pick, one delivery and a row for each leg', async (t) => {
   assert.equal(pick.selection, '2-leg parlay: Aces ML + Over 210.5');
   const metadata = pick.metadata as Record<string, unknown>;
   assert.deepEqual(metadata['legs'], [
-    { selection: 'Aces ML', eventName: a.eventName, odds: 150 },
-    { selection: 'Over 210.5', eventName: b.eventName, odds: -110 },
+    { selection: 'Aces ML', eventName: a.eventName, odds: 150, startsAt: START },
+    { selection: 'Over 210.5', eventName: b.eventName, odds: -110, startsAt: START },
   ]);
   const legs = (await w.repos.pickLegs!.listByPickIds([pick.id])).get(pick.id)!;
   assert.deepEqual(legs.map((leg) => [leg.position, leg.market, leg.odds]), [
