@@ -5217,6 +5217,63 @@ test('WORK-2026121522 rule 7: a renamed field is recorded as a cycle failure the
   assert.match(empty?.lastError ?? '', /consensus\/total 1 of 1/);
 });
 
+test('a round is marked as having no games only when SGO lists none and we hold none that are due', async () => {
+  const snapshotAt = new Date().toISOString();
+  const inHours = (hours: number) => new Date(Date.parse(snapshotAt) + hours * 3_600_000).toISOString();
+  const poll = async (
+    body: unknown,
+    stored: { startsAt?: string; sportId?: string; status?: 'scheduled' | 'completed' | 'postponed' } | null = null,
+    breakReads = false,
+  ) => {
+    const repositories = createInMemoryIngestorRepositoryBundle();
+    if (stored) {
+      await repositories.events.upsertByExternalId({
+        externalId: 'stored-fight',
+        sportId: stored.sportId ?? 'MMA',
+        eventName: 'A vs B',
+        eventDate: (stored.startsAt ?? inHours(24)).slice(0, 10),
+        status: stored.status ?? 'scheduled',
+        metadata: stored.startsAt ? { starts_at: stored.startsAt } : {},
+      });
+    }
+    if (breakReads) {
+      repositories.events.listStartedBySnapshot = async () => {
+        throw new Error('database unavailable');
+      };
+    }
+    const seen: Array<{ failureCategory?: string | null | undefined; stageStatus?: string; metadata?: unknown }> = [];
+    const original = repositories.providerOffers.upsertCycleStatus.bind(repositories.providerOffers);
+    repositories.providerOffers.upsertCycleStatus = async (input) => {
+      seen.push(input);
+      return original(input);
+    };
+    await ingestLeague('UFC', 'test-key', repositories, {
+      snapshotAt,
+      skipResults: true,
+      fetchImpl: async () =>
+        new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    const last = seen.at(-1);
+    // Never stored as a good round: a feed that lists nothing anywhere still goes stale.
+    assert.equal(last?.failureCategory, 'zero_offers');
+    assert.equal(last?.stageStatus, 'failed');
+    return (last?.metadata as { noGamesListed?: boolean }).noGamesListed;
+  };
+  const none = { data: [] };
+  assert.equal(await poll(none), true);
+  assert.equal(await poll(none, { startsAt: inHours(-3) }), true, 'started');
+  assert.equal(await poll(none, { startsAt: inHours(20 * 24) }), true, 'after the window we ask for');
+  assert.equal(await poll(none, { startsAt: inHours(24), status: 'postponed' }), true);
+  assert.equal(await poll(none, { startsAt: inHours(24), sportId: 'NBA' }), true, 'another sport');
+
+  assert.equal(await poll(none, { startsAt: inHours(24) }), false, 'a stored fight lost its prices');
+  assert.equal(await poll(none, {}), false, 'start unknown');
+  assert.equal(await poll(none, null, true), false, 'stored games not readable');
+  assert.equal(await poll({ data: [{ ...createSgoApiEvent(), odds: {} }] }), false, 'listed without prices');
+  assert.equal(await poll({ data: ['?'] }), false, 'unreadable game');
+  assert.equal(await poll({ message: 'changed shape' }), false, 'unreadable reply');
+});
+
 test('WORK-2026121522: the daemon refuses staging mode while the merge function has the open-price fault', async () => {
   // Production leaves the setting unset, and a blank value must start too.
   for (const value of [undefined, '', '  ', 'off', ' OFF ']) {
