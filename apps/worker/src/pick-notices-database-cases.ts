@@ -66,7 +66,7 @@ const kinds = () => posts.map((post) => post.title.split(' ')[0]);
 const statuses = async () => ((await sql('select status from pick_notices order by id')) || '').split('\n').filter(Boolean);
 
 const authorized = { deliveryAuthorization: { version: 'human-capper-delivery/v1', decision: 'authorized', authority: 'server-allowlist', capperId: 'griff', allowlistSource: 'X', decidedAt: '2026-12-29T00:00:00Z' } };
-async function pick(options: { metadata?: object; deliver?: boolean; receiptChannel?: string } = {}): Promise<string> {
+async function pick(options: { metadata?: object; deliver?: boolean; receiptChannel?: string; target?: string } = {}): Promise<string> {
   const id = randomUUID();
   const submission = randomUUID();
   const metadata = options.metadata ?? { capper: 'griff', distributionMode: 'delivery-eligible', ...authorized };
@@ -79,8 +79,9 @@ async function pick(options: { metadata?: object; deliver?: boolean; receiptChan
     await sql(`select transition_pick_lifecycle('${id}','validated','queued','promoter','test'); select transition_pick_lifecycle('${id}','queued','posted','poster','test')`);
     return id;
   }
-  await sql(`select enqueue_distribution_atomic('${id}','validated','queued','promoter','test',now(),'discord:official-picks','{}','pick:${id}')`);
-  const row = (await json(`select claim_next_outbox('discord:official-picks','w')`)) as { id: string };
+  const target = options.target ?? 'discord:official-picks';
+  await sql(`select enqueue_distribution_atomic('${id}','validated','queued','promoter','test',now(),'${target}','{}','pick:${id}')`);
+  const row = (await json(`select claim_next_outbox('${target}','w')`)) as { id: string };
   const channel = options.receiptChannel ?? CHANNEL;
   await sql(`select confirm_delivery_atomic('${row.id}','${id}','w','discord.message','sent',${literal(channel)},'m','${row.id}:r',
     ${literal(JSON.stringify({ channelId: channel }))},'queued','posted','poster','test','distribution.sent','{}')`);
@@ -231,6 +232,18 @@ test('updates go to the alerts channel, which is a setting, and results stay wit
   await assert.rejects(sql(`update pick_notice_settings set updates_channel_id = 'alerts-feed'`), /violates check constraint/);
 });
 
+test('an update on a pick outside the official feed never reaches the alerts channel', { skip }, async () => {
+  for (const name of ['exclusive-insights', 'canary']) {
+    await switchTo(false, name);
+    const id = await pick({ target: `discord:${name}`, metadata: { capper: 'griff' } });
+    assert.equal(await update(id, `${id}:line:worse`), true);
+    const authorizedPick = await pick({ target: `discord:${name}` });
+    assert.equal(await update(authorizedPick, `${authorizedPick}:line:worse`), true);
+  }
+  await drain();
+  assert.deepEqual(posts.map((post) => post.channel), [CHANNEL, CHANNEL, CHANNEL, CHANNEL]);
+});
+
 test('an update is dropped once its game has started, even if the start moved after it was saved', { skip }, async () => {
   const id = await pick();
   const start = (text: string) => sql(`insert into events(sport_id, event_name, event_date, external_id, metadata) values((select id from sports limit 1), 'A @ B', current_date, 'game', ${literal(JSON.stringify({ starts_at: text }))})
@@ -242,6 +255,10 @@ test('an update is dropped once its game has started, even if the start moved af
   await about('saved-before', 'game');
   await start(new Date(Date.now() - 1_000).toISOString());
   await drain();
+  for (const text of ['2027-02-31T19:00:00Z', '2027-13-01T19:00:00Z', 'tomorrow']) {
+    await start(text);
+    assert.equal(await sql(`select pick_notice_game_started('{"details":{"eventId":"game"}}')`), 'f', text);
+  }
   await start('soon');
   await about('unreadable-start', 'game');
   await about('unknown-game', 'other');

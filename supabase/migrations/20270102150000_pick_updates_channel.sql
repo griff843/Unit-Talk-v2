@@ -1,4 +1,4 @@
--- Updates on a pick (line, hedge, player) go to one channel for alerts, not to the pick's own post.
+-- Updates on an official pick (line, hedge, player) go to one channel for alerts, not to the pick's own post.
 -- Results and corrections stay where the pick was posted.
 --
 -- The channel is a setting: pick_notice_settings.updates_channel_id. It starts as alerts-feed.
@@ -35,7 +35,7 @@ AS $$
     SELECT 1 FROM public.events e
     WHERE e.external_id = p_body #>> '{details,eventId}'
       -- A start that can't be read as a time must not stop every other update.
-      AND CASE WHEN e.metadata ->> 'starts_at' ~ '^\d{4}-(0\d|1[0-2])-[0-3]\dT[0-2]\d:[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$'
+      AND CASE WHEN e.metadata ->> 'starts_at' ~ '^\d{4}-\d{2}-\d{2}T' AND pg_input_is_valid(e.metadata ->> 'starts_at', 'timestamptz')
                THEN (e.metadata ->> 'starts_at')::timestamptz <= now() ELSE false END);
 $$;
 
@@ -86,9 +86,13 @@ BEGIN
   IF NOT FOUND THEN RETURN false; END IF;
   IF p_kind IN ('line', 'availability') THEN
     IF public.pick_notice_outranked(p_pick_id, p_key) THEN RETURN false; END IF;
-    -- The route names more than one switch for every place members read. Only a canary test pick
-    -- has one, and its updates stay beside it.
-    IF cardinality(v_route.controls) > 1 THEN
+    -- Only official picks: every member who can read the alerts channel may see those. A pick posted
+    -- only for a higher tier, or a canary test, keeps its updates beside it.
+    -- The same row the route reads: the pick's latest sent post.
+    IF (SELECT o.target FROM public.distribution_outbox o
+        WHERE o.pick_id = p_pick_id AND o.status = 'sent' AND o.target LIKE 'discord:%'
+          AND coalesce(o.idempotency_key, '') NOT LIKE 'recap:%'
+        ORDER BY o.created_at DESC, o.id DESC LIMIT 1) = 'discord:official-picks' THEN
       SELECT s.updates_channel_id INTO STRICT v_channel FROM public.pick_notice_settings s;
     END IF;
   END IF;
