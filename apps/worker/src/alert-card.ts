@@ -9,10 +9,8 @@ import {
   bookName,
   finiteMetric,
   inHundred,
-  hedgeCostWords,
   knownText,
   lineMoveWords,
-  resultRange,
   showQuote,
   type BookQuote,
   type PublishedPickPosition,
@@ -77,18 +75,17 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     const hedge = record(details['hedge']);
     const otherSide = { ...position, side: position.side === 'over' ? ('under' as const) : ('over' as const) };
     const other = priced(details['otherQuotes'], otherSide, hedge['other'], hedge['book']);
-    const late = details['late'] === true;
     if (!other || !finiteMetric(hedge['cost'])) return null;
     if (hedge['state'] === 'covered') {
       const { against, ahead } = hedge;
       return finiteMetric(against) && against > 0 && count(ahead)
-        ? { alert: 'covered', altText, other, against, ahead, push: hedge['push'] === true, late }
+        ? { alert: 'covered', altText, other, against, ahead, push: hedge['push'] === true }
         : null;
     }
     const wins = Array.isArray(hedge['wins']) ? (hedge['wins'] as unknown[]) : [];
     const [first, last] = [wins[0], wins.at(-1)];
     if (hedge['state'] !== 'both' || !finiteMetric(first) || !finiteMetric(last) || !finiteMetric(hedge['chance'])) return null;
-    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']), otherwise: hedgeCostWords(hedge['cost']), late };
+    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']) };
   }
 
   if (details['alert'] === 'past-limit') {
@@ -96,7 +93,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       now = priced(details['quotes'], position, status['best'], status['book']),
       limit = knownText(status['limit']);
     return now && limit && count(status['books'])
-      ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0, together: false }
+      ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0 }
       : null;
   }
 
@@ -106,16 +103,13 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       limit = knownText(move['insideLimit']),
       now = priced(details['quotes'], position, move['now'], move['book']);
     if (!now || !count(books) || !finiteMetric(by) || (direction !== 'harder' && direction !== 'easier')) return null;
-    const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction], in: lineMoveWords.in[direction] };
+    const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction] };
     return { alert: 'moved', altText, now, books, words };
   }
 
   const playable = record(details['playable']),
     state = details['alert'],
-    { change, fair, needed, books, breakEven } = playable,
-    against = record(playable['otherSide']),
-    lost = against['bothLose'],
-    side = knownText(against['side']) ?? null;
+    { change, fair, needed, books, breakEven } = playable;
   const now = priced(details['quotes'], position, playable['now'], playable['book']);
   if ((state !== 'late' && state !== 'turned') || playable['state'] !== state || !now || !count(books) || !finiteMetric(needed)) return null;
   return {
@@ -126,14 +120,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     costs: finiteMetric(change) ? inHundred(change) : null,
     fair: finiteMetric(fair) ? inHundred(fair) : null,
     needed: inHundred(needed),
-    gain: playable['gain'] === 'price' ? 'price' : 'number',
     breakEven: finiteMetric(breakEven) ? inHundred(breakEven) : null,
     pastResults: playable['pastResults'] === true,
-    together: details['together'] === true,
-    otherSide: {
-      side,
-      bothLose: against['draw'] === true ? 'A draw can lose both' : !Array.isArray(lost) || !finiteMetric(lost[0]) || !finiteMetric(lost[1]) ? null
-        : side ? `${resultRange([lost[0], lost[1]])} loses both` : 'Both can lose',
-    },
   };
 }
