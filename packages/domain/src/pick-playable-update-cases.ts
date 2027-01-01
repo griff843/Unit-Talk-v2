@@ -57,6 +57,18 @@ test('a market nobody has measured needs a bigger move that every book agrees on
   assert.equal(state(pick('total', 'under', 220.5), two(224.5)), 'turned');
 });
 
+test('the real December 31 picks: an unmeasured line stays quiet when the price may pay for it', () => {
+  const nfl = (providerMarketKey: string) => ({ sport: 'NFL', providerMarketKey });
+  const hill = [offer('betmgm', 37.5, -125, -105), offer('draftkings', 39.5, -113, -111), offer('fanduel', 38.5, -113, -113), offer('pinnacle', 38.5, -120, -104)];
+  assert.equal(state(pick('player_prop', 'over', 35.5, -140), hill, nfl('rushing_yards-all-game-ou')), 'none');
+  assert.equal(state(pick('player_prop', 'over', 35.5, -110), hill.map((quote) => ({ ...quote, overOdds: -113 })), nfl('rushing_yards-all-game-ou')), 'late', 'the same move at the same price');
+  assert.equal(state(pick('player_prop', 'over', 8.5, -155), [offer('draftkings', 9.5, 104, -135)], nfl('defense_combinedTackles-all-game-ou')), 'none');
+  // Spurs and Hornets over 208.5, which lost. Every book had gone below it at about the same price.
+  const spurs = [offer('draftkings', 205.5, -108, -112), offer('fanduel', 206.5, -105, -115), offer('pinnacle', 206.5, -104, -108), offer('bovada', 206.5)];
+  assert.equal(state(pick('total', 'over', 208.5), spurs), 'turned');
+  assert.equal(state(pick('total', 'over', 208.5), spurs.map((quote) => ({ ...quote, overOdds: -125 }))), 'none', 'the easier line costs more');
+});
+
 test('a better price everywhere counts as turned only when the posted price no longer pays', () => {
   assert.equal(state(pick('moneyline', 'over', null, -110), two(null, 105, -125)), 'turned');
   assert.equal(state(pick('moneyline', 'over', null, 150), two(null, 190, -230)), 'turned');

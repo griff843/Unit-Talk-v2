@@ -89,15 +89,18 @@ export function evaluatePickPlayable(
   }
 
   // A line nobody has measured: the size of the move decides, and every book must agree on the direction.
+  // What a point is worth here is unknown, so nothing is said when a price moved the other way to pay for it.
   const moved = evaluatePickLine(position, offers, now, market);
   if (moved.state === 'none') return none(moved.reason);
   const byLine = [...current].sort((left, right) =>
     harderBy(position, left.line!) - harderBy(position, right.line!) || chanceOf(left.odds) - chanceOf(right.odds));
   if (moved.pickNumber === 'better') {
     const best = byLine[0]!;
+    if (current.some((quote) => chanceOf(quote.odds) <= needed - LATE_LIMIT)) return none('a better price may pay for the line');
     const gone = onlyBook || evaluateGoodDownTo(position, { line: position.line, odds: position.odds }, offers, now).state === 'past';
     return gone && harderBy(position, best.line!) > 0 ? said('late', best, null) : none('a book still has the posted number');
   }
+  if (current.some((quote) => chanceOf(quote.odds) >= needed + LATE_LIMIT)) return none('a worse price may pay for the line');
   const toughest = byLine[byLine.length - 1]!;
   return harderBy(position, toughest.line!) < 0 ? said('turned', toughest, null) : none('a book still has the posted number');
 }
