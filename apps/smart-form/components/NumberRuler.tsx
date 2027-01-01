@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { lineScale, mountRuler, nudge, oddsScale, type Ruler } from '@/lib/ruler';
+import { lineScale, mountRuler, nudge, oddsScale, type Ruler } from '../lib/ruler';
 
 export interface NumberRulerProps {
   kind: 'odds' | 'line' | 'spread';
