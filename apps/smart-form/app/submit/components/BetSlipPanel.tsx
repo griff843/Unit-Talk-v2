@@ -14,6 +14,7 @@ import type { LegSummary } from '@/lib/bet-slip';
 import type { ParticipantArtworkProps } from './ParticipantArtwork';
 import { PickCard, pickWords } from './PickCard';
 import { teamColor } from '@/lib/team-colors';
+import { selectionIssues, type PhoneStep } from '@/lib/phone-steps';
 
 export interface ParlayPanelProps {
   odds: number | null;
@@ -61,6 +62,16 @@ interface BetSlipPanelProps {
    * says so, and never presents the player as verified.
    */
   manualPlayerName?: string | null;
+  /** The phone screen the capper is on. A computer shows everything at once. */
+  step?: PhoneStep;
+  /** Games or prices are on screen to tap, so the phone needs no button. */
+  browsing?: boolean;
+  selectionReady?: boolean;
+  /** With legs in the slip, the form holds another one that is not added yet. */
+  newLeg?: boolean;
+  onNext?: () => void;
+  onReview?: () => void;
+  onAddLeg?: () => void;
 }
 
 function LineItem({ label, value }: { label: string; value?: string | number | null }) {
@@ -219,6 +230,13 @@ export function BetSlipPanel({
   legRefusals = {},
   parlay = null,
   manualPlayerName = null,
+  step = 'ticket',
+  browsing = false,
+  selectionReady = false,
+  newLeg = false,
+  onNext,
+  onReview,
+  onAddLeg,
 }: BetSlipPanelProps) {
   const payout = !parlay && values.units && values.odds
     ? calcPayout(values.units, values.odds)
@@ -243,8 +261,8 @@ export function BetSlipPanel({
   // On a phone the slip is a sheet behind the bar. It opens by itself when it has something to say.
   const [sheetOpen, setSheetOpen] = useState(false);
   useEffect(() => {
-    if (slipRefusal || legs.length > 0) setSheetOpen(true);
-  }, [slipRefusal, legs.length]);
+    if (slipRefusal) setSheetOpen(true);
+  }, [slipRefusal]);
   useEffect(() => {
     if (!sheetOpen) return;
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setSheetOpen(false); };
@@ -265,6 +283,14 @@ export function BetSlipPanel({
     if (needsLeg) window.scrollTo({ top: 0 });
     else onSubmit();
   }
+  // On a phone the button follows the screen: on to the ticket, add the leg, or send.
+  const selectionMissing = selectionIssues(values as BetFormValues)[0]?.name;
+  const phoneAction = parlay && newLeg && step === 'ticket' ? { label: `Add leg ${legs.length + 1}`, run: onAddLeg }
+    : step === 'ticket' ? null
+    : selectionReady && (!parlay || newLeg) ? { label: 'Next', run: onNext }
+    : parlay && !needsLeg ? { label: 'Review parlay', run: () => { setSheetOpen(false); onReview?.(); } }
+    : parlay || !selectionMissing ? null
+    : { label: `Add: ${labels[selectionMissing] ?? 'Selection'}`, run: onNext };
   const words = pickWords(values);
   const family = values.marketType ? getMarketTypeFamily(values.marketType as MarketTypeId) : null;
   // The form keeps the leg that was just added, so the card must not offer it as another one.
@@ -383,9 +409,9 @@ export function BetSlipPanel({
       </div>
 
       {/* Phone: the pick so far, and the button that sends it, always in reach. */}
-      <div className="mobile-slip-bar lg:hidden" style={barColor ? { '--team': barColor } as CSSProperties : undefined}>
+      {(!browsing || parlay) && <div className="mobile-slip-bar lg:hidden" data-slip={Boolean(parlay || manualPlayerName) || undefined} style={barColor ? { '--team': barColor } as CSSProperties : undefined}>
         <span className="slip-progress" aria-hidden="true" style={{ transform: `scaleX(${progress})` }} />
-        <button
+        {(parlay || manualPlayerName) && <button
           type="button"
           className="slip-peek"
           aria-expanded={sheetOpen}
@@ -394,18 +420,18 @@ export function BetSlipPanel({
         >
           <span>{parlay ? `${legs.length} ${legs.length === 1 ? 'leg' : 'legs'}` : 'Slip'}</span>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 11.5 9 6.5l5 5" /></svg>
-        </button>
+        </button>}
         <Button
           data-testid="smart-form-submit-button"
           type="submit"
-          onClick={send}
-          disabled={isSubmitting || !(parlay || values.sport) || submissionBlocked}
-          data-mode={nextField || needsLeg ? 'unset' : mode}
+          onClick={phoneAction?.run ?? send}
+          disabled={isSubmitting || !(parlay || values.sport) || (submissionBlocked && !phoneAction)}
+          data-mode={phoneAction ? 'next' : nextField || needsLeg ? 'unset' : mode}
           className="submit-button w-full"
         >
-          {isSubmitting ? <><Spinner className="mr-2 h-4 w-4" />Sending…</> : submitLabel}
+          {isSubmitting ? <><Spinner className="mr-2 h-4 w-4" />Sending…</> : phoneAction?.label ?? submitLabel}
         </Button>
-      </div>
+      </div>}
     </div>
   );
 }

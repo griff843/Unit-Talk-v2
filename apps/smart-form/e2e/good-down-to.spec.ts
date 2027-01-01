@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { chooseTrackOnly, expect, test } from './form-test';
+import { chooseTrackOnly, expect, test, leaveTicket, openSetup, openTicket } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
 // database or delivery is involved, and no name below is a real team.
@@ -47,6 +47,7 @@ async function openSpread(page: Page) {
     return reply({ error: { message: 'Offline fixture endpoint unavailable' } }, 501);
   });
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
   await page.getByRole('button', { name: /Fixture Away @ Fixture Home/ }).click();
@@ -59,6 +60,7 @@ const limitLine = (page: Page) => page.getByLabel('Worst number', { exact: true 
 const limitOdds = (page: Page) => page.getByLabel('Worst price', { exact: true });
 const openLimit = (page: Page) => page.getByText('Good down to (optional)').click();
 async function submit(page: Page) {
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
   await chooseTrackOnly(page);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
@@ -100,6 +102,7 @@ test('choosing the other team clears the limit', async ({ page }) => {
   await openLimit(page);
   await limitLine(page).pressSequentially('-4.5');
   await limitOdds(page).pressSequentially('-115');
+  await leaveTicket(page);
   await price(page, 'Fixture Home').click();
   await expect(limitLine(page)).toHaveValue('');
   await expect(limitOdds(page)).toHaveValue('');

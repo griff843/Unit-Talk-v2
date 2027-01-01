@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { chooseTrackOnly, expect, test } from './form-test';
+import { chooseTrackOnly, expect, test, openSetup, openTicket } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY, never staging/persistence evidence.
 // NFL archived pages audited 2026-09-13 contain no events. All fixture names
@@ -344,18 +344,18 @@ for (const scenario of cases) {
     await page.setViewportSize({ width: 390, height: 844 });
     const { submitted, denied } = await installOfflineFixture(page);
     await page.goto('/submit');
+    await openSetup(page);
     await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
     await page.getByRole('button', { name: 'NFL', exact: true }).click();
+    await openSetup(page);
     await page.getByLabel('Date', { exact: true }).fill('2026-09-13');
     await page.getByRole('button', { name: /Fixture Away Football @ Fixture Home Football/i }).click();
     await page.getByRole('button', { name: scenario.marketButton }).first().click();
-    if (scenario.offerIndex === 3) {
-      await page.getByRole('button', { name: /Fixture Away Football/i }).click();
-    }
     await page.getByRole('button', { name: scenario.offerButton }).click();
     await expect(page.getByLabel('Odds', { exact: true })).toHaveValue(scenario.odds > 0 ? '+' + scenario.odds : String(scenario.odds));
     const cardText = [/Fixture Away Football\s*To win/i, /Fixture Away Football\s*-3\.5/i, /Under 47\.5/i, /Fixture Quarterback\s*Over 245\.5 Passing Yards/i][scenario.offerIndex];
     await expect(page.locator('.live-card [data-slip-label="Pick"]')).toContainText(cardText);
+    await openTicket(page);
     await page.getByRole('button', { name: '8', exact: true }).click();
     await chooseTrackOnly(page);
     await page.locator('[data-testid="smart-form-submit-button"]:visible').click();

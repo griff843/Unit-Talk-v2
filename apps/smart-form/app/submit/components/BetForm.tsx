@@ -38,6 +38,7 @@ import {
   describeSearchResultContext,
   describeOffersState,
   describeUnreadOffers,
+  buildSelectionString,
   formatObservedAt,
   easternDateIso,
   describeInvalidFields,
@@ -134,6 +135,8 @@ import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
 import { teamColor } from '@/lib/team-colors';
 import { LatePickDialog } from './LatePickDialog';
+import { Plate } from '@/components/Plate';
+import { carry, changeScreen, isPhone, isTicketField, selectionIssues, usePhoneBack, type PhoneStep } from '@/lib/phone-steps';
 import { ParlayReceipt, SuccessReceipt, type SubmittedParlay } from './SuccessReceipt';
 
 export { buildParticipantSearchUrl, normalizeParticipantSearchResults };
@@ -148,6 +151,8 @@ const CONVICTION_PRESETS = [6, 7, 8, 9, 10] as const;
 const SPORTSBOOK_SESSION_KEY = 'ut_last_sportsbook';
 /** Remembers on this device whether the capper last browsed games or typed them in. */
 const ENTRY_MODE_KEY = 'ut_entry_mode';
+const LAST_SPORT_KEY = 'ut_last_sport';
+const LAST_MARKET_KEY = 'ut_last_market';
 const CAPPER_SESSION_KEY = 'ut_last_capper';
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'Soccer']);
 
@@ -402,6 +407,14 @@ function normalizeConvictionValue(value: string) {
   }
 
   return clampNumber(Math.round(parsed), 1, 10);
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* ignore */ }
+}
+
+function recall(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
 function readEntryMode(): BrowseMode {
@@ -739,6 +752,14 @@ function gameColors(matchup: MatchupBrowseResult, sport: string | null | undefin
   return { '--away': color('away'), '--home': color('home') } as CSSProperties;
 }
 
+/** "Boston Celtics" as a small place over a big nickname. Colleges and fighters keep their name whole. */
+function SideName({ name, sport }: { name: string; sport: string | null | undefined }) {
+  const split = /^(NBA|NFL|NHL|MLB|WNBA)$/.test(sport ?? '')
+    ? /^(.+?) (Trail Blazers|Red Sox|White Sox|Blue Jays|Maple Leafs|Red Wings|Blue Jackets|Golden Knights|\S+)$/.exec(name)
+    : null;
+  return split ? <><small>{split[1]} </small>{split[2]}</> : <>{name}</>;
+}
+
 /** Away over home, each beside its colour. Read aloud as "Away @ Home". */
 function GameName({ matchup, sport }: { matchup: MatchupBrowseResult; sport: string | null | undefined }) {
   const away = matchup.teams.find((team) => team.role === 'away');
@@ -746,9 +767,9 @@ function GameName({ matchup, sport }: { matchup: MatchupBrowseResult; sport: str
   if (!away || !home) return <span className="game-side">{formatMatchup(matchup)}</span>;
   return (
     <>
-      <span className="game-side" style={teamStyle(sport, away.displayName)}>{away.displayName}</span>
+      <span className="game-side" data-long={/\S{11}|.{18}/.test(away.displayName) || undefined} style={teamStyle(sport, away.displayName)}><SideName name={away.displayName} sport={sport} /></span>
       <span className="sr-only"> @ </span>
-      <span className="game-side" style={teamStyle(sport, home.displayName)}>{home.displayName}</span>
+      <span className="game-side" data-long={/\S{11}|.{18}/.test(home.displayName) || undefined} style={teamStyle(sport, home.displayName)}><SideName name={home.displayName} sport={sport} /></span>
     </>
   );
 }
@@ -986,6 +1007,10 @@ export function BetForm({
   const [offerRecheckNotice, setOfferRecheckNotice] = useState<string | null>(null);
   const offerRecheckRef = useRef(0);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [playerFilter, setPlayerFilter] = useState('');
+  const pricesScrollRef = useRef(0);
+  const tappedRef = useRef<Element | null>(null);
   const [, setOfferAgeTick] = useState(0);
   const [fallbackStart, setFallbackStart] = useState<string | null>(null);
   const submissionGuardRef = useRef<ReturnType<typeof createSessionSubmissionGuard> | null>(null);
@@ -1098,6 +1123,14 @@ export function BetForm({
     setSlipLegs(result.legs);
     setSlipRefusal(null);
     setSportsbookOdds(undefined);
+    // On a phone the next leg starts at the games. What the leg sends is already built.
+    if (isPhone()) {
+      carry();
+      void changeScreen(() => {
+        setTicketOpen(false);
+        if (selectedMatchupId) clearSelectedMatchup();
+      });
+    }
   }
 
   function handleRemoveLeg(id: string) {
@@ -1639,6 +1672,22 @@ export function BetForm({
     return () => window.clearInterval(interval);
   }, []);
 
+  // The form opens on the games of the sport used last, and a game on the market used last.
+  useEffect(() => {
+    const last = recall(LAST_SPORT_KEY);
+    if (catalog?.sports.some((sport) => sport.id === last) && !form.getValues('sport')) form.setValue('sport', last as string);
+  }, [catalog, form]);
+  useEffect(() => {
+    if (!eventBrowse || form.getValues('marketType')) return;
+    const last = recall(LAST_MARKET_KEY);
+    const priced = visibleMarketFamilies.filter((market) => availableOfferFamilies.includes(market));
+    // A phone always opens on prices. A computer has room to ask first.
+    const market = priced.find((candidate) => candidate === last) ?? (isPhone() ? priced[0] : undefined);
+    if (market) form.setValue('marketType', market);
+  // Only when a game's prices arrive: a market the capper clears stays cleared.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventBrowse]);
+
   // A matchup built from two teams carries no start time, so look for the listed game. This only
   // informs the capper: a failed or empty answer changes nothing.
   useEffect(() => {
@@ -1770,6 +1819,7 @@ export function BetForm({
     upsertMatchup(matchup);
     setSelectedMatchupId(matchup.eventId);
     setSetupOpen(false);
+    setPlayerFilter('');
     setEventBrowse((current) => (current?.eventId === matchup.eventId ? current : null));
     setSelectedOffer(null);
     setSelectedOfferParticipantId(null);
@@ -1808,6 +1858,7 @@ export function BetForm({
     form.clearErrors('eventName');
 
     // Scroll to market/pick-details section after a short render delay
+    if (isPhone()) return;
     window.setTimeout(() => {
       marketSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
@@ -2087,6 +2138,41 @@ export function BetForm({
     setOfferRecheckNotice(`${finding} Tap a current price, or enter the line and odds yourself.`);
   }
 
+  const step: PhoneStep = ticketOpen ? 'ticket' : selectedMatchup ? 'pick' : 'game';
+  const goBack = usePhoneBack(step === 'ticket' ? (selectedMatchup ? 2 : 1) : step === 'pick' ? 1 : 0, () => {
+    if (ticketOpen) void changeScreen(() => setTicketOpen(false), { top: pricesScrollRef.current, back: true });
+    else if (selectedMatchup) void changeScreen(clearSelectedMatchup, { back: true });
+  });
+
+  /** A price was tapped. On a phone that is the whole selection, so the ticket is next. */
+  function takePrice(choose: () => void) {
+    pricesScrollRef.current = window.scrollY;
+    const row = tappedRef.current?.closest('.price-row, .team-price');
+    if (row) carry([row, 'pick'], [tappedRef.current?.querySelector('.price-number, .text-right p:last-child, span:last-child'), 'price']);
+    else carry();
+    void changeScreen(() => { choose(); setTicketOpen(true); });
+  }
+
+  /** The phone's Next button, for a pick typed in by hand. */
+  function openTicket() {
+    const missing = selectionIssues(form.getValues());
+    if (missing.length === 0) {
+      // Found here rather than at the end. Official or Track Only is the ticket's question.
+      const problem = findPickProblem({ ...form.getValues(), trackOnly: true });
+      if (problem) toast({ ...problem, variant: 'destructive' });
+      else takePrice(() => undefined);
+      return;
+    }
+    for (const { name, message } of missing) form.setError(name, { type: 'required', message });
+    // Not every one of these has a field to write under.
+    toast({
+      title: 'Not finished yet',
+      description: describeInvalidFields(Object.fromEntries(missing.map(({ name, message }) => [name, { type: 'required', message }]))),
+      variant: 'destructive',
+    });
+    showFirstError();
+  }
+
   function applyLiveOfferSelection(offer: EventOfferBrowseResult, side: OfferSelectionSide) {
     const derivedMarketType = mapOfferToFormMarketType(offer);
     const nextOdds = side === 'under' ? offer.underOdds : offer.overOdds;
@@ -2106,10 +2192,6 @@ export function BetForm({
 
     setOfferRecheckNotice(null);
     setSelectedOffer({ offer, side });
-    // On a phone the rest of the pick is below the prices.
-    if (window.matchMedia('(max-width: 1023px)').matches) {
-      window.setTimeout(() => document.getElementById('pick-review')?.scrollIntoView({ block: 'start', behavior: 'instant' }), 60);
-    }
     if (selectedMarketType !== derivedMarketType) {
       setSuspendMarketReset(true);
     }
@@ -2503,9 +2585,14 @@ export function BetForm({
       description: describeInvalidFields(errors),
       variant: 'destructive',
     });
+    setTicketOpen(Object.keys(errors).every(isTicketField));
+    showFirstError();
+  }
+
+  function showFirstError() {
     // The messages render after this returns.
     setTimeout(() => {
-      const message = document.querySelector<HTMLElement>('[data-field-error]');
+      const message = [...document.querySelectorAll<HTMLElement>('[data-field-error]')].find((element) => element.offsetParent);
       message?.scrollIntoView({ block: 'center' });
       message?.parentElement
         ?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])')
@@ -2644,9 +2731,13 @@ export function BetForm({
       const terms = { units, trackOnly, sportsbookOdds, capper: effectiveCapper?.capperId ?? capper };
       const result = await submitPick(buildParlayPayload(slipLegs, terms));
       dismiss();
-      setSubmittedStartedNotice(lateNotice);
-      setSubmittedParlay({ legs: legSummaries, odds, units, capper: terms.capper });
-      setSuccessResult(result);
+      // Awaited, so that a second tap can't send again before the receipt replaces the button.
+      await changeScreen(() => {
+        setSubmittedStartedNotice(lateNotice);
+        setSubmittedParlay({ legs: legSummaries, odds, units, capper: terms.capper });
+        setSuccessResult(result);
+        setTicketOpen(false);
+      });
     } catch (err) {
       toast({
         title: 'Submission failed',
@@ -2663,6 +2754,7 @@ export function BetForm({
     const problem = findPickProblem(values);
     if (problem) {
       toast({ ...problem, variant: 'destructive' });
+      setTicketOpen(false);
       return;
     }
     // Read at the tap, not at the last render: the form may have been open when the game began.
@@ -2679,13 +2771,16 @@ export function BetForm({
       const payload = buildPickPayload(submissionValues, catalog);
       const result = await submitPick(payload);
       dismiss();
-      setSubmittedValues(submissionValues);
-      setSubmittedStartedNotice(lateNotice);
-      setSubmittedPlayerProvenance(manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null);
-      setSubmittedRejectedCandidateCount(
-        manualPlayerActive ? (manualPlayerConfirmationRef.current?.length ?? 0) : 0,
-      );
-      setSuccessResult(result);
+      const rejectedCandidates = manualPlayerActive ? (manualPlayerConfirmationRef.current?.length ?? 0) : 0;
+      // Awaited, so that a second tap can't send again before the receipt replaces the button.
+      await changeScreen(() => {
+        setSubmittedValues(submissionValues);
+        setSubmittedStartedNotice(lateNotice);
+        setSubmittedPlayerProvenance(manualPlayerActive ? MANUAL_PLAYER_PROVENANCE : null);
+        setSubmittedRejectedCandidateCount(rejectedCandidates);
+        setSuccessResult(result);
+        setTicketOpen(false);
+      });
     } catch (err) {
       const candidates = manualPlayerActive ? readManualPlayerCandidates(err) : null;
       if (candidates) {
@@ -2860,6 +2955,10 @@ export function BetForm({
       return null;
     }
 
+    const wanted = playerFilter.trim().toLocaleLowerCase();
+    const namedOffers = wanted ? filteredOffers.filter((offer) => offer.participantName?.toLocaleLowerCase().includes(wanted)) : filteredOffers;
+    const shownOffers = filteredOffers.length > 0;
+
     return (
       <section className="offers-section space-y-4" data-chosen={selectedMatchup ? true : undefined} style={selectedMatchup ? gameColors(selectedMatchup, selectedSport) : undefined}>
         <div className="offers-heading">
@@ -2873,6 +2972,7 @@ export function BetForm({
           </div>
           <div
             data-testid="offer-status"
+            data-tone={offerStatus.tone}
             className={cn(
               'rounded-full px-3 py-1 text-xs font-semibold',
               offerStatus.tone === 'live' && 'bg-emerald-500/15 text-emerald-300',
@@ -2885,7 +2985,7 @@ export function BetForm({
         </div>
 
         {!selectedMatchup ? (
-        <div className="entry-mode">
+        <div className="entry-mode slate-mode">
           <button
             type="button"
             aria-pressed={liveEntryMode === 'browse'}
@@ -2945,7 +3045,7 @@ export function BetForm({
                         result.matchup.eventId,
                       ].join(':')}
                       type="button"
-                      onClick={() => applyBrowseSearchSelection(result)}
+                      onClick={() => void changeScreen(() => applyBrowseSearchSelection(result))}
                       className={cn(
                         'rounded-xl border px-4 py-3 text-left transition-colors',
                         isSelected
@@ -2991,23 +3091,28 @@ export function BetForm({
         ) : null}
         {liveEntryMode === 'browse' && matchups.length > 0 && !selectedMatchup ? (
           <div className="grid gap-2">
-            {matchups.map((matchup) => {
+            {[...matchups].sort((left, right) => Number(isLiveGame(left)) - Number(isLiveGame(right))).map((matchup) => {
               const isSelected = matchup.eventId === selectedMatchupId;
               const isLive = isLiveGame(matchup);
               return (
                 <button
                   key={matchup.eventId}
                   type="button"
-                  onClick={() => applyMatchupSelection(matchup)}
+                  onClick={(event) => {
+                    carry([event.currentTarget, 'pick']);
+                    void changeScreen(() => applyMatchupSelection(matchup));
+                  }}
                   aria-current={isSelected || undefined}
                   className="game-row"
+                  style={gameColors(matchup, selectedSport)}
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <GameName matchup={matchup} sport={selectedSport} />
                     </div>
                     <p className="game-time">
-                      {formatTimestampLabel(matchup.startTime ?? matchup.eventDate)}
+                      {/* The list is one day's games, and the day is named above it. */}
+                      {formatTimestampLabel(matchup.startTime ?? matchup.eventDate).replace(/^Today · /, '')}
                       {isLive ? <span className="live-tag">LIVE</span> : null}
                     </p>
                   </div>
@@ -3017,10 +3122,16 @@ export function BetForm({
           </div>
         ) : null}
 
+        {!selectedMatchup && !isLoadingMatchups ? (
+          <button type="button" className="by-hand lg:hidden" onClick={() => { setBrowseMode('manual'); setSetupOpen(false); window.scrollTo({ top: 0 }); }}>
+            Game not listed? Enter it by hand
+          </button>
+        ) : null}
+
         {selectedMatchup ? (
           <div className="chosen-game space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <Button type="button" variant="outline" onClick={clearSelectedMatchup}>
+              <Button type="button" variant="outline" className="hidden lg:inline-flex" onClick={clearSelectedMatchup}>
                 Change game
               </Button>
               {isLoadingEventBrowse ? (
@@ -3061,17 +3172,47 @@ export function BetForm({
                     availableTypes={visibleMarketFamilies}
                     selected={selectedMarketType}
                     sportId={selectedSport ?? undefined}
-                    onSelect={(type) => form.setValue('marketType', type, {
-                      shouldDirty: true,
-                      shouldTouch: true,
-                      shouldValidate: true,
-                    })}
+                    onSelect={(type) => {
+                      remember(LAST_MARKET_KEY, type);
+                      form.setValue('marketType', type, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+                    }}
                   />
                 </div>
 
                 {selectedMarketType === 'player-prop' ? (
                   <div className="space-y-3">
-                    <div className="prop-filters">
+                    {shownOffers && (
+                      <div className="quick-filters lg:hidden">
+                        <div role="group" aria-label="Stat" className="stat-chips">
+                          <Plate on={watchedValues.statType} />
+                          {availablePlayerPropStatTypes.map((statType) => (
+                            <button
+                              key={statType}
+                              type="button"
+                              className="choice"
+                              aria-pressed={watchedValues.statType === statType}
+                              onClick={() => {
+                                const next = watchedValues.statType === statType ? '' : statType;
+                                // A price already taken belongs to the old stat.
+                                if (selectedOffer) clearPlayerChoice();
+                                form.setValue('statType', next);
+                              }}
+                            >
+                              {statType}
+                            </button>
+                          ))}
+                        </div>
+                        <Input
+                          type="search"
+                          aria-label="Find a player"
+                          placeholder="Find a player"
+                          autoComplete="off"
+                          value={playerFilter}
+                          onChange={(event) => setPlayerFilter(event.target.value)}
+                        />
+                      </div>
+                    )}
+                    <div className={cn('prop-filters', shownOffers && 'phone-hidden')}>
                       <div className="space-y-2">
                         <p className="text-sm font-medium leading-none">Team</p>
                         <div className="grid grid-cols-2 gap-2">
@@ -3177,7 +3318,10 @@ export function BetForm({
                           <button
                             key={team.participantId}
                             type="button"
-                            onClick={() => applyMoneylineTeamSelection(team)}
+                            onClick={() => {
+                              if (offer) takePrice(() => applyMoneylineTeamSelection(team));
+                              else applyMoneylineTeamSelection(team);
+                            }}
                             aria-pressed={isSelected}
                             style={teamStyle(selectedSport, team.displayName)}
                             className={cn(
@@ -3221,7 +3365,7 @@ export function BetForm({
                           <button
                             key={`${teamKey}:${offer.line ?? 'line'}`}
                             type="button"
-                            onClick={() => applyLiveOfferSelection(offer, 'side')}
+                            onClick={() => takePrice(() => applyLiveOfferSelection(offer, 'side'))}
                             aria-pressed={isSelected}
                             style={teamStyle(selectedSport, offer.participantName)}
                             className={cn(
@@ -3283,7 +3427,7 @@ export function BetForm({
                               type="button"
                               variant={selectedOffer?.offer === offer && selectedOffer.side === 'over' ? 'default' : 'outline'}
                               className="justify-between"
-                              onClick={() => applyLiveOfferSelection(offer, 'over')}
+                              onClick={() => takePrice(() => applyLiveOfferSelection(offer, 'over'))}
                             >
                               <span>Over</span>
                               <span>{buildOddsLabel(offer.overOdds)}</span>
@@ -3292,7 +3436,7 @@ export function BetForm({
                               type="button"
                               variant={selectedOffer?.offer === offer && selectedOffer.side === 'under' ? 'default' : 'outline'}
                               className="justify-between"
-                              onClick={() => applyLiveOfferSelection(offer, 'under')}
+                              onClick={() => takePrice(() => applyLiveOfferSelection(offer, 'under'))}
                             >
                               <span>Under</span>
                               <span>{buildOddsLabel(offer.underOdds)}</span>
@@ -3306,14 +3450,15 @@ export function BetForm({
 
                 {selectedMarketType === 'player-prop' && filteredOffers.length > 0 ? (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="prop-list-head flex items-center justify-between gap-3">
                       <p className="text-sm font-medium text-muted-foreground">Player prop offers</p>
                       {(selectedTeamId || selectedOfferParticipantId) && (
                         <Button type="button" variant="outline" size="sm" onClick={clearPlayerChoice}>All players</Button>
                       )}
                     </div>
-                    <div className="space-y-2">
-                      {filteredOffers.map((offer) => {
+                    <div key={watchedValues.statType} className="offer-rows space-y-2">
+                      {namedOffers.length === 0 && <p role="status" className="text-sm text-muted-foreground">No player with a price matches “{playerFilter.trim()}”.</p>}
+                      {namedOffers.map((offer) => {
                         const statLabel =
                           inferStatTypeFromMarketTypeId(offer.marketTypeId, offer.marketDisplayName) ??
                           watchedValues.statType ??
@@ -3337,9 +3482,9 @@ export function BetForm({
                                 <p className="font-semibold text-foreground">{participantLabel}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {statLabel}
-                                  {offer.sportsbookName
+                                  <span className="row-book">{offer.sportsbookName
                                     ? ` · ${offer.sportsbookName}`
-                                    : selectedSportsbookValue ? ` · ${watchedValues.sportsbook}` : ''}
+                                    : selectedSportsbookValue ? ` · ${watchedValues.sportsbook}` : ''}</span>
                                 </p>
                                 <OfferAge snapshotAt={offer.snapshotAt} />
                               </div>
@@ -3352,7 +3497,7 @@ export function BetForm({
                                 type="button"
                                 variant={selectedOffer?.offer === offer && selectedOffer.side === 'over' ? 'default' : 'outline'}
                                 className="justify-between"
-                                onClick={() => applyLiveOfferSelection(offer, 'over')}
+                                onClick={() => takePrice(() => applyLiveOfferSelection(offer, 'over'))}
                               >
                                 <span>Over</span>
                                 <span>{buildOddsLabel(offer.overOdds)}</span>
@@ -3361,7 +3506,7 @@ export function BetForm({
                                 type="button"
                                 variant={selectedOffer?.offer === offer && selectedOffer.side === 'under' ? 'default' : 'outline'}
                                 className="justify-between"
-                                onClick={() => applyLiveOfferSelection(offer, 'under')}
+                                onClick={() => takePrice(() => applyLiveOfferSelection(offer, 'under'))}
                               >
                                 <span>Under</span>
                                 <span>{buildOddsLabel(offer.underOdds)}</span>
@@ -3471,7 +3616,7 @@ export function BetForm({
                                     offer={offer}
                                     side={side}
                                     isSelected={selectedOffer?.offer === offer && selectedOffer.side === side}
-                                    onSelect={() => applyLiveOfferSelection(offer, side)}
+                                    onSelect={() => takePrice(() => applyLiveOfferSelection(offer, side))}
                                   />
                                 ))}
                               </div>
@@ -4534,8 +4679,15 @@ export function BetForm({
     return null;
   }
 
+  const selectionReady = selectionIssues(watchedValues).length === 0;
+  // The form keeps the leg that was just added, so only a different selection is a new leg.
+  const newLeg = slipLegs.length > 0 && selectionReady &&
+    !legSummaries.some((leg) => leg.eventName === watchedValues.eventName && leg.selection === buildSelectionString(watchedValues));
+  const reviewingParlay = slipLegs.length > 1 && !newLeg;
+  const shownOffers = filteredOffers.length > 0;
+
   return (
-    <main id="main-content" className="smart-form-shell min-h-screen px-4 pb-40 sm:px-6 lg:px-8 lg:pb-12">
+    <main id="main-content" data-step={step} data-entry={browseMode} data-parlay={reviewingParlay || undefined} data-new-leg={newLeg || undefined} className="smart-form-shell min-h-screen px-4 pb-40 sm:px-6 lg:px-8 lg:pb-12">
       {/* The room takes the colour of the team, or of both teams until there is one. */}
       {selectedSport && (selectedMatchup || watchedValues.team) && (
         <div
@@ -4549,6 +4701,20 @@ export function BetForm({
         <BrandLogo />
         <h1 className="workspace-title">New pick</h1>
       </header>
+      {step !== 'game' && (
+        <nav className="step-bar lg:hidden" aria-label="Pick steps">
+          <button type="button" onClick={goBack}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.5 4 6.5 10l6 6" /></svg>
+            {step === 'pick' ? 'Change game' : reviewingParlay ? 'Add a leg' : 'Change pick'}
+          </button>
+          <p role="status">{step === 'pick' ? 'Choose a price' : reviewingParlay ? 'Your parlay' : newLeg ? `Leg ${slipLegs.length + 1}` : 'Your ticket'}</p>
+          {step === 'pick' && browseMode === 'live-offer' && (
+            <button type="button" aria-expanded={setupOpen} aria-label={`Sportsbook: ${selectedCatalogSportsbook?.name ?? (watchedValues.sportsbook || 'any')}. Change`} onClick={() => setSetupOpen((open) => !open)}>
+              {selectedCatalogSportsbook?.name ?? (watchedValues.sportsbook || 'Any book')}
+            </button>
+          )}
+        </nav>
+      )}
       {missingQaIdentity && (
         <div role="note" data-testid="missing-qa-identity" className="qa-preview-note mx-auto max-w-7xl rounded-xl border border-border px-4 py-3 text-sm">
           <p className="font-semibold">Preview workspace</p>
@@ -4562,39 +4728,13 @@ export function BetForm({
               className="space-y-6"
               onSubmit={form.handleSubmit((values) => sendPick(values), onInvalid)}
               // A short tick under the finger when a choice lands. Phones without it ignore this.
-              onClickCapture={(event) => { if ((event.target as Element).closest('[aria-pressed], .price-sides, .game-row')) navigator.vibrate?.(8); }}
+              onClickCapture={(event) => {
+                tappedRef.current = (event.target as Element).closest('button');
+                if ((event.target as Element).closest('[aria-pressed], .price-sides, .game-row')) navigator.vibrate?.(8);
+              }}
             >
               <section id="pick-setup" className="setup-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <h2 className="sr-only">Game setup</h2>
-                {selectedMatchup && (
-                  <button
-                    type="button"
-                    className="setup-summary lg:hidden"
-                    aria-expanded={setupOpen}
-                    onClick={() => setSetupOpen((open) => !open)}
-                  >
-                    <span>{[selectedSport, watchedValues.gameDate === easternDateIso(new Date()) ? 'Today' : watchedValues.gameDate, selectedCatalogSportsbook?.name ?? watchedValues.sportsbook].filter(Boolean).join(' · ')}</span>
-                    <span>{setupOpen ? 'Done' : 'Change'}</span>
-                  </button>
-                )}
-                <div className={cn('setup-body', selectedMatchup && !setupOpen && 'setup-collapsed')}>
-                <div className="entry-mode" role="group" aria-label="How to enter the game">
-                  {([['live-offer', 'Browse offers'], ['manual', 'Manual entry']] as const).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={browseMode === mode}
-                      onClick={() => {
-                        setBrowseMode(mode);
-                        try { localStorage.setItem(ENTRY_MODE_KEY, mode); } catch { /* ignore */ }
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="setup-fields grid">
                   <FormField
                     control={form.control}
                     name="sport"
@@ -4616,7 +4756,7 @@ export function BetForm({
                                       : 'border-border bg-background text-foreground hover:border-foreground/30 hover:bg-muted',
                                   )}
                                   aria-pressed={isSelected}
-                                  onClick={() => field.onChange(sport.id)}
+                                  onClick={() => { field.onChange(sport.id); remember(LAST_SPORT_KEY, sport.id); }}
                                 >
                                   {sport.name}
                                 </button>
@@ -4628,7 +4768,33 @@ export function BetForm({
                       </FormItem>
                     )}
                   />
+                <button
+                  type="button"
+                  className="setup-summary lg:hidden"
+                  aria-expanded={setupOpen}
+                  onClick={() => setSetupOpen((open) => !open)}
+                >
+                  <span>{[watchedValues.gameDate === easternDateIso(new Date()) ? 'Today' : watchedValues.gameDate, selectedCatalogSportsbook?.name ?? watchedValues.sportsbook, browseMode === 'manual' && 'By hand'].filter(Boolean).join(' · ')}</span>
+                  <span>{setupOpen ? 'Done' : 'Change'}</span>
+                </button>
+                <div className={cn('setup-body', !setupOpen && 'setup-collapsed')}>
+                <div className="entry-mode" role="group" aria-label="How to enter the game">
+                  {([['live-offer', 'Browse offers'], ['manual', 'Manual entry']] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={browseMode === mode}
+                      onClick={() => {
+                        setBrowseMode(mode);
+                        remember(ENTRY_MODE_KEY, mode);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
 
+                <div className="setup-fields grid">
                   <FormField
                     control={form.control}
                     name="gameDate"
@@ -4843,6 +5009,12 @@ export function BetForm({
                 </section>
               ) : null}
 
+              {browseMode === 'manual' && step === 'game' && selectedSport && (
+                <button type="button" className="by-hand lg:hidden" onClick={() => { setBrowseMode('live-offer'); window.scrollTo({ top: 0 }); }}>
+                  Back to the listed games
+                </button>
+              )}
+
               {startedNotice && (
                 <p role="status" data-testid="started-notice" className="started-notice">
                   <strong>Already started.</strong> {startedNotice} Check that you can still get this price.
@@ -4851,7 +5023,7 @@ export function BetForm({
 
               {selectedSport && <section id="pick-review" className="review-section space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <h2 className="sr-only">Price, stake and conviction</h2>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="leg-terms grid gap-4 md:grid-cols-2">
                   <FormField
                     control={form.control}
                     name="odds"
@@ -4968,6 +5140,7 @@ export function BetForm({
                             </button>
                           </div>
                           <div className="choice-row">
+                            <Plate on={field.value} />
                             {UNITS_PRESETS.map((v) => (
                               <button
                                 key={v}
@@ -4990,7 +5163,7 @@ export function BetForm({
                     control={form.control}
                     name="capperConviction"
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem className="leg-terms">
                         <FormLabel>Conviction</FormLabel>
                         <div role="group" aria-label="Conviction" className="choice-row conviction">
                           {CONVICTION_PRESETS.map((v) => (
@@ -5105,6 +5278,13 @@ export function BetForm({
                   : matchupAwayTeam?.displayName ?? watchedValues.awayParticipantName,
               secondaryTeamName: matchupHomeTeam?.displayName ?? watchedValues.homeParticipantName,
             }}
+            step={step}
+            browsing={browseMode === 'live-offer' && ((step === 'game' && !shouldRenderPickDetailsSection) || (step === 'pick' && !selectionReady && (shownOffers || !selectedMarketType)))}
+            selectionReady={selectionReady}
+            newLeg={newLeg}
+            onNext={openTicket}
+            onReview={() => takePrice(() => undefined)}
+            onAddLeg={handleAddLeg}
             submissionBlocked={missingQaIdentity}
             started={(slipLegs.length > 0 ? describeStartedLegs() : startedNotice) !== null}
             sportsbookName={selectedCatalogSportsbook?.name}

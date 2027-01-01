@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { chooseTrackOnly, expect, test } from './form-test';
+import { chooseTrackOnly, expect, test, leaveTicket, openSetup, openTicket } from './form-test';
 
 // SYNTHETIC OFFLINE UI PROOF ONLY: every /api call is answered here. No SGO request,
 // database or delivery is involved, and no name below is a real team.
@@ -54,6 +54,7 @@ async function openSpread(page: Page, replies: Array<Offer[] | 'error'>, market 
     return reply({ error: { message: 'Offline fixture endpoint unavailable' } }, 501);
   });
   await page.goto('/submit');
+  await openSetup(page);
   await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
   await page.getByRole('button', { name: /Fixture Away @ Fixture Home/ }).click();
@@ -63,8 +64,12 @@ async function openSpread(page: Page, replies: Array<Offer[] | 'error'>, market 
 
 const priceButton = (page: Page) => page.getByRole('button', { name: /^Fixture Away Fanatics/ });
 const odds = (page: Page) => page.getByLabel('Odds', { exact: true });
-const recheck = (page: Page) => page.getByRole('button', { name: 'Re-check offers' }).click();
+async function recheck(page: Page) {
+  await leaveTicket(page);
+  await page.getByRole('button', { name: 'Re-check offers' }).click();
+}
 async function submit(page: Page) {
+  await openTicket(page);
   await page.getByRole('button', { name: '8', exact: true }).click();
   await chooseTrackOnly(page);
   await page.locator('[data-testid="smart-form-submit-button"]:visible').click();

@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { chooseTrackOnly, expect, test } from './form-test';
+import { chooseTrackOnly, expect, test, openSetup, openTicket } from './form-test';
 
 // UTV2-1915 — browser proof for the multi-leg bet slip.
 //
@@ -115,7 +115,9 @@ const TEAMS = ['Fixture Ants', 'Fixture Bees', 'Fixture Cats', 'Fixture Dogs'];
 async function openMoneyline(page: Page) {
   await page.goto('/submit');
   await page.getByRole('button', { name: 'NFL', exact: true }).click();
+  await openSetup(page);
   await page.getByRole('button', { name: 'Manual entry', exact: true }).click();
+  await openSetup(page);
   await page.getByLabel('Date', { exact: true }).fill(fixture.eventDate);
   await page.getByRole('button', { name: /Moneyline/i }).first().click();
 }
@@ -130,6 +132,7 @@ async function chooseGame(page: Page, away: string, home: string) {
 /** Fill the one leg the form is currently editing. */
 async function fillLeg(page: Page, team: string, odds: string) {
   await page.getByRole('group', { name: 'Team to Win' }).getByRole('button', { name: team, exact: true }).click();
+  await openTicket(page);
   await page.getByLabel('Odds', { exact: true }).fill(odds);
   await page.getByRole('button', { name: '7', exact: true }).click();
   await chooseTrackOnly(page);
@@ -145,13 +148,17 @@ for (const viewport of [
     const { submitted, denied } = await installOfflineFixture(page);
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await openMoneyline(page);
-    const addLeg = page.getByTestId('add-leg-button');
+    const phone = viewport.name === 'mobile';
+    // With a leg in the slip, the phone's main button adds the next one.
+    const addLeg = (leg: number) => (phone && leg > 1
+      ? page.getByRole('button', { name: `Add leg ${leg}`, exact: true })
+      : page.getByTestId('add-leg-button')).click();
     const legs = page.getByTestId('slip-leg');
     const terms = page.getByTestId('parlay-terms');
 
     await chooseGame(page, 'Fixture Ants', 'Fixture Bees');
     await fillLeg(page, 'Fixture Ants', '-110');
-    await addLeg.click();
+    await addLeg(1);
     await expect(legs).toHaveCount(1);
 
     // One leg is not a parlay, and sending it as the single in the form would surprise the capper.
@@ -161,21 +168,22 @@ for (const viewport of [
     await expect(page.getByLabel('Close slip')).toHaveCount(0);
 
     // A refused leg names its field, blames no row, and keeps the legs already there.
-    await page.getByLabel('Odds', { exact: true }).fill('');
-    await addLeg.click();
+    await chooseGame(page, 'Fixture Cats', 'Fixture Dogs');
+    await fillLeg(page, 'Fixture Dogs', '');
+    await addLeg(2);
     await expect(page.getByTestId('slip-refusal')).toContainText('Odds');
     await expect(page.getByTestId('slip-leg-refusal')).toHaveCount(0);
     await expect(legs).toHaveCount(1);
     // On a phone the slip opened over the form to show that.
     await page.keyboard.press('Escape');
 
-    await chooseGame(page, 'Fixture Cats', 'Fixture Dogs');
-    await fillLeg(page, 'Fixture Dogs', '+150');
-    await addLeg.click();
+    await page.getByLabel('Odds', { exact: true }).fill('+150');
+    await addLeg(2);
     await expect(legs).toHaveCount(2);
     await expect(terms).toContainText('+377');
     await expect(page.getByTestId('parlay-problem')).toHaveCount(0);
 
+    if (phone) await page.getByRole('button', { name: 'Review parlay', exact: true }).click();
     await legs.nth(1).getByRole('button', { name: 'Move leg 2 up' }).click();
     await expect(legs.nth(0)).toContainText('Fixture Dogs');
     if (process.env.SLIP_SCREENSHOTS) {

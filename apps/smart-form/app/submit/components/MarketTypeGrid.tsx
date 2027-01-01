@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Plate } from '@/components/Plate';
 import {
   getMarketTypeAbbreviation,
   getMarketTypeLabel,
@@ -27,12 +28,14 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
   }
 
   const hiddenCount = Math.max(0, availableTypes.length - 5);
-  const visibleTypes = showAll ? availableTypes : availableTypes.slice(0, 5);
+  // A phone shows them all in one row that slides.
+  const isExtra = (index: number) => !showAll && index >= 5;
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2">
-        {visibleTypes.map((type) => {
+      <div className="market-row grid grid-cols-3 gap-2">
+        <Plate on={selected} />
+        {availableTypes.map((type, index) => {
           const isSelected = selected === type;
           const abbr = isMLB && type === 'spread' ? MLB_SPREAD_OVERRIDES.abbr : getMarketTypeAbbreviation(type);
           const label = isMLB && type === 'spread' ? MLB_SPREAD_OVERRIDES.label : getMarketTypeLabel(type);
@@ -44,6 +47,7 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
             aria-pressed={isSelected}
             onClick={() => onSelect(type)}
             className={cn(
+              isExtra(index) && 'market-extra',
               'market-choice flex flex-col items-center justify-center rounded-lg border px-2 text-center',
               'transition-colors duration-150 cursor-pointer',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -60,7 +64,7 @@ export function MarketTypeGrid({ availableTypes, selected, onSelect, sportId }: 
       {(hiddenCount > 0 || availableTypes.length >= 5) ? (
         <button
           type="button"
-          className="text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          className="market-more text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
           onClick={() => setShowAll((current) => !current)}
         >
           {showAll ? 'Show less' : hiddenCount > 0 ? `More markets (${hiddenCount})` : 'More markets'}

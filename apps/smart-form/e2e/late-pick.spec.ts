@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup } from './form-test';
 
 const NOW = '2026-04-02T23:37:00.000Z';
 const catalog = {
@@ -60,6 +61,7 @@ async function openGame(page: Page, startTime: string, sport = 'NBA') {
   });
   await page.goto('/submit');
   await page.getByRole('button', { name: sport, exact: true }).click();
+  await openSetup(page);
   await page.getByLabel('Date', { exact: true }).fill('2026-04-02');
   await page.getByRole('button', { name: /Kings @ Suns/ }).click();
   return sent;
@@ -133,10 +135,40 @@ test('the same pick sent again is shown as already in, with its first stake', as
 
 test('the next pick starts with no choice made, and a sport closed to official picks can only be tracked', async ({ page }) => {
   await openGame(page, '2026-04-03T01:00:00.000Z', 'NHL');
+  await page.getByRole('button', { name: 'Moneyline', exact: true }).click();
+  await page.getByRole('button', { name: /^Kings/ }).click();
   await expect(page.getByRole('radio', { name: /^Official pick/ })).toBeDisabled();
   await expect(page.getByRole('radio', { name: /^Track Only/ })).toBeChecked();
-  await page.getByRole('button', { name: /Change$/ }).click();
+  await page.getByRole('button', { name: 'Change pick' }).click();
+  await page.getByRole('button', { name: 'Change game' }).click();
   await page.getByRole('button', { name: 'NBA', exact: true }).click();
-  await expect(page.getByRole('radio', { name: /^Official pick/ })).toBeEnabled();
-  await expect(page.getByRole('radio', { name: /^Track Only/ })).not.toBeChecked();
+  await expect(page.locator('input[value="delivery-eligible"]')).toBeEnabled();
+  await expect(page.locator('input[value="track-only"]')).not.toBeChecked();
+});
+
+test('a phone goes from the games to a price to the ticket, and its back button goes one screen back', async ({ page }) => {
+  const sent = await openGame(page, '2026-04-03T01:00:00.000Z');
+  await page.getByRole('button', { name: /Player Prop/ }).first().click();
+  await page.getByRole('searchbox', { name: 'Find a player' }).fill('nobody');
+  await expect(page.getByText('No player with a price matches “nobody”.')).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Find a player' }).fill('guard');
+  await expect(send(page)).toHaveCount(0);
+  await page.getByRole('button', { name: /^Over/ }).first().click();
+  await expect(page.locator('.live-card')).toContainText(/Over 22\.5/i);
+  await expect(page.getByRole('button', { name: /^Over/ })).toHaveCount(0);
+
+  await page.goBack();
+  await expect(page.getByText('Choose a price')).toBeVisible();
+  await expect(send(page)).toHaveText('Next');
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /Kings @ Suns/ })).toBeVisible();
+
+  // The same game opens on the market used last, and a second pick needs no trip through the sports.
+  await page.getByRole('button', { name: /Kings @ Suns/ }).click();
+  await expect(page.getByRole('button', { name: /Player Prop/ }).first()).toHaveAttribute('aria-pressed', 'true');
+  await fillProp(page, /^Track Only/);
+  await expect(send(page)).toHaveText('Save as Track Only');
+  await send(page).click();
+  await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toBeVisible();
+  expect(sent).toHaveLength(1);
 });

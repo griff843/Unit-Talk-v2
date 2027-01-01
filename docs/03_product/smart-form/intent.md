@@ -191,9 +191,19 @@ criteria 1 and 13). Payout is computed from American odds and units (`calcPayout
 Conviction (1–10, required) is entered here and mapped to submission `confidence` — see §6.2 for the
 contradiction this resolves.
 
-The pick is drawn as the card members get, and that card is on screen from the first touch: at the
-top of a phone, at the top of the slip on a computer. It asks for the next choice and fills in as
-choices are made. It is a preview only. The receipt draws it again from the server's answer.
+**On a phone the form is three screens**: the games, one game's prices, and the ticket. Tapping a game
+opens its prices and tapping a price opens the ticket, so a listed pick is two taps, then units,
+conviction and Official or Track Only. The phone's back button goes back one screen and keeps what was
+entered. A game that is not listed is entered by hand from a link under the games. A computer shows
+everything on one page. The form opens on the sport and market used last.
+
+The pick is drawn as the card members get: on the ticket on a phone, at the top of the slip on a
+computer. It asks for the next choice and fills in as choices are made. It is a preview only. The
+receipt draws it again from the server's answer.
+
+**Movement carries the pick from screen to screen**: the game becomes the heading, the price lands on
+the card, and the card becomes the receipt (`lib/phone-steps.ts`). It never delays a press, never
+loops, and is off when the phone asks for reduced motion or can't do it.
 
 **Parlays** (rules agreed by Griff, 2026-12-31). The slip takes 2 to 12 legs and is sent as one pick:
 

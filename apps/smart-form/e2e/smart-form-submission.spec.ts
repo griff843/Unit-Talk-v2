@@ -1,4 +1,4 @@
-import { chooseTrackOnly, expect, test } from './form-test';
+import { chooseTrackOnly, expect, openSetup, test } from './form-test';
 
 // Fixture-backed UI behavior tests. Route interception is intentional here and
 // must not be cited as proof of connected canonical-reference data.
@@ -1659,6 +1659,7 @@ for (const { screen, viewport, submitLabel } of [
     const chosenUnits = page.getByRole('button', { name: 'Decrease units' }).locator('xpath=following-sibling::span');
 
     await page.goto('/submit');
+    await openSetup(page);
     await page.getByRole('button', { name: 'Browse offers', exact: true }).click();
     await page.getByRole('button', { name: 'NBA' }).click();
     await page.getByLabel('Date').fill('2026-04-02');
