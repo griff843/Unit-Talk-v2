@@ -1,6 +1,6 @@
 import { americanToImpliedProbability } from './hedge-detection.js';
 import {
-  bookName, currentQuotes, evaluateGoodDownTo, evaluatePickLine, LINE_MIN_BOOKS, playerResultSpread, showQuote,
+  bookName, chanceBetween, currentQuotes, evaluateGoodDownTo, evaluatePickLine, LINE_MIN_BOOKS, playerResultSpread, showQuote,
   type BookQuote, type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
@@ -31,7 +31,6 @@ export const LATE_LIMIT = 0.02;
 export const TURNED_LIMIT = 0.03;
 /** One book is enough only when no other listed book has the player line, and it moved this much further. */
 const ONE_BOOK_LIMITS = 2;
-const PEAK = 1 / Math.sqrt(2 * Math.PI);
 
 const none = (reason: string): PickPlayableUpdate => ({ state: 'none', reason });
 const chanceOf = (odds: number) => americanToImpliedProbability(odds)!;
@@ -48,7 +47,7 @@ function lineCost(position: PublishedPickPosition, line: number | null, market?:
   const spread = position.marketType === 'player_prop' ? playerResultSpread(market, position.line!) : null;
   if (spread === null) return null;
   const gap = harderBy(position, line);
-  return gap * PEAK / spread * Math.exp(-(gap * gap) / (8 * spread * spread));
+  return Math.sign(gap) * chanceBetween(gap, spread);
 }
 
 export function evaluatePickPlayable(
@@ -138,6 +137,6 @@ export function pickPlayableText(
     text: `Posted at ${update.posted}. ${checked ?? `All ${update.books} books now offer an easier bet, such as ${update.now} (${update.book}).`}\n${
       update.fair === null ? 'The market no longer agrees with the posted number.'
         : `The market now gives the posted bet about ${inHundred(update.fair)} wins in 100. It needs ${inHundred(update.needed)}.`
-    } We don't know why it moved, so check the latest news before betting it.`,
+    } We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.`,
   };
 }

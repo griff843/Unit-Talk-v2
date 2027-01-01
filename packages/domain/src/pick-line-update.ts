@@ -74,6 +74,17 @@ export function playerResultSpread(market: PickMarket | undefined, line: number)
   return spread === null || !(line > 0) ? null : spread * Math.sqrt(line);
 }
 
+/**
+ * How often a result lands between two lines this far apart, with the market's number in the middle.
+ * The area under a normal curve, so it only grows with the gap. (Abramowitz and Stegun 7.1.26.)
+ */
+export function chanceBetween(gap: number, spread: number): number {
+  const x = Math.abs(gap) / (2 * Math.SQRT2 * spread);
+  const t = 1 / (1 + 0.3275911 * x);
+  const series = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  return 1 - series * Math.exp(-x * x);
+}
+
 function playerLineStep(market: PickMarket | undefined, line: number): number {
   const spread = playerResultSpread(market, line);
   return Math.max(MIN_PLAYER_STEP, spread === null ? UNMEASURED_PLAYER_STEP_SHARE * Math.abs(line) : PLAYER_STEP_SHARE * spread);

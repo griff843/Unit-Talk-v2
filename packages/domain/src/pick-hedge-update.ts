@@ -1,6 +1,6 @@
 import { americanToImpliedProbability } from './hedge-detection.js';
 import {
-  bookName, currentQuotes, easierGap, playerResultSpread, showQuote,
+  bookName, chanceBetween, currentQuotes, easierGap, playerResultSpread, showQuote,
   type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
@@ -24,8 +24,6 @@ const MIN_BOTH_CHANCE = 0.1;
 const MIN_MARGIN = 0.03;
 /** Both sides together pay at least this much more than they cost. */
 const MIN_COVERED = 0.02;
-/** The height of a normal curve at its middle. */
-const PEAK = 1 / Math.sqrt(2 * Math.PI);
 
 /** Games where one of the two teams wins, or a tie returns both bets. A soccer draw loses both. */
 const TWO_WAY_SPORTS = new Set(['NBA', 'NCAAB', 'NFL', 'NCAAF', 'NHL', 'MLB']);
@@ -54,7 +52,7 @@ export function evaluatePickHedge(
     const cost = posted + americanToImpliedProbability(quote.odds)! - 1;
     // Whole numbers can push, so only half-point lines are counted as ones both can win.
     const chance = spread !== null && gap > 0 && isHalf(position.line!) && isHalf(quote.line!)
-      ? gap * PEAK / spread * Math.exp(-(gap * gap) / (8 * spread * spread)) : 0;
+      ? chanceBetween(gap, spread) : 0;
     return [{ quote, gap, cost, chance }];
   });
   const said = (found: (typeof quotes)[number]) => ({

@@ -24,6 +24,17 @@ test('price and line are judged together, not by how far the line moved', () => 
   assert.equal(state(pick('spread', 'over', -3.5), two(-3.5, -130, 110)), 'late', 'a game line at the same number is judged by price');
 });
 
+test('a bigger move never counts for less, even far from a low line', () => {
+  const assists = { sport: 'NBA', providerMarketKey: 'assists-all-game-ou' };
+  let last = 0;
+  for (const line of [1.5, 2.5, 3.5, 4.5, 5.5, 9.5]) {
+    const update = evaluatePickPlayable(pick('player_prop', 'over', 0.5), two(line), now, assists);
+    assert.ok(update.state === 'late', `${line}`);
+    assert.ok(update.change! >= last && update.change! <= 1, `${line}`);
+    last = update.change!;
+  }
+});
+
 test('a pick is still worth betting while one book has the number', () => {
   const over = pick('player_prop', 'over', 13.5);
   assert.equal(state(over, [offer('draftkings', 15.5), offer('betmgm', 15.5), offer('fanduel', 13.5)]), 'none');
@@ -72,7 +83,7 @@ test('the texts say what it costs and never promise a result', () => {
   assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(11.5)), {
     title: 'Market turned · Payton Pritchard Over 13.5',
     text: 'Posted at Over 13.5 at -110. All 2 books now offer an easier bet, such as Over 11.5 at -110 (FanDuel).\n'
-      + "The market now gives the posted bet about 38 wins in 100. It needs 52. We don't know why it moved, so check the latest news before betting it.",
+      + "The market now gives the posted bet about 38 wins in 100. It needs 52. We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.",
   });
   const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
   assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nThe number this pick was made for is gone\./);
