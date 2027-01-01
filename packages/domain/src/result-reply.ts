@@ -2,12 +2,20 @@ import { betMarketLabel, type PresentationLeg } from './discord-presentation.js'
 import type { SettledPickResult } from './pick-notice.js';
 
 /** The mark shows win or loss by shape as well as colour. */
-const MARKS: Readonly<Record<string, string>> = {
+export const RESULT_MARKS: Readonly<Record<SettledPickResult, string>> = {
   win: '✅',
   loss: '❌',
   push: '➖',
   void: '⚪',
 };
+/** The bot's own badges, by emoji name. Without them the plain marks are used. */
+export const RESULT_BADGES: Readonly<Record<SettledPickResult, string>> = {
+  win: 'ut_win',
+  loss: 'ut_loss',
+  push: 'ut_push',
+  void: 'ut_void',
+};
+const MARKS: Readonly<Record<string, string>> = RESULT_MARKS;
 /** Discord allows 2,000 characters. This leaves room for the first line. */
 const LEGS_MAX = 1600;
 
@@ -23,8 +31,8 @@ export interface ResultReplyInput {
 }
 
 /**
- * How a pick ended, in one line. It is a reply under the pick's own post, which shows the odds,
- * stake and capper. A parlay adds one small line for each leg.
+ * How a pick ended, in one line, for a correction or a pick that can't be marked. It is a reply to
+ * the pick's own post, which shows the odds, stake and capper. A parlay adds one small line for each leg.
  */
 export function buildResultReply(input: ResultReplyInput): string {
   const legs = input.legs ?? [];

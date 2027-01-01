@@ -3858,13 +3858,30 @@ async function runRecap(
   change?: (harness: ReturnType<typeof recapHarness>) => void,
   /** Discord's answer to the first request. Any later one is accepted. */
   first: number | 'dropped' = 200,
+  /** Discord's answers to the requests for a mark on the pick, in order. Then 204. */
+  markAnswers: (number | 'dropped')[] = [],
+  /** The bot's own emoji. */
+  emojis: unknown = [],
 ) {
-  const h = recapHarness(stakeUnits);
+  const marks: string[] = [];
+  const h = Object.assign(recapHarness(stakeUnits), { marks });
   change?.(h);
   const previousToken = process.env.DISCORD_BOT_TOKEN;
   const previousFetch = globalThis.fetch;
   process.env.DISCORD_BOT_TOKEN = 'test-token';
-  globalThis.fetch = (async (_url: unknown, init: { body?: string } = {}) => {
+  globalThis.fetch = (async (url: unknown, init: { body?: string; method?: string } = {}) => {
+    if (String(url).endsWith('/applications/@me')) return Response.json({ id: APP });
+    if (String(url).endsWith(`/applications/${APP}/emojis`)) return Response.json({ items: emojis });
+    const reaction = /\/channels\/(\d+)\/messages\/(\d+)\/reactions\/([^/]+)\/@me$/u.exec(String(url));
+    if (reaction) {
+      assert.deepEqual(reaction.slice(1, 3), ['123456789012345678', PICK_POST]);
+      const answer = markAnswers[marks.length] ?? 204;
+      marks.push(`${init.method} ${decodeURIComponent(reaction[3]!)}`);
+      if (answer === 'dropped') throw new Error('socket hang up');
+      return new Response(null, { status: answer, headers: { 'retry-after': '0.01' } });
+    }
+    // An edit would make Discord mark the post "(edited)".
+    assert.equal(init.method, 'POST');
     h.posted.push(JSON.parse(init.body ?? '{}'));
     if (first === 'dropped') throw new Error('socket hang up');
     const status = h.posted.length === 1 ? first : 200;
@@ -3932,6 +3949,7 @@ test('UTV2-1815 grading still publishes a recap for a real stake (negative contr
 });
 
 const PICK_POST = '1588029971996352746';
+const APP = '100000000000000001';
 /** The pick's own post, as the delivery receipt records it. */
 const withPickPost = (h: ReturnType<typeof recapHarness>, externalId: string | null = PICK_POST) => {
   h.repositories.receipts = {
@@ -3943,32 +3961,97 @@ const withPickPost = (h: ReturnType<typeof recapHarness>, externalId: string | n
   } as never;
 };
 
-test('a result is one line of text, as a reply under the post of its pick, and pings nobody', async () => {
-  const { posted } = await runRecap(2, withPickPost);
-  assert.deepEqual(posted, [
-    {
-      content: '✅ **WIN** +2 units · Over 24.5 points',
-      message_reference: { message_id: PICK_POST, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: false },
-    },
-  ]);
+test('a result is a mark on the pick itself, and nothing is added to the thread', async () => {
+  for (const [result, mark] of [['win', '✅'], ['loss', '❌'], ['push', '➖'], ['void', '⚪']] as const) {
+    const { posted, marks } = await runRecap(2, (h) => {
+      withPickPost(h);
+      h.settlementRecord.result = result;
+    });
+    assert.deepEqual([marks, posted], [[`PUT ${mark}`], []], result);
+  }
 });
 
-test('without a real Discord post to reply to, the result goes out on its own', async () => {
+test("the bot's own badge is used when it has one, and the plain mark when that fails", async () => {
+  const badges = [{ id: '7', name: 'ut_win' }, { id: '8', name: 'ut_loss' }, { id: null, name: 'x' }, null];
+  assert.deepEqual((await runRecap(2, withPickPost, 200, [], badges)).marks, ['PUT ut_win:7']);
+  const refused = await runRecap(2, withPickPost, 200, [400], badges);
+  assert.deepEqual([refused.marks, refused.posted], [['PUT ut_win:7', 'PUT ✅'], []]);
+  for (const unreadable of [{ message: 'no' }, null])
+    assert.deepEqual((await runRecap(2, withPickPost, 200, [], unreadable)).marks, ['PUT ✅']);
+});
+
+test('a correction takes the old mark off, puts the new one on and says so in a line', async () => {
+  const correct = (was: string | Error, answers: number[], emojis: unknown = []) =>
+    runRecap(
+      2,
+      (h) => {
+        withPickPost(h);
+        h.settlementRecord.result = 'loss';
+        h.settlementRecord.corrects_id = 'settlement-old';
+        h.repositories.settlements = {
+          listByPick: async () => {
+            if (was instanceof Error) throw was;
+            return [{ id: 'settlement-old', status: 'settled', result: was }];
+          },
+        } as never;
+      },
+      200,
+      answers,
+      emojis,
+    );
+  const line = '✏️ **CORRECTION** Posted as WIN, now ❌ **LOSS** -2 units · Over 24.5 points';
+  const known = await correct('win', []);
+  assert.deepEqual([known.marks, noticeText(known.posted), known.posted.length], [['DELETE ✅', 'PUT ❌'], line, 1]);
+  // The old mark can be from before the badges were added.
+  const badges = [{ id: '7', name: 'ut_win' }, { id: '8', name: 'ut_loss' }];
+  const mixed = await correct('win', [404], badges);
+  assert.deepEqual(mixed.marks, ['DELETE ut_win:7', 'DELETE ✅', 'PUT ut_loss:8']);
+  assert.deepEqual(mixed.warnings, []);
+  const unread = await correct(new Error('read failed'), []);
+  assert.deepEqual(unread.marks, ['DELETE ✅', 'DELETE ➖', 'DELETE ⚪', 'PUT ❌']);
+  const stuck = await correct('win', [403]);
+  assert.equal(noticeText(stuck.posted), line);
+  assert.ok(stuck.warnings.some((warning) => warning.includes('mark')));
+});
+
+test('a mark with no clear answer is tried again, since adding it twice leaves one', async () => {
+  for (const answers of [[429], [500, 502], ['dropped']] as (number | 'dropped')[][]) {
+    const { posted, marks } = await runRecap(2, withPickPost, 200, answers);
+    assert.equal(marks.length, answers.length + 1, String(answers));
+    assert.deepEqual(posted, [], String(answers));
+  }
+});
+
+test('a pick that cannot be marked gets its result as one line, as a reply that pings nobody', async () => {
+  for (const [answers, tries] of [[[403], 1], [[404], 1], [[500, 500, 500], 3]] as [number[], number][]) {
+    const { posted, marks, warnings } = await runRecap(2, withPickPost, 200, answers);
+    assert.equal(marks.length, tries, String(answers));
+    assert.deepEqual(posted, [
+      {
+        content: '✅ **WIN** +2 units · Over 24.5 points',
+        message_reference: { message_id: PICK_POST, fail_if_not_exists: false },
+        allowed_mentions: { parse: [], replied_user: false },
+      },
+    ]);
+    assert.ok(warnings.some((line) => line.includes('mark')));
+  }
+});
+
+test('a pick without a known Discord post gets its result as a line on its own', async () => {
   for (const id of [null, '', 'discord-dry:outbox-1']) {
-    const { posted } = await runRecap(2, (h) => withPickPost(h, id));
-    assert.equal(posted.length, 1);
+    const { posted, marks } = await runRecap(2, (h) => withPickPost(h, id));
+    assert.deepEqual([posted.length, marks], [1, []]);
     assert.ok(!('message_reference' in (posted[0] as object)), String(id));
   }
 });
 
 test('a refused reply is posted once more without the link, and nothing uncertain is sent again', async () => {
   for (const [status, sends] of [[400, 2], [403, 2], [404, 2], [429, 1], [500, 1], [200, 1]] as const) {
-    const { posted } = await runRecap(2, withPickPost, status);
+    const { posted } = await runRecap(2, withPickPost, status, [403]);
     assert.equal(posted.length, sends, String(status));
     if (sends === 2) assert.ok(!('message_reference' in (posted[1] as object)), String(status));
   }
-  const { posted } = await runRecap(2, withPickPost, 'dropped').catch(() => ({ posted: [1] as unknown[] }));
+  const { posted } = await runRecap(2, withPickPost, 'dropped', [403]);
   assert.equal(posted.length, 1, 'a dropped request may have arrived');
 });
 

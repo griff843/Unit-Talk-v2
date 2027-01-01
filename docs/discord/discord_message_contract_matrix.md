@@ -8,7 +8,7 @@ Presentation source: [Discord Embed Contract](DISCORD_EMBED_CONTRACT.md). Routin
 | --- | --- | --- |
 | Worker governed human picks | Official Pick, gold | Existing outbox target resolution and kill switches |
 | Worker other admitted targets | Pick Posted, gold | Existing route gate; no new targets |
-| Grading settled result | One line of text, as a reply to the pick's own post; a correction is a new reply | Existing receipt-derived result channel |
+| Grading settled result | The bot's mark (reaction) on the pick's own post: the bot's own emoji `ut_win`, `ut_loss`, `ut_push`, `ut_void`, or ✅ ❌ ➖ ⚪ without them. A correction also gets one line as a reply. The bot needs Add Reactions and Read Message History there | Existing receipt-derived result channel |
 | API recap | Gold summary and all supplied rows, paged | Existing recap channel resolver and dry-run policy |
 | /stats, /recap, /results | Gold record/recap boards | Existing command role/API authorization |
 | /leaderboard | Gold paged board | Existing approved public-success path |

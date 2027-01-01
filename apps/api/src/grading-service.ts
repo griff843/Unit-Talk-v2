@@ -1,6 +1,8 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
   LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
+  RESULT_BADGES,
+  RESULT_MARKS,
   buildResultReply,
   parsePeriodMarket,
   periodResultKey,
@@ -1791,6 +1793,25 @@ export async function postSettlementRecapIfPossible(
         options,
       );
 
+      // The result sits on the pick itself, as the bot's reaction: nothing is added to the
+      // thread, and a reaction never marks a post "(edited)". A correction also says so in a
+      // line of its own, and a pick that can't be marked gets the line instead.
+      if (resolution.messageId) {
+        const marked = await markPickResult({
+          channelId: resolution.channelId,
+          messageId: resolution.messageId,
+          botToken,
+          result,
+          correction,
+        });
+        if (marked && !correction) return { posted: true, channel: resolution.channelId };
+        if (!marked) {
+          options.logger?.warn?.(
+            `The result mark for pick ${pick.id} could not be set; posting the result as a line`,
+          );
+        }
+      }
+
       const content = buildResultReply({
         market: pick.market,
         selection: pick.selection,
@@ -1868,6 +1889,84 @@ export async function postSettlementRecapIfPossible(
     },
     (message) => options.logger?.warn?.(message),
   );
+}
+
+const MARK_TRIES = 3;
+
+/**
+ * Puts the result on the pick's post as the bot's own reaction: the bot's own badge, or the
+ * plain mark without one. Adding one twice leaves one, so an unclear answer is safe to try again. A
+ * correction first takes off the old mark. False when the new one could not be confirmed.
+ */
+async function markPickResult(input: {
+  channelId: string;
+  messageId: string;
+  botToken: string;
+  result: SettledPickResult;
+  correction: { was: SettledPickResult | null } | undefined;
+}): Promise<boolean> {
+  const call = async (method: 'GET' | 'PUT' | 'DELETE', path: string): Promise<Response | null> => {
+    for (let attempt = 1; ; attempt++) {
+      let waitMs = 500;
+      try {
+        const response = await fetch(`https://discord.com/api/v10/${path}`, {
+          method,
+          signal: AbortSignal.timeout(5_000),
+          headers: { Authorization: `Bot ${input.botToken}` },
+        });
+        if (response.status === 429) {
+          const seconds = Number(response.headers.get('retry-after'));
+          if (Number.isFinite(seconds) && seconds > 0) waitMs = Math.min(seconds * 1000, 3_000);
+        } else if (response.status < 500) {
+          return response;
+        }
+      } catch {
+        /* No answer: tried again below. */
+      }
+      if (attempt >= MARK_TRIES) return null;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  };
+  const react = (method: 'PUT' | 'DELETE', mark: string) =>
+    call(
+      method,
+      `channels/${input.channelId}/messages/${input.messageId}/reactions/${encodeURIComponent(mark)}/@me`,
+    );
+
+  const badges = new Map<string, string>();
+  const read = async (path: string) => {
+    const response = await call('GET', path);
+    return response?.ok ? asRecord(await response.json().catch(() => null)) : null;
+  };
+  const appId = (await read('applications/@me'))?.id;
+  const items = typeof appId === 'string' ? (await read(`applications/${appId}/emojis`))?.items : null;
+  for (const emoji of Array.isArray(items) ? items : []) {
+    const { id, name } = asRecord(emoji) ?? {};
+    if (typeof id === 'string' && typeof name === 'string') badges.set(name, `${name}:${id}`);
+  }
+  /** The badge first. */
+  const marksFor = (result: SettledPickResult): string[] => {
+    const badge = badges.get(RESULT_BADGES[result]);
+    return [...(badge ? [badge] : []), RESULT_MARKS[result]];
+  };
+
+  let oldGone = true;
+  if (input.correction) {
+    const { was } = input.correction;
+    const results = Object.keys(RESULT_MARKS) as SettledPickResult[];
+    for (const old of was ? [was] : results) {
+      if (old === input.result) continue;
+      for (const mark of marksFor(old)) {
+        const response = await react('DELETE', mark);
+        // A mark that isn't there needs no taking off.
+        if (!response?.ok && response?.status !== 404) oldGone = false;
+      }
+    }
+  }
+  for (const mark of marksFor(input.result)) {
+    if ((await react('PUT', mark))?.ok) return oldGone;
+  }
+  return false;
 }
 
 /** A parlay's legs with how each ended. A result a person entered names no outcome per leg. */
