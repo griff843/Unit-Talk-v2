@@ -5,7 +5,7 @@
  */
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  evaluateGoodDownTo, evaluatePickLine, LINE_UPDATE_BOOKS, pastGoodDownToText, pickLineUpdateText, readGoodDownTo,
+  evaluateGoodDownTo, evaluatePickHedge, evaluatePickLine, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickLineUpdateText, readGoodDownTo,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
@@ -32,6 +32,8 @@ export async function runPickLineUpdates(
     logger?: Pick<Console, 'error'>;
     /** Also says whether the price is within the capper's own "Good down to". Off unless true. */
     goodDownTo?: boolean;
+    /** Also looks for a hedge worth its fees on the other side. Off unless true. */
+    hedges?: boolean;
   } = {},
 ): Promise<PickLineUpdateResult> {
   const now = options.now ?? new Date();
@@ -59,6 +61,17 @@ export async function runPickLineUpdates(
           observedAt: row.snapshot_at ?? null,
         }));
         const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
+        const market = { sport: pick.sport_id, providerMarketKey: feed.providerMarketKey };
+        const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
+        if (hedge && hedge.state !== 'none') {
+          // Said once for a pick, and in place of the plain line update, which would tell members less.
+          // Its key marks it as a hedge. The kind stays `line`, which the database already allows.
+          if (await pickNotices.recordUpdate({
+            key: `${pick.id}:line:hedge`, kind: 'line', pickId: pick.id,
+            ...pickHedgeText(pick.selection, hedge), expiresAt,
+          })) result.saved += 1;
+          continue;
+        }
         const limit = options.goodDownTo ? readGoodDownTo(feed.position, pick.metadata) : null;
         const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
         if (goodDownTo?.state === 'past') {
@@ -69,7 +82,7 @@ export async function runPickLineUpdates(
           })) result.saved += 1;
           continue;
         }
-        const update = evaluatePickLine(feed.position, offers, now, { sport: pick.sport_id, providerMarketKey: feed.providerMarketKey });
+        const update = evaluatePickLine(feed.position, offers, now, market);
         if (update.state === 'none') continue;
         const saved = await pickNotices.recordUpdate({
           // Once for each direction, so a line that keeps moving does not keep posting.

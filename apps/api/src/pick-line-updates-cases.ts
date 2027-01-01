@@ -60,7 +60,7 @@ export async function game(startsAt: string | null = STARTS) {
       return true;
     } },
   } as unknown as Parameters<typeof runPickLineUpdates>[0];
-  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW, goodDownTo = false) => runPickLineUpdates(repositories, { now, goodDownTo }) };
+  return { base, repositories, knicks, wizards, brunson, picks, pick, offers, saved, run: (now = NOW, goodDownTo = false, hedges = false) => runPickLineUpdates(repositories, { now, goodDownTo, hedges }) };
 }
 
 test('each side of a spread, a moneyline and a total is read from its own side', async () => {
@@ -117,6 +117,18 @@ test('"Good down to" is silent unless switched on, and then replaces the line up
     [`${none}:line:better`, plain],
   ]);
   assert.equal((await g.run(NOW, true)).saved, 0, 'said once');
+});
+
+test('a hedge is silent unless switched on, and then is said once in place of the line update', async () => {
+  const g = await game();
+  const id = g.pick(null, { market: 'player_points_ou', selection: 'Jalen Brunson Over 13.5', line: 13.5, participant_id: g.brunson.id }, true, { player: 'Jalen Brunson' });
+  await g.offers('points-all-game-ou', 16.5, -110, -110, 'JALEN BRUNSON');
+  assert.equal((await g.run()).saved, 1);
+  assert.deepEqual([...g.saved.keys()], [`${id}:line:better`]);
+  g.saved.clear();
+  assert.equal((await g.run(NOW, false, true)).saved, 1);
+  assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [[`${id}:line:hedge`, 'Both can win · Jalen Brunson Over 13.5']]);
+  assert.equal((await g.run(NOW, false, true)).saved, 0, 'said once, and the line update stays quiet');
 });
 
 test('another feed\'s prices under the same keys are not used', async () => {

@@ -157,15 +157,15 @@ function middleBook(numbers: number[], posted: number, measure: (value: number) 
   return distance(low) <= distance(high) ? low : high;
 }
 
-interface PickQuote {
+export interface PickQuote {
   /** From the pick's own side. Null for a moneyline. */
   line: number | null;
   odds: number;
 }
-type BookQuote = PickQuote & { bookmakerKey: string };
+export type BookQuote = PickQuote & { bookmakerKey: string };
 
 /** The newest usable price from each book. A row with no book is an average nobody can bet. */
-function currentQuotes(position: PublishedPickPosition, offers: readonly CurrentBookOffer[], now: Date): BookQuote[] {
+export function currentQuotes(position: PublishedPickPosition, offers: readonly CurrentBookOffer[], now: Date): BookQuote[] {
   const byBook = new Map<string, { quote: BookQuote; at: number }>();
   for (const offer of offers) {
     const at = Date.parse(offer.observedAt ?? '');
@@ -182,7 +182,7 @@ function currentQuotes(position: PublishedPickPosition, offers: readonly Current
   return [...byBook.values()].map((entry) => entry.quote);
 }
 
-function bookName(key: string): string {
+export function bookName(key: string): string {
   return V1_REFERENCE_DATA.sportsbooks.find((book) => book.id === key)?.name ?? key;
 }
 
@@ -191,8 +191,15 @@ function showLine(position: PublishedPickPosition, line: number): string {
   return `${position.side === 'over' ? 'Over' : 'Under'} ${line}`;
 }
 
-function showQuote(position: PublishedPickPosition, quote: PickQuote): string {
+export function showQuote(position: PublishedPickPosition, quote: PickQuote): string {
   return quote.line === null ? signed(quote.odds) : `${showLine(position, quote.line)} at ${signed(quote.odds)}`;
+}
+
+/** Points between the pick's number and the other side's, seen from that side. Above zero, some results win both. */
+export function easierGap(position: PublishedPickPosition, otherLine: number | null): number {
+  if (position.marketType === 'moneyline' || position.line === null || otherLine === null) return 0;
+  if (position.marketType === 'spread') return position.line + otherLine;
+  return position.side === 'over' ? otherLine - position.line : position.line - otherLine;
 }
 
 /** Above zero when `left` is easier for the pick, first by line, then by price. */

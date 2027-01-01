@@ -175,6 +175,7 @@ server.listen(port, () => {
       runPickLineUpdates(runtime.repositories, {
         logger: console,
         goodDownTo: environment.UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED === 'true',
+        hedges: environment.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED === 'true',
       })
         .catch((error: unknown) => {
           console.error(JSON.stringify({
