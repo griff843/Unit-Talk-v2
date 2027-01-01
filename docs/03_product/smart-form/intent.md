@@ -49,7 +49,7 @@ From GitHub issue #1747. It takes effect when Griff approves this merge. The gap
 | Smart Form stays its own app and must be excellent on a phone | Deployed, separate from Command Center |
 | Stakes are 1 to 5 units in half steps, everywhere (decided by Griff, 2026-12-16) | Two defects to fix in code: the form and server still accept 0.5, and Discord `/pick` accepts 0.01 to 1,000 |
 | AI helps draft the supporting analysis, and **the capper checks it** before it goes out | Not built. The pick must record that the capper approved the text. The draft uses only stored data and invents nothing |
-| Official picks of 3 units or more carry a written breakdown, and 4 and 5 unit picks are Best Bets (Griff, 2027-01-01) | The form asks for it, the API refuses the pick without it, and it is posted under the pick card. Best Bet is a label on that breakdown: it sends nothing to the `best-bets` channel |
+| A pick can carry a written breakdown, and is never restricted for lacking one, whatever its size. 4 and 5 unit picks are Best Bets (Griff, 2027-01-01) | The form offers it as optional, and a written one is posted under the pick card. Best Bet is a label on that breakdown: it sends nothing to the `best-bets` channel |
 | A live (in-game) pick that counts as official goes through this form like any other | The form accepts started games but stores no live label |
 
 ## 2. Who it is for, and in what order
