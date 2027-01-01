@@ -26,14 +26,14 @@ import {
   computeRecapDetail,
   getRecapWindow,
   postRecapSummary,
+  buildRecapIdempotencyKey,
   recapMarketLabel,
   recapCardStepLoads,
-  recapCardsSettled,
   recapCardsTestHooks,
 } from './recap-service.js';
 import { handleKillSwitchSet } from './routes/kill-switch.js';
 import {
-  addRecapCards,
+  drawRecapCards,
   recapCardDate,
   resetRecapCardsForTests,
 } from './recap-card-step.js';
@@ -217,51 +217,35 @@ function world(
 }
 
 interface Sent {
-  method: string;
+  kind: 'text' | 'cards';
   url: string;
   payload: Record<string, unknown>;
   files: { name: string; bytes: number }[];
 }
 function discord(
   options: {
-    patchStatus?: number;
-    patchDelayMs?: number;
+    /** The answer to the cards. Default: 200. */
+    cards?: number | 'dropped';
     failPost?: number;
-    /** WORK-2026121705: the status of each delete, in order; 204 by default. */
-    deleteStatuses?: number[];
-    deleteDelayMs?: number;
-    onPatch?: () => void;
   } = {},
 ) {
   const sent: Sent[] = [];
   let next = 1000000000000000001n;
-  let posts = 0;
-  let deletes = 0;
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    // An edit would make Discord mark the recap "(edited)".
+    assert.equal(init?.method, 'POST', 'a recap is posted and never edited or deleted');
     const url = String(input);
-    if (init?.method === 'DELETE') {
-      sent.push({ method: 'DELETE', url, payload: {}, files: [] });
-      const status = options.deleteStatuses?.[deletes] ?? 204;
-      deletes += 1;
-      if (options.deleteDelayMs) await new Promise((resolve) => setTimeout(resolve, options.deleteDelayMs));
-      return new Response(null, { status });
-    }
-    if (init?.method === 'PATCH') options.onPatch?.();
-    if (init?.method === 'PATCH') {
-      const form = init.body as FormData;
-      const files: Sent['files'] = [];
-      for (const [key, value] of form.entries())
-        if (key.startsWith('files[')) files.push({ name: (value as File).name, bytes: (value as Blob).size });
-      sent.push({ method: 'PATCH', url, payload: JSON.parse(String(form.get('payload_json'))), files });
-      if (options.patchDelayMs) await new Promise((resolve) => setTimeout(resolve, options.patchDelayMs));
-      return new Response('{}', { status: options.patchStatus ?? 200 });
-    }
-    sent.push({ method: 'POST', url, payload: JSON.parse(String(init?.body)), files: [] });
-    posts += 1;
+    const form = init?.body instanceof FormData ? init.body : null;
+    const files: Sent['files'] = [];
+    for (const [key, value] of form?.entries() ?? [])
+      if (key.startsWith('files[')) files.push({ name: (value as File).name, bytes: (value as Blob).size });
+    const payload = JSON.parse(String(form ? form.get('payload_json') : init?.body));
+    sent.push({ kind: form ? 'cards' : 'text', url, payload, files });
+    if (form && options.cards === 'dropped') throw new Error('socket hang up');
+    if (form && typeof options.cards === 'number') return new Response('{}', { status: options.cards });
     // That one post fails with a temporary error; the recap stops after it.
-    if (posts === options.failPost) return new Response('{}', { status: 429 });
-    const id = String(next++);
-    return new Response(JSON.stringify({ id }), { status: 200 });
+    if (sent.length === options.failPost) return new Response('{}', { status: 429 });
+    return new Response(JSON.stringify({ id: String(next++) }), { status: 200 });
   }) as typeof fetch;
   return { sent, fetchImpl };
 }
@@ -292,7 +276,6 @@ async function withEnv<T>(run: () => Promise<T>) {
   resetRecapCardsForTests();
   try {
     const value = await run();
-    await recapCardsSettled();
     return { value, lines };
   } finally {
     console.log = log;
@@ -314,7 +297,7 @@ async function post(
   const { value, lines } = await withEnv(() =>
     postRecapSummary(period, repositories, { now: NOW, fetchImpl: fake.fetchImpl }),
   );
-  return { result: value, lines, sent: fake.sent, patches: fake.sent.filter((s) => s.method === 'PATCH') };
+  return { result: value, lines, sent: fake.sent, cards: fake.sent.filter((s) => s.kind === 'cards') };
 }
 
 const skipped = (lines: readonly Record<string, unknown>[]): unknown =>
@@ -325,7 +308,7 @@ for (const cards of ['killed', 'missing', 'throws'] as const)
     const loads = recapCardStepLoads;
     const { result, sent, lines } = await post(world(december16(), { cards }));
     assert.equal(result.ok, true);
-    assert.deepEqual(sent.map((s) => s.method), ['POST']);
+    assert.deepEqual(sent.map((s) => s.kind), ['text']);
     assert.deepEqual(lines, []);
     assert.equal(recapCardStepLoads, loads);
   });
@@ -338,13 +321,13 @@ test('recap cards: no switch row in the real in-memory table means no cards', as
   Object.assign(repositories, { killSwitch: real });
   const loads = recapCardStepLoads;
   const { sent } = await post(repositories);
-  assert.deepEqual(sent.map((s) => s.method), ['POST']);
+  assert.deepEqual(sent.map((s) => s.kind), ['text']);
   assert.equal(recapCardStepLoads, loads);
   await real.setKilled({ target: RECAP_CARDS_CONTROL, killed: false, actor: 'test', reason: 'test' });
   const again = world(december16());
   Object.assign(again, { killSwitch: real });
   const second = await post(again);
-  assert.equal(second.patches.length, 1, 'with the row released, a recap gets its card');
+  assert.equal(second.cards.length, 1, 'with the row released, a recap gets its card');
 });
 
 test('recap cards: without a switch repository there are no cards', async () => {
@@ -352,7 +335,7 @@ test('recap cards: without a switch repository there are no cards', async () => 
   Object.assign(repositories, { killSwitch: undefined });
   const loads = recapCardStepLoads;
   const { sent } = await post(repositories);
-  assert.equal(sent.filter((s) => s.method === 'PATCH').length, 0);
+  assert.equal(sent.filter((s) => s.kind === 'cards').length, 0);
   assert.equal(recapCardStepLoads, loads);
 });
 
@@ -363,29 +346,27 @@ test('recap cards: the service loads no card code by itself', async () => {
 });
 
 test('recap cards: ROI is worked out from unrounded numbers, in the text and on the card', async () => {
-  const { result, patches } = await post(world(december16()));
+  const { result, cards } = await post(world(december16()));
   assert.ok(result.ok);
   assert.equal(result.summary.roiPercent, -64.09);
   assert.equal(result.summary.netUnits, -10.89);
-  const alt = (patches[0]!.payload['attachments'] as { description: string }[])[0]!.description;
+  const alt = (cards[0]!.payload['attachments'] as { description: string }[])[0]!.description;
   assert.match(alt, /griff843: 1-4, −10\.89u, ROI −64\.09%/u);
 });
 
-test('recap cards: one capper gets one card, which replaces the posted text in one edit', async () => {
-  const { sent, patches, lines } = await post(world(december16()));
-  assert.deepEqual(sent.map((s) => s.method), ['POST', 'PATCH']);
-  assert.equal(patches[0]!.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages/1000000000000000001`);
-  // WORK-2026121705: the text embed goes in the same edit; only the image and its alt text stay.
-  assert.deepEqual(Object.keys(patches[0]!.payload).sort(), ['allowed_mentions', 'attachments', 'embeds']);
-  assert.deepEqual(patches[0]!.payload['embeds'], []);
+test('recap cards: one capper gets one card, in the only post', async () => {
+  const { sent, cards, lines } = await post(world(december16()));
+  assert.deepEqual(sent.map((s) => s.kind), ['cards']);
+  assert.equal(cards[0]!.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages`);
+  assert.deepEqual(Object.keys(cards[0]!.payload).sort(), ['allowed_mentions', 'attachments']);
   assert.deepEqual(
-    (patches[0]!.payload['attachments'] as { id: number; filename: string }[]).map(({ id, filename }) => ({ id, filename })),
+    (cards[0]!.payload['attachments'] as { id: number; filename: string }[]).map(({ id, filename }) => ({ id, filename })),
     [{ id: 0, filename: 'recap-1.png' }],
   );
-  assert.deepEqual(patches[0]!.files.map((f) => f.name), ['recap-1.png']);
-  assert.ok(patches[0]!.files[0]!.bytes > 10_000 && patches[0]!.files[0]!.bytes <= 800 * 1024);
-  assert.deepEqual(patches[0]!.payload['allowed_mentions'], { parse: [] });
-  assert.equal(lines[0]!['event'], 'recap-cards.added');
+  assert.deepEqual(cards[0]!.files.map((f) => f.name), ['recap-1.png']);
+  assert.ok(cards[0]!.files[0]!.bytes > 10_000 && cards[0]!.files[0]!.bytes <= 800 * 1024);
+  assert.deepEqual(cards[0]!.payload['allowed_mentions'], { parse: [] });
+  assert.equal(lines[0]!['event'], 'recap-cards.drawn');
   assert.equal(lines[0]!['images'], 1);
 });
 
@@ -397,15 +378,15 @@ test('recap cards: several cappers get a summary, then one card each, best units
   const repositories = world([...december16(), ...other], {
     cappers: { [GRIFF]: 'griff843', 'capper-b': 'Capper B' },
   });
-  const { patches } = await post(repositories);
-  assert.equal(patches.length, 1);
+  const { cards } = await post(repositories);
+  assert.equal(cards.length, 1);
   // WORK-2026121705: several images, so each sits whole in an embed holding only that image.
   assert.deepEqual(
-    patches[0]!.payload['embeds'],
+    cards[0]!.payload['embeds'],
     [1, 2, 3].map((n) => ({ image: { url: `attachment://recap-${n}.png` } })),
     'no text: each embed has its image and nothing else',
   );
-  const attachments = patches[0]!.payload['attachments'] as { description: string; id: number; filename: string }[];
+  const attachments = cards[0]!.payload['attachments'] as { description: string; id: number; filename: string }[];
   const alts = attachments.map((a) => a.description);
   assert.match(alts[0]!, /^DAILY RECAP, Wed, Dec 16\. All cappers: 3-4/u);
   assert.match(alts[1]!, /Capper B: 2-0/u);
@@ -414,14 +395,14 @@ test('recap cards: several cappers get a summary, then one card each, best units
     attachments.map(({ id, filename }) => ({ id, filename })),
     [0, 1, 2].map((id) => ({ id, filename: `recap-${id + 1}.png` })),
   );
-  assert.deepEqual(patches[0]!.files.map((f) => f.name), ['recap-1.png', 'recap-2.png', 'recap-3.png']);
+  assert.deepEqual(cards[0]!.files.map((f) => f.name), ['recap-1.png', 'recap-2.png', 'recap-3.png']);
 });
 
 test('recap cards: weekly and monthly get the summary card only, also for one capper', async () => {
   for (const period of ['weekly', 'monthly'] as const) {
-    const { patches } = await post(world(december16(), { settledAt: inWindow(period) }), period);
-    assert.equal(patches.length, 1, period);
-    const alts = (patches[0]!.payload['attachments'] as { description: string }[]).map((a) => a.description);
+    const { cards } = await post(world(december16(), { settledAt: inWindow(period) }), period);
+    assert.equal(cards.length, 1, period);
+    const alts = (cards[0]!.payload['attachments'] as { description: string }[]).map((a) => a.description);
     assert.equal(alts.length, 1, period);
     assert.match(alts[0]!, new RegExp(`^${period.toUpperCase()} RECAP, .*All cappers: 1-4`, 'u'), period);
   }
@@ -456,27 +437,28 @@ for (const [name, make, reason] of TEXT_ONLY)
     const { sent, lines, result } = await post(repositories);
     if (reason === 'stop-engaged') {
       // Main's own text rules decide what a stop does to the text. The card only stays away.
-      assert.equal(sent.filter((s) => s.method === 'PATCH').length, 0);
+      assert.equal(sent.filter((s) => s.kind === 'cards').length, 0);
       return;
     }
     assert.equal(result.ok, true);
-    assert.ok(sent.length > 0 && sent.every((s) => s.method === 'POST'));
+    assert.ok(sent.length > 0 && sent.every((s) => s.kind === 'text'));
     assert.equal(skipped(lines), reason);
   });
 
-test('recap cards: a stop turned on after the text means no edit', async () => {
+test('recap cards: a stop turned on while drawing drops the cards', async () => {
   const repositories = world(december16());
   const { cappers } = repositories as unknown as { cappers: { findById: (id: string) => Promise<unknown> } };
   const read = cappers.findById;
   let stopped = false;
   cappers.findById = async (id) => ((stopped = true), read(id));
   repositories.killSwitch!.isKilled = async (target) => target !== RECAP_CARDS_CONTROL && stopped;
-  const { sent, lines } = await post(repositories);
-  assert.deepEqual(sent.map((s) => s.method), ['POST']);
+  const { sent, lines, result } = await post(repositories);
   assert.equal(skipped(lines), 'stop-engaged');
+  assert.deepEqual(sent, [], 'the recap is read again, and the stopped picks are not in it');
+  assert.equal(result.ok, false);
 });
 
-test('recap cards: the switch killed while drawing means no edit', async () => {
+test('recap cards: the switch killed while drawing means text', async () => {
   const repositories = world(december16());
   const { cappers } = repositories as unknown as { cappers: { findById: (id: string) => Promise<unknown> } };
   const read = cappers.findById;
@@ -484,7 +466,7 @@ test('recap cards: the switch killed while drawing means no edit', async () => {
   cappers.findById = async (id) => ((killed = true), read(id));
   repositories.killSwitch!.isKilled = async (target) => target === RECAP_CARDS_CONTROL && killed;
   const { sent, lines } = await post(repositories);
-  assert.deepEqual(sent.map((s) => s.method), ['POST']);
+  assert.deepEqual(sent.map((s) => s.kind), ['text']);
   assert.equal(skipped(lines), 'switch-off');
 });
 
@@ -513,31 +495,47 @@ test('recap cards: two card steps at once draw one after the other', async () =>
         postRecapSummary('weekly', world(december16(), { settledAt: inWindow('weekly') }), { now: NOW, fetchImpl: weekly.fetchImpl }),
       ]),
     );
-    assert.equal(daily.sent.filter((s) => s.method === 'PATCH').length, 1);
-    assert.equal(weekly.sent.filter((s) => s.method === 'PATCH').length, 1);
+    assert.equal(daily.sent.filter((s) => s.kind === 'cards').length, 1);
+    assert.equal(weekly.sent.filter((s) => s.kind === 'cards').length, 1);
     assert.equal(most, 1);
   } finally {
     delete recapCardsTestHooks.loadCards;
   }
 });
 
-test('recap cards: after the API stops in the middle of drawing, the next run posts and edits nothing', async () => {
+test('recap cards: a result that changes while drawing is in the text, and the cards are dropped', async () => {
+  const repositories = world(december16());
+  const { settlements } = repositories;
+  const listRecent = settlements.listRecent.bind(settlements);
+  let reads = 0;
+  settlements.listRecent = async (...args) => {
+    const rows = await listRecent(...args);
+    return reads++ === 0 ? rows : rows.filter((row) => row.pick_id !== 'pick-2');
+  };
+  const { sent, result } = await post(repositories);
+  assert.deepEqual(sent.map((s) => s.kind), ['text']);
+  assert.ok(result.ok);
+  assert.equal(result.summary.record, '1-3-0');
+});
+
+test('recap cards: nothing is posted or claimed while drawing, and the recap then goes out once', async () => {
   const repositories = world(december16());
   const fake = discord();
   recapCardsTestHooks.loadCards = () => new Promise(() => undefined);
-  recapCardsTestHooks.limits = { makeMs: 50, hangMs: 100 };
+  recapCardsTestHooks.limits = { makeMs: 300 };
   try {
-    const first = await post(repositories, 'daily', fake);
-    assert.equal(skipped(first.lines), 'drawing-stuck-cards-off-until-restart');
+    const run = post(repositories, 'daily', fake);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(fake.sent.length, 0);
+    assert.equal(await repositories.outbox.findByIdempotencyKey!(DAILY_KEY), null, 'nothing is claimed yet');
+    assert.equal(skipped((await run).lines), 'too-slow');
   } finally {
     delete recapCardsTestHooks.loadCards;
     delete recapCardsTestHooks.limits;
   }
-  // A restart: the card step's own state starts fresh, the saved rows stay.
-  resetRecapCardsForTests();
-  const second = await post(repositories, 'daily', fake);
-  assert.equal(second.result.ok, true);
-  assert.deepEqual(fake.sent.map((s) => s.method), ['POST'], 'the text was recorded as sent before drawing');
+  // The next run, as after a restart, finds what was sent and sends nothing more.
+  assert.equal((await post(repositories, 'daily', fake)).result.ok, true);
+  assert.deepEqual(fake.sent.map((s) => s.kind), ['text']);
 });
 
 test('recap cards: the switch route accepts recap-cards and still refuses an unknown name', async () => {
@@ -576,237 +574,127 @@ test('recap cards: a void on a Track Only pick does not stop the cards', async (
     ...december16(),
     { sample: DECEMBER_16[0]!, result: 'void', metadata: { distributionMode: 'track-only' } },
   ]);
-  const { patches } = await post(repositories);
-  assert.equal(patches.length, 1);
+  const { cards } = await post(repositories);
+  assert.equal(cards.length, 1);
 });
 
-test('recap cards: a refused edit is not retried, and a second run posts and edits nothing', async () => {
-  const repositories = world(december16());
-  const fake = discord({ patchStatus: 403 });
-  const first = await post(repositories, 'daily', fake);
-  assert.equal(first.result.ok, true);
-  assert.equal(skipped(first.lines), 'edit-refused-403');
-  const again = await post(repositories, 'daily', fake);
-  assert.equal(again.result.ok, true);
-  assert.deepEqual(fake.sent.map((s) => s.method), ['POST', 'PATCH'], 'nothing is sent twice');
-});
-
-test('recap cards: an edit past its time limit is given up and never sent again', async () => {
-  const repositories = world(december16());
-  const detail = await computeRecapDetail('daily', repositories, NOW);
-  assert.ok(detail);
-  const fake = discord({ patchDelayMs: 500 });
-  const lines: Record<string, unknown>[] = [];
-  await addRecapCards({
-    detail,
-    message: { channelId: CHANNEL, messageId: '1000000000000000001', embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } } },
-    repositories,
-    botToken: 'fixture-token',
-    fetchImpl: fake.fetchImpl,
-    limits: { editMs: 100 },
-    log: (line) => lines.push(line),
-  });
-  assert.equal(skipped(lines), 'edit-timed-out');
-  assert.equal(fake.sent.length, 1);
-});
-
-async function addDirect(change: Partial<Parameters<typeof addRecapCards>[0]>) {
-  const repositories = world(december16());
-  const detail = await computeRecapDetail('daily', repositories, NOW);
-  assert.ok(detail);
-  const fake = discord();
-  const lines: Record<string, unknown>[] = [];
-  await addRecapCards({
-    detail,
-    message: { channelId: CHANNEL, messageId: '1000000000000000001', embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } } },
-    repositories,
-    botToken: 'fixture-token',
-    fetchImpl: fake.fetchImpl,
-    log: (line) => lines.push(line),
-    ...change,
-  });
-  return { lines, sent: fake.sent };
-}
-
-test('recap cards: drawing past its time limit leaves the text alone', async () => {
-  const cards = await import('@unit-talk/presentation-cards');
-  const { lines, sent } = await addDirect({
-    loadCards: () => new Promise((resolve) => setTimeout(() => resolve(cards), 200)),
-    limits: { makeMs: 50 },
-  });
-  assert.equal(skipped(lines), 'too-slow');
-  assert.equal(sent.length, 0);
-});
-
-test('recap cards: image work that never ends turns cards off until a restart', async () => {
-  resetRecapCardsForTests();
-  try {
-    const first = await addDirect({ loadCards: () => new Promise(() => undefined), limits: { makeMs: 50, hangMs: 200 } });
-    assert.equal(skipped(first.lines), 'drawing-stuck-cards-off-until-restart');
-    const next = await addDirect({});
-    assert.equal(skipped(next.lines), 'cards-off-until-restart');
-    assert.equal(next.sent.length, 0);
-  } finally {
-    resetRecapCardsForTests();
+test('recap cards: cards Discord refuses become the text, and a second run posts nothing', async () => {
+  for (const status of [400, 403, 413]) {
+    const repositories = world(MANY);
+    const fake = discord({ cards: status });
+    const first = await post(repositories, 'daily', fake);
+    assert.equal(first.result.ok, true);
+    const text = await post(world(MANY, { cards: 'killed' }));
+    assert.ok(text.sent.length > 1);
+    assert.deepEqual(fake.sent.map((s) => s.kind), ['cards', ...text.sent.map(() => 'text')]);
+    assert.deepEqual(fake.sent.slice(1), text.sent, 'every page, as without cards');
+    const count = fake.sent.length;
+    assert.equal((await post(repositories, 'daily', fake)).result.ok, true);
+    assert.equal(fake.sent.length, count, 'nothing is sent twice');
   }
 });
 
-test('recap cards: a recap of several messages gets its images on the first, after all have posted', async () => {
-  const many: PickInput[] = Array.from({ length: 20 }, (_, index) => ({
-    sample: DECEMBER_16[index % 5]!,
-    result: index % 3 ? 'loss' : 'win',
-  }));
-  const { sent, patches, lines } = await post(world(many));
-  const posts = sent.filter((s) => s.method === 'POST');
-  assert.ok(posts.length > 1, 'main splits this recap');
-  const firstDelete = sent.findIndex((s) => s.method === 'DELETE');
-  assert.equal(sent[firstDelete - 1]!.method, 'PATCH', 'the edit comes after every message');
-  assert.equal(patches.length, 1);
-  assert.match(patches[0]!.url, /\/messages\/1000000000000000001$/u);
-  assert.equal((patches[0]!.payload['attachments'] as unknown[]).length, 2);
-  // WORK-2026121705: then every later page is deleted, once each, in order.
-  const deletes = sent.slice(firstDelete);
-  assert.ok(deletes.every((s) => s.method === 'DELETE'));
-  assert.deepEqual(
-    deletes.map((s) => s.url),
-    posts.slice(1).map((_, i) => `https://discord.com/api/v10/channels/${CHANNEL}/messages/${1000000000000000002n + BigInt(i)}`),
-  );
-  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
-  assert.equal(added['laterPages'], posts.length - 1);
-  assert.equal(added['deletedPages'], posts.length - 1);
-  assert.equal(added['deleteSkipped'], undefined);
+test('recap cards: cards that may have arrived are never sent again, also not as text', async () => {
+  for (const cards of [500, 502, 'dropped'] as const) {
+    const repositories = world(MANY);
+    const fake = discord({ cards });
+    for (let run = 0; run < 2; run++) {
+      const { result } = await post(repositories, 'daily', fake);
+      assert.equal(!result.ok && result.reason, 'recap send in doubt', String(cards));
+    }
+    assert.deepEqual(fake.sent.map((s) => s.kind), ['cards'], String(cards));
+  }
+});
+
+async function drawDirect(change: Partial<Parameters<typeof drawRecapCards>[0]>) {
+  const repositories = world(december16());
+  const detail = await computeRecapDetail('daily', repositories, NOW);
+  assert.ok(detail);
+  const lines: Record<string, unknown>[] = [];
+  const art = await drawRecapCards({ detail, repositories, log: (line) => lines.push(line), ...change });
+  return { lines, art };
+}
+
+test('recap cards: a slow drawing holds the recap no longer than its limit, and nothing is drawn beside it', async () => {
+  const cards = await import('@unit-talk/presentation-cards');
+  resetRecapCardsForTests();
+  let finish = (): void => {};
+  const start = performance.now();
+  const first = await drawDirect({
+    loadCards: () => new Promise((resolve) => (finish = () => resolve(cards))),
+    limits: { makeMs: 50 },
+  });
+  assert.ok(performance.now() - start < 2_000);
+  assert.deepEqual([skipped(first.lines), first.art], ['too-slow', null]);
+  const beside = await drawDirect({});
+  assert.deepEqual([skipped(beside.lines), beside.art], ['still-drawing', null]);
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok((await drawDirect({})).art, 'then cards are back');
 });
 
 const MANY: PickInput[] = Array.from({ length: 20 }, (_, index) => ({
   sample: DECEMBER_16[index % 5]!,
   result: index % 3 ? 'loss' : 'win',
 }));
+const DAILY_KEY = buildRecapIdempotencyKey('daily', 'discord:recaps', getRecapWindow('daily', NOW).endsAt);
 
-test('recap cards: text, receipts and rows are the same with cards on and off, except the edit and deletes', async () => {
-  const off = world(MANY, { cards: 'killed' }),
-    on = world(MANY);
-  const a = await post(off),
-    b = await post(on);
-  const textOnly = (s: Sent) => s.method === 'POST';
-  assert.deepEqual(b.sent.filter(textOnly), a.sent.filter(textOnly));
-  assert.deepEqual(
-    b.sent.filter((s) => !textOnly(s)).map((s) => s.method),
-    ['PATCH', ...a.sent.slice(1).map(() => 'DELETE')],
-  );
-  const rows = async (r: ReturnType<typeof world>) => {
-    const all = [];
-    for (let n = 1; n <= MANY.length; n++)
-      for (const row of await r.outbox.listByPickId(`pick-${n}`)) {
-        const receipt = await r.receipts.findLatestByOutboxId(row.id);
-        all.push({
-          key: row.idempotency_key,
-          target: row.target,
-          status: row.status,
-          attempts: row.attempt_count,
-          error: row.last_error,
-          receipt: receipt && { type: receipt.receipt_type, channel: receipt.channel, external: receipt.external_id },
-        });
-      }
-    return all.sort((left, right) => (left.key ?? '').localeCompare(right.key ?? ''));
-  };
-  const before = await rows(off);
-  assert.ok(before.length > 1, 'every page has its row');
-  assert.ok(before.every((row) => row.status === 'sent' && row.receipt), 'and its receipt');
-  assert.deepEqual(await rows(on), before);
-});
-
-test('recap cards: a failed edit deletes nothing', async () => {
-  const { sent, lines } = await post(world(MANY), 'daily', discord({ patchStatus: 500 }));
-  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
-  assert.equal(skipped(lines), 'edit-refused-500');
-});
-
-test('recap cards: a stop turned on after the edit deletes nothing', async () => {
+test('recap cards: a long recap is one post of cards, and a later run adds no text pages', async () => {
+  const text = await post(world(MANY, { cards: 'killed' }));
+  assert.ok(text.sent.length > 1, 'as text it is several messages');
   const repositories = world(MANY);
-  let stopped = false;
-  repositories.killSwitch!.isKilled = async (target) => target !== RECAP_CARDS_CONTROL && stopped;
-  const { sent, lines } = await post(repositories, 'daily', discord({ onPatch: () => (stopped = true) }));
-  assert.equal(sent.filter((s) => s.method === 'PATCH').length, 1);
-  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
-  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
-  assert.equal(added['deletedPages'], 0);
-  assert.equal(added['deleteSkipped'], 'delete-stop-engaged');
+  const fake = discord();
+  const { result, cards } = await post(repositories, 'daily', fake);
+  assert.ok(result.ok);
+  assert.equal(result.postsCount, 1);
+  assert.equal((cards[0]!.payload['attachments'] as unknown[]).length, 2);
+  const loads = recapCardStepLoads;
+  const again = await post(repositories, 'daily', fake);
+  assert.ok(again.result.ok);
+  assert.deepEqual(fake.sent.map((s) => s.kind), ['cards']);
+  assert.equal(recapCardStepLoads, loads, 'nothing is drawn for a recap that is out');
+  const row = await repositories.outbox.findByIdempotencyKey!(DAILY_KEY);
+  assert.equal(row?.status, 'sent');
+  const receipt = await repositories.receipts.findLatestByOutboxId(row!.id);
+  assert.equal(receipt?.external_id, '1000000000000000001');
+  assert.equal((receipt?.payload as Record<string, unknown>)['recapCards'], true);
 });
 
-test('recap cards: a failed delete is not retried and does not stop the next one', async () => {
-  const fake = discord({ deleteStatuses: [500, 204, 204, 204, 204, 204, 204, 204] });
-  const { sent, lines } = await post(world(MANY), 'daily', fake);
-  const deletes = sent.filter((s) => s.method === 'DELETE');
-  const posts = sent.filter((s) => s.method === 'POST');
-  assert.equal(deletes.length, posts.length - 1, 'one try for each later page');
-  assert.equal(new Set(deletes.map((s) => s.url)).size, deletes.length, 'none twice');
-  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
-  assert.equal(added['deletedPages'], posts.length - 2);
-  assert.equal(added['deleteSkipped'], 'delete-refused-500');
-});
-
-test('recap cards: deletes past their time limit stop, and none is sent again', async () => {
+test('recap cards: a run that stops after the receipt, before the row is closed, adds no text pages later', async () => {
   const repositories = world(MANY);
-  const detail = await computeRecapDetail('daily', repositories, NOW);
-  assert.ok(detail);
-  const fake = discord({ deleteDelayMs: 300 });
-  const lines: Record<string, unknown>[] = [];
-  const page = (n: number) => ({
-    channelId: CHANNEL,
-    messageId: String(1000000000000000001n + BigInt(n)),
-    embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } },
-  });
-  await addRecapCards({
-    detail,
-    message: page(0),
-    laterPages: [page(1), page(2), page(3)],
-    repositories,
-    botToken: 'fixture-token',
-    fetchImpl: fake.fetchImpl,
-    limits: { deleteMs: 100 },
-    log: (line) => lines.push(line),
-  });
-  assert.deepEqual(fake.sent.map((s) => s.method), ['PATCH', 'DELETE']);
-  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
-  assert.equal(added['deletedPages'], 0);
-  assert.equal(added['deleteSkipped'], 'delete-timed-out');
+  const fake = discord();
+  const { outbox } = repositories;
+  const markSent = outbox.markSent.bind(outbox);
+  await outbox.listByPickId('pick-1');
+  outbox.markSent = () => Promise.reject(new Error('the API stopped'));
+  await assert.rejects(post(repositories, 'daily', fake), /the API stopped/u);
+  outbox.markSent = markSent;
+  assert.equal((await post(repositories, 'daily', fake)).result.ok, true);
+  assert.deepEqual(fake.sent.map((s) => s.kind), ['cards']);
 });
 
-test('recap cards: one message means no delete and no delete fields in the log', async () => {
-  const { sent, lines } = await post(world(december16()));
-  assert.equal(sent.filter((s) => s.method === 'DELETE').length, 0);
-  const added = lines.find((line) => line['event'] === 'recap-cards.added')!;
-  assert.equal('laterPages' in added, false);
-});
-
-test('recap cards: when an earlier run posted page 1, the run that posts page 2 adds no images', async () => {
-  const many: PickInput[] = Array.from({ length: 20 }, (_, index) => ({
-    sample: DECEMBER_16[index % 5]!,
-    result: index % 3 ? 'loss' : 'win',
-  }));
-  const repositories = world(many);
+test('recap cards: when an earlier run posted page 1 as text, the next run posts only page 2, as text', async () => {
+  const repositories = world(MANY, { cards: 'killed' });
   const first = await post(repositories, 'daily', discord({ failPost: 2 }));
   assert.equal(first.result.ok, false, 'page 2 failed');
-  assert.deepEqual(first.sent.map((s) => s.method), ['POST', 'POST']);
+  Object.assign(repositories.killSwitch!, { isKilled: async () => false });
   const rerun = await post(repositories);
-  assert.deepEqual(rerun.sent.map((s) => s.method), ['POST'], 'only page 2 is posted, and no edit is sent');
-  assert.deepEqual(rerun.sent[0]!.payload, first.sent[1]!.payload, 'the post is page 2 again');
-  assert.notDeepEqual(rerun.sent[0]!.payload, first.sent[0]!.payload);
+  assert.deepEqual(rerun.sent, [first.sent[1]]);
   assert.equal(rerun.result.ok, true);
   assert.deepEqual(rerun.lines, []);
 });
 
 test('recap cards: 11 and 21 picks for one capper get two and three cards, each with the full totals', async () => {
-  for (const [count, cards] of [[11, 2], [21, 3]] as const) {
+  for (const [count, images] of [[11, 2], [21, 3]] as const) {
     const picks: PickInput[] = Array.from({ length: count }, (_, index) => ({
       sample: DECEMBER_16[index % 5]!,
       result: index === 0 ? 'win' : 'loss',
     }));
-    const { patches } = await post(world(picks));
-    const alts = (patches[0]!.payload['attachments'] as { description: string }[]).map((a) => a.description);
-    assert.equal(alts.length, cards, String(count));
+    const { cards } = await post(world(picks));
+    const alts = (cards[0]!.payload['attachments'] as { description: string }[]).map((a) => a.description);
+    assert.equal(alts.length, images, String(count));
     assert.match(alts[0]!, new RegExp(`griff843: 1-${count - 1}, .*Picks 1-10 of ${count}\\.`, 'u'));
-    assert.match(alts.at(-1)!, new RegExp(`griff843: 1-${count - 1}, .*Picks ${(cards - 1) * 10 + 1}-${count} of ${count}\\.`, 'u'));
+    assert.match(alts.at(-1)!, new RegExp(`griff843: 1-${count - 1}, .*Picks ${(images - 1) * 10 + 1}-${count} of ${count}\\.`, 'u'));
   }
 });
 
@@ -818,9 +706,9 @@ test('recap cards: more than 10 images, or more than 12 cappers on a summary, ke
   const daily = await post(world(thirteen.slice(0, 10), { cappers }));
   assert.equal(skipped(daily.lines), 'too-many-images');
   const twelve = await post(world(thirteen.slice(0, 12), { cappers, settledAt: inWindow('weekly') }), 'weekly');
-  assert.equal(twelve.patches.length, 1);
+  assert.equal(twelve.cards.length, 1);
   const nine = await post(world(thirteen.slice(0, 9), { cappers }));
-  assert.equal((nine.patches[0]!.payload['attachments'] as unknown[]).length, 10);
+  assert.equal((nine.cards[0]!.payload['attachments'] as unknown[]).length, 10);
 });
 
 test('recap cards: the scheduler path finds the saved capper name on the card', async () => {
@@ -837,7 +725,7 @@ test('recap cards: the scheduler path finds the saved capper name on the card', 
     globalThis.fetch = previousFetch;
     resetRecapSchedulerStateForTests();
   }
-  const patch = fake.sent.find((s) => s.method === 'PATCH');
+  const patch = fake.sent.find((s) => s.kind === 'cards');
   assert.ok(patch, 'the scheduler adds the card');
   assert.match((patch.payload['attachments'] as { description: string }[])[0]!.description, /Saved Name: 1-4/u);
 });
@@ -867,9 +755,9 @@ test('recap cards: the API route path finds the saved capper name on the card', 
   } finally {
     globalThis.fetch = previousFetch;
   }
-  assert.deepEqual(fake.sent.map((s) => s.method), ['POST', 'PATCH'], answer);
-  assert.match(fake.sent[1]!.url, new RegExp(`/channels/${CHANNEL}/messages/`, 'u'));
-  assert.match((fake.sent[1]!.payload['attachments'] as { description: string }[])[0]!.description, /Saved Name: 1-4/u);
+  assert.deepEqual(fake.sent.map((s) => s.kind), ['cards'], answer);
+  assert.match(fake.sent[0]!.url, new RegExp(`/channels/${CHANNEL}/messages$`, 'u'));
+  assert.match((fake.sent[0]!.payload['attachments'] as { description: string }[])[0]!.description, /Saved Name: 1-4/u);
 });
 
 type CardPackage = typeof import('@unit-talk/presentation-cards');
@@ -892,13 +780,13 @@ async function oneImageGoesWrong(
     const cappers = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i}`, `Capper ${i}`]));
     const nine: PickInput[] = Array.from({ length: 9 }, (_, i) => ({ sample: DECEMBER_16[i % 5]!, result: 'win', capperId: `c${i}` }));
     const out = await post(world(nine, { cappers }));
-    return { ...out, started, posts: out.sent.filter((s) => s.method === 'POST') };
+    return { ...out, started, posts: out.sent.filter((s) => s.kind === 'text') };
   } finally {
     delete recapCardsTestHooks.loadCards;
   }
 }
 
-test('recap cards: a card that does not fit keeps the recap text only, with no edit', async () => {
+test('recap cards: a card that does not fit keeps the recap text only', async () => {
   // A capper card is refused when any text would be cut short; the real renderCard then gives no image.
   const out = await oneImageGoesWrong((cards, [id, version, input, , options]) =>
     cards.renderCard(id, version, input, () => null, options),
@@ -906,7 +794,7 @@ test('recap cards: a card that does not fit keeps the recap text only, with no e
   assert.equal(skipped(out.lines), 'not-drawn');
   assert.equal(out.result.ok, true);
   assert.equal(out.posts.length, 1, 'the text is posted');
-  assert.equal(out.patches.length, 0, 'no edit');
+  assert.equal(out.cards.length, 0, 'no cards');
   assert.equal(out.started, 4, 'no image is drawn after the one that failed');
 });
 
@@ -918,13 +806,13 @@ test('recap cards: an image over 800 KB keeps the recap text only, and exactly 8
   const over = await oneImageGoesWrong(sized(800 * 1024 + 1));
   assert.equal(skipped(over.lines), 'image-too-large');
   assert.equal(over.posts.length, 1, 'the text is posted');
-  assert.equal(over.patches.length, 0, 'no edit');
+  assert.equal(over.cards.length, 0, 'no cards');
   const limit = await oneImageGoesWrong(sized(800 * 1024));
-  assert.equal(limit.patches.length, 1, 'an image of exactly 800 KB is sent');
-  assert.equal(limit.lines.find((line) => line['event'] === 'recap-cards.added')?.['images'], 10);
+  assert.equal(limit.cards.length, 1, 'an image of exactly 800 KB is sent');
+  assert.equal(limit.lines.find((line) => line['event'] === 'recap-cards.drawn')?.['images'], 10);
 });
 
-test('recap cards: any one of the ten images failing keeps the recap text only, with no edit', async () => {
+test('recap cards: any one of the ten images failing keeps the recap text only', async () => {
   const cases: [string, Parameters<typeof oneImageGoesWrong>[0], number][] = [
     ['the drawing throws', (cards, [id, version, input, , options]) =>
       cards.renderCard(id, version, input, () => { throw new Error('drawing failed'); }, options), 3],
@@ -939,7 +827,7 @@ test('recap cards: any one of the ten images failing keeps the recap text only, 
     const out = await oneImageGoesWrong(wrong, at);
     assert.equal(skipped(out.lines), 'not-drawn', name);
     assert.equal(out.posts.length, 1, `${name}: the text is posted`);
-    assert.equal(out.patches.length, 0, `${name}: no edit`);
+    assert.equal(out.cards.length, 0, `${name}: no cards`);
   }
 });
 
@@ -976,19 +864,16 @@ async function withPhotos(
   const confirming: string[] = [];
   const detail = await computeRecapDetail(options.period ?? 'daily', repositories, options.period === 'weekly' ? new Date('2026-12-21T23:30:00.000Z') : NOW);
   assert.ok(detail);
-  const fake = discord();
   const lines: Record<string, unknown>[] = [];
   const svgs: string[] = [];
   const fetched: string[] = [];
   const photoCacheDir = await mkdtemp(join(tmpdir(), 'recap-photos-'));
   resetRecapCardsForTests();
+  let art: Awaited<ReturnType<typeof drawRecapCards>> = null;
   try {
-    await addRecapCards({
+    art = await drawRecapCards({
       detail,
-      message: { channelId: CHANNEL, messageId: '1000000000000000001', embed: { title: 't', color: 1, fields: [], footer: { text: 'f' } } },
       repositories,
-      botToken: 'fixture-token',
-      fetchImpl: fake.fetchImpl,
       photoCacheDir,
       ...(options.stuck ? { limits: { confirmMs: 50 } } : {}),
       resolveHeadshot: async (name) => {
@@ -1020,7 +905,8 @@ async function withPhotos(
   } finally {
     await rm(photoCacheDir, { recursive: true, force: true });
   }
-  return { lines, svgs, fetched, confirming, patches: fake.sent.filter((s) => s.method === 'PATCH') };
+  const files = [...(art?.form.entries() ?? [])].flatMap(([key, value]) => (key.startsWith('files[') ? [value as File] : []));
+  return { lines, svgs, fetched, confirming, cards: art ? [{ files }] : [] };
 }
 const propSample = LAYOUT_SAMPLES.find((sample) => sample.id === 'prop-photo')!;
 /** A won prop with a photo the API confirmed when the pick was submitted. */
@@ -1036,7 +922,7 @@ const playerBehind = (svg: string): boolean => /<image [^>]*x="88" [^>]*width="6
 
 test('recap cards: a prop shows its player, and the best winning play is behind the figures', async () => {
   const out = await withPhotos([...december16(), wonProp(), wonProp()]);
-  assert.equal(out.patches.length, 1);
+  assert.equal(out.cards.length, 1);
   assert.equal(out.svgs.length, 1);
   assert.equal(heads(out.svgs[0]!), 2);
   assert.equal(playerBehind(out.svgs[0]!), true);
@@ -1066,7 +952,7 @@ test('recap cards: a summary has the best play of all cappers behind it, and eac
 
 test('recap cards: a weekly summary still draws when its best play cannot be read', async () => {
   const out = await withPhotos([...december16(), wonProp({ ticketType: 'parlay' })], { period: 'weekly' });
-  assert.equal(out.patches.length, 1);
+  assert.equal(out.cards.length, 1);
   assert.equal(playerBehind(out.svgs[0]!), false);
 });
 
@@ -1078,16 +964,13 @@ test('recap cards: a photo that is unconfirmed, missing or slow gives the logo c
     ['not found', {}, async () => new Response('', { status: 404 }), 1],
     ['never answers', {}, () => new Promise((resolve) => setTimeout(() => resolve(new Response('')), 2_000)), 1],
   ];
-  // Together, since one waits for its limit; each has its own data and folder.
-  await Promise.all(
-    cases.map(async ([name, metadata, photo, fetches]) => {
-      const out = await withPhotos([...december16(), wonProp(metadata)], photo ? { photo } : {});
-      assert.equal(out.patches.length, 1, name);
+  for (const [name, metadata, photo, fetches] of cases) {
+    const out = await withPhotos([...december16(), wonProp(metadata)], photo ? { photo } : {});
+      assert.equal(out.cards.length, 1, name);
       assert.equal(heads(out.svgs[0]!), 0, name);
       assert.equal(playerBehind(out.svgs[0]!), false, name);
       assert.equal(out.fetched.length, fetches, name);
-    }),
-  );
+  }
 });
 
 test('recap cards: a pick saved without a photo shows the one its player has now, once confirmed', async () => {
@@ -1099,11 +982,11 @@ test('recap cards: a pick saved without a photo shows the one its player has now
   const weekly = await withPhotos([...december16(), unsaved], { period: 'weekly', onFile: PHOTO_URL });
   assert.equal(playerBehind(weekly.svgs[0]!), true);
   const refused = await withPhotos([...december16(), unsaved], { onFile: PHOTO_URL, confirmed: null });
-  assert.equal(refused.patches.length, 1);
+  assert.equal(refused.cards.length, 1);
   assert.equal(heads(refused.svgs[0]!), 0);
   assert.deepEqual(refused.fetched, []);
   const stuck = await withPhotos([...december16(), unsaved, wonProp()], { onFile: PHOTO_URL, stuck: true });
-  assert.equal(stuck.patches.length, 1);
+  assert.equal(stuck.cards.length, 1);
   assert.equal(heads(stuck.svgs[0]!), 1, 'a slow check costs only its own photo');
   const saved = await withPhotos([...december16(), wonProp()], { onFile: PHOTO_URL });
   assert.deepEqual(saved.confirming, [], 'a saved photo needs no second look');
@@ -1113,9 +996,9 @@ test('recap cards: a card too large with photos is sent without them', async () 
   const out = await withPhotos([...december16(), wonProp()], {
     alter: (png, svg) => (heads(svg) ? Buffer.alloc(800 * 1024 + 1) : png),
   });
-  assert.equal(out.patches.length, 1);
+  assert.equal(out.cards.length, 1);
   assert.deepEqual(out.svgs.map(heads), [1, 0]);
-  assert.ok(out.patches[0]!.files[0]!.bytes <= 800 * 1024);
+  assert.ok(out.cards[0]!.files[0]!.size <= 800 * 1024);
 });
 
 test('recap text names the market in words, and keeps part-of-game bets apart', () => {

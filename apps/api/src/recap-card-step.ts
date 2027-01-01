@@ -1,10 +1,11 @@
 /**
- * WORK-2026121592: adds the approved recap cards to a recap that has just posted.
+ * WORK-2026121592: draws the approved recap cards for a recap that is about to post.
  *
- * The recap's text is posted and recorded before this starts, and nothing waits
- * for it, so a card that is slow, broken or refused can never block, delay or
- * repeat a recap. One try, no retry: a failure is logged and the recap stays
- * text only. Anything the text cannot yet state clearly also means text only.
+ * The recap service posts them in one message in place of the text, so the post
+ * is never edited and Discord never marks it "(edited)". Nothing here posts
+ * anything. A card that is slow or broken holds a recap for `makeMs` at most: the
+ * reason is logged and the recap goes out as text. Anything the text cannot yet
+ * state clearly also means text only.
  *
  * The card package (and its image library) loads inside the step. Only its types
  * are imported here, so an API with cards off never loads it.
@@ -31,7 +32,7 @@ import {
   recapCardsReleased,
   type RecapDetail,
   type RecapDetailRow,
-  type SentRecapPage,
+  type RecapArt,
 } from './recap-service.js';
 
 export type Cards = typeof import('@unit-talk/presentation-cards');
@@ -39,19 +40,13 @@ export type Cards = typeof import('@unit-talk/presentation-cards');
 const RIGHTS = 'owner-accepted';
 export const MAX_RECAP_PNG_BYTES = 800 * 1024;
 export const RECAP_CARD_LIMITS = {
-  /** Every read and every drawing, together. */
+  /** Every read and every drawing, together. The longest a recap waits. */
   makeMs: 45_000,
   /** One player's photo, and all of a recap's photos together. Past either, the row shows the team logo. */
   photoMs: 1_500,
   photosMs: 12_000,
   /** All checks of photos on file for picks saved without one, together. It never takes time from the photos. */
   confirmMs: 5_000,
-  /** The stop check and the edit, together. */
-  editMs: 20_000,
-  /** WORK-2026121705: the stop check and every delete of the later pages, together. */
-  deleteMs: 20_000,
-  /** Image work still running this long after the start turns cards off until a restart. */
-  hangMs: 90_000,
 } as const;
 
 export type RecapCardRepositories = Pick<
@@ -64,17 +59,7 @@ export type RecapCardRepositories = Pick<
 
 export interface RecapCardOptions {
   detail: RecapDetail;
-  message: SentRecapPage;
-  /**
-   * WORK-2026121705: pages 2 and later, posted by this same run. They are
-   * deleted once the images have replaced page 1, so the text isn't left
-   * under the art.
-   */
-  laterPages?: readonly SentRecapPage[];
   repositories: RecapCardRepositories;
-  botToken?: string;
-  apiBaseUrl?: string;
-  fetchImpl?: typeof fetch;
   photoFetchImpl?: typeof fetch;
   photoCacheDir?: string;
   /** Test seam for confirming a player's current photo. */
@@ -87,11 +72,11 @@ export interface RecapCardOptions {
 /** A reason to leave the recap as text. Its message is a fixed word and is safe to log. */
 export class TextOnly extends Error {}
 
-/** Set when image work hung: cards stay off until the API restarts. */
-let off = false;
+/** Image work that is still running, also after its recap went out as text. */
+const images = new Set<Promise<void>>();
 /** For tests only. */
 export function resetRecapCardsForTests(): void {
-  off = false;
+  images.clear();
 }
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -331,9 +316,10 @@ export async function loadCardPackage(): Promise<Cards> {
   return cards;
 }
 
-export async function addRecapCards(options: RecapCardOptions): Promise<void> {
+/** Never throws. Null means: post the recap as text. */
+export async function drawRecapCards(options: RecapCardOptions): Promise<RecapArt | null> {
   const limits = { ...RECAP_CARD_LIMITS, ...options.limits };
-  const { detail, message, repositories } = options;
+  const { detail, repositories } = options;
   const where = {
     period: detail.summary.period,
     windowEndsAt: detail.summary.window.endsAt,
@@ -347,34 +333,23 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
       /* A failed log line must not matter. */
     }
   };
-  if (off) {
-    log('recap-cards.skipped', { reason: 'cards-off-until-restart' });
-    return;
-  }
   const start = performance.now();
   try {
+    // A small server draws one picture at a time.
+    if (images.size > 0) throw new TextOnly('still-drawing');
     const cards = await make();
-    const drawnMs = Math.round(performance.now() - start);
-    await edit(cards);
-    const later = options.laterPages ?? [];
-    const removed = later.length > 0 ? await removeLaterPages(later) : { deleted: 0 };
-    log('recap-cards.added', {
+    log('recap-cards.drawn', {
       images: cards.length,
       bytes: cards.reduce((sum, card) => sum + card.png.length, 0),
-      drawnMs,
-      ...(later.length > 0
-        ? {
-            laterPages: later.length,
-            deletedPages: removed.deleted,
-            ...(removed.reason ? { deleteSkipped: removed.reason } : {}),
-          }
-        : {}),
+      drawnMs: Math.round(performance.now() - start),
     });
+    return { form: recapCardsForm(cards) };
   } catch (error) {
     // Only fixed words are logged, never an error's own text.
     log('recap-cards.skipped', {
       reason: error instanceof TextOnly ? error.message : 'unexpected-error',
     });
+    return null;
   }
 
   async function make(): Promise<RenderResult[]> {
@@ -383,7 +358,6 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
     const inTime = (): void => {
       if (stopped || left() <= 0) throw new TextOnly('too-slow');
     };
-    const images = new Set<Promise<void>>();
     const track = (work: Promise<unknown>): void => {
       const settled: Promise<void> = work
         .then(
@@ -397,13 +371,7 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
     };
 
     const run = async (): Promise<RenderResult[]> => {
-      // The switch and both stops, read again now that the text has posted.
-      const [released, stopped] = await Promise.all([
-        recapCardsReleased(repositories),
-        isHumanCapperRecapStopped(repositories).catch(() => true),
-      ]);
-      if (!released) throw new TextOnly('switch-off');
-      if (stopped) throw new TextOnly('stop-engaged');
+      await checkSwitches();
       inTime();
       await checkWindow(detail, repositories, inTime);
       const groups = await groupByCapper(detail.rows.map(priced), repositories, inTime);
@@ -593,170 +561,60 @@ export async function addRecapCards(options: RecapCardOptions): Promise<void> {
         if (card.png.length > MAX_RECAP_PNG_BYTES) throw new TextOnly('image-too-large');
         drawn.push(card);
       }
+      // Again, since drawing takes a while.
+      await checkSwitches();
       return drawn;
     };
 
-    let outcome: { value: RenderResult[] } | 'late' | { error: unknown };
+    let outcome: { value: RenderResult[] } | 'late';
     try {
       outcome = await within(run(), left());
-    } catch (error) {
-      outcome = { error };
-    }
-    stopped = true;
-    // Nothing else starts until image work that has started has really finished.
-    while (images.size > 0) {
-      const waited = await within(Promise.all(images), limits.hangMs - (performance.now() - start));
-      if (waited === 'late') {
-        off = true;
-        throw new TextOnly('drawing-stuck-cards-off-until-restart');
-      }
+    } finally {
+      // The recap is posted now, so work that is still waiting must not start anything.
+      stopped = true;
     }
     if (outcome === 'late') throw new TextOnly('too-slow');
-    if ('error' in outcome) throw outcome.error;
     return outcome.value;
   }
 
-  async function edit(cards: readonly RenderResult[]): Promise<void> {
-    const editStart = performance.now();
-    const left = (): number => limits.editMs - (performance.now() - editStart);
-    let checked: { value: [boolean, boolean] } | 'late';
-    try {
-      checked = await within(
-        Promise.all([recapCardsReleased(repositories), isHumanCapperRecapStopped(repositories)]),
-        left(),
-      );
-    } catch {
-      throw new TextOnly('stop-check-failed');
-    }
-    if (checked === 'late' || left() <= 0) throw new TextOnly('stop-check-too-slow');
-    if (!checked.value[0]) throw new TextOnly('switch-off');
-    if (checked.value[1] !== false) throw new TextOnly('stop-engaged');
-    const botToken = options.botToken ?? process.env.DISCORD_BOT_TOKEN?.trim();
-    if (!botToken) throw new TextOnly('bot-token-missing');
+  async function checkSwitches(): Promise<void> {
+    const [released, stopEngaged] = await Promise.all([
+      recapCardsReleased(repositories),
+      isHumanCapperRecapStopped(repositories).catch(() => true),
+    ]);
+    if (!released) throw new TextOnly('switch-off');
+    if (stopEngaged) throw new TextOnly('stop-engaged');
+  }
+}
 
-    const names = cards.map((_, index) => `recap-${index + 1}.png`);
-    const form = new FormData();
-    // WORK-2026121705: the images replace the text in the same edit, so
-    // members never see both. One image is a plain attachment. Several are
-    // each held by an embed with only that image, with no title, fields, text
-    // or color: Discord shows those whole, where plain attachments become a
-    // grid of cropped thumbnails.
-    const embeds =
-      cards.length === 1 ? [] : names.map((name) => ({ image: { url: `attachment://${name}` } }));
+/**
+ * One image is a plain attachment. Several are each held by an embed with only
+ * that image, with no title, fields, text or color: Discord shows those whole,
+ * where plain attachments become a grid of cropped thumbnails.
+ */
+function recapCardsForm(cards: readonly RenderResult[]): FormData {
+  const names = cards.map((_, index) => `recap-${index + 1}.png`);
+  const form = new FormData();
+  form.append(
+    'payload_json',
+    JSON.stringify({
+      ...(cards.length === 1
+        ? {}
+        : { embeds: names.map((name) => ({ image: { url: `attachment://${name}` } })) }),
+      attachments: cards.map((card, index) => ({
+        id: index,
+        filename: names[index],
+        description: card.altText,
+      })),
+      allowed_mentions: { parse: [] },
+    }),
+  );
+  cards.forEach((card, index) =>
     form.append(
-      'payload_json',
-      JSON.stringify({
-        embeds,
-        attachments: cards.map((card, index) => ({
-          id: index,
-          filename: names[index],
-          description: card.altText,
-        })),
-        allowed_mentions: { parse: [] },
-      }),
-    );
-    cards.forEach((card, index) =>
-      form.append(
-        `files[${index}]`,
-        new Blob([new Uint8Array(card.png)], { type: 'image/png' }),
-        names[index],
-      ),
-    );
-    const controller = new AbortController();
-    const request = (async (): Promise<number> => {
-      const response = await (options.fetchImpl ?? fetch)(
-        `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${message.channelId}/messages/${message.messageId}`,
-        {
-          method: 'PATCH',
-          headers: { Authorization: `Bot ${botToken}` },
-          body: form,
-          signal: controller.signal,
-        },
-      );
-      void response.body?.cancel().catch(() => undefined);
-      return response.status;
-    })();
-    let status: { value: number } | 'late';
-    try {
-      status = await within(request, left());
-    } catch {
-      throw new TextOnly('edit-failed');
-    }
-    if (status === 'late') {
-      controller.abort();
-      // It may still reach Discord. It is never sent a second time.
-      throw new TextOnly('edit-timed-out');
-    }
-    if (status.value < 200 || status.value > 299) throw new TextOnly(`edit-refused-${status.value}`);
-  }
-
-  /**
-   * WORK-2026121705: deletes pages 2 and later once page 1 holds the images.
-   * Runs only after a successful edit, so a failed edit deletes nothing. The
-   * switch and stop are read again first. Each delete is tried once; one that
-   * fails is not retried and doesn't stop the next. Outbox rows and receipts
-   * are left as they are. Returns how many were deleted and the first fixed
-   * reason, if any, that one was not.
-   */
-  async function removeLaterPages(
-    pages: readonly SentRecapPage[],
-  ): Promise<{ deleted: number; reason?: string }> {
-    const deleteStart = performance.now();
-    const left = (): number => limits.deleteMs - (performance.now() - deleteStart);
-    let checked: { value: [boolean, boolean] } | 'late';
-    try {
-      checked = await within(
-        Promise.all([recapCardsReleased(repositories), isHumanCapperRecapStopped(repositories)]),
-        left(),
-      );
-    } catch {
-      return { deleted: 0, reason: 'delete-stop-check-failed' };
-    }
-    if (checked === 'late' || left() <= 0) return { deleted: 0, reason: 'delete-stop-check-too-slow' };
-    if (!checked.value[0]) return { deleted: 0, reason: 'delete-switch-off' };
-    if (checked.value[1] !== false) return { deleted: 0, reason: 'delete-stop-engaged' };
-    const botToken = options.botToken ?? process.env.DISCORD_BOT_TOKEN?.trim();
-    if (!botToken) return { deleted: 0, reason: 'delete-bot-token-missing' };
-
-    let deleted = 0;
-    let reason: string | undefined;
-    for (const page of pages) {
-      if (left() <= 0) {
-        reason ??= 'delete-too-slow';
-        break;
-      }
-      const controller = new AbortController();
-      const request = (async (): Promise<number> => {
-        const response = await (options.fetchImpl ?? fetch)(
-          `${options.apiBaseUrl ?? 'https://discord.com/api/v10'}/channels/${page.channelId}/messages/${page.messageId}`,
-          {
-            method: 'DELETE',
-            headers: { Authorization: `Bot ${botToken}` },
-            signal: controller.signal,
-          },
-        );
-        void response.body?.cancel().catch(() => undefined);
-        return response.status;
-      })();
-      let status: { value: number } | 'late';
-      try {
-        status = await within(request, left());
-      } catch {
-        reason ??= 'delete-failed';
-        continue;
-      }
-      if (status === 'late') {
-        controller.abort();
-        // It may still reach Discord. It is never sent a second time.
-        reason ??= 'delete-timed-out';
-        break;
-      }
-      if (status.value < 200 || status.value > 299) {
-        reason ??= `delete-refused-${status.value}`;
-        continue;
-      }
-      deleted += 1;
-    }
-    return reason ? { deleted, reason } : { deleted };
-  }
+      `files[${index}]`,
+      new Blob([new Uint8Array(card.png)], { type: 'image/png' }),
+      names[index],
+    ),
+  );
+  return form;
 }
