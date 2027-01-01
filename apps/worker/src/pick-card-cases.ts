@@ -388,6 +388,41 @@ test('pick cards: a picture Discord refuses becomes one text post', async () => 
   }
 });
 
+test('pick cards: the picture and both posts share one time limit, shorter than the watchdog', async () => {
+  const payload = { ...realCards.queuedSample(sample('warriors-ml')), deliveryDestination: DESTINATION };
+  const deliver = async (drawMs: number, answerMs: number) => {
+    const bodies: unknown[] = [];
+    const adapter = createDiscordDeliveryAdapter({
+      dryRun: false,
+      botToken: TOKEN,
+      targetMap: {},
+      fetchTimeoutMs: 500,
+      drawCard: async () => (await sleep(drawMs), { png: Buffer.from('x'), altText: 'x' }),
+      fetchImpl: (async (_url: string, init: RequestInit = {}) => {
+        if (init.method !== 'POST')
+          return Response.json({ id: CHANNEL, guild_id: DESTINATION.guildId, type: 11, thread_metadata: { archived: false, locked: true } });
+        bodies.push(init.body);
+        if (bodies.length > 1)
+          return new Promise<Response>((_, reject) =>
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          );
+        await sleep(answerMs);
+        return new Response('{}', { status: 400 });
+      }) as typeof fetch,
+    });
+    const start = performance.now();
+    const receipt = await adapter({ id: crypto.randomUUID(), pick_id: 'p', target: 'discord:official-picks', payload } as never);
+    return { sends: bodies.length, receipt, ms: performance.now() - start };
+  };
+  const shared = await deliver(50, 150);
+  assert.equal(shared.sends, 2);
+  assert.ok(shared.ms < 650, `the text post got only the time that was left: ${shared.ms} ms`);
+  const late = await deliver(50, 420);
+  assert.deepEqual([late.sends, late.receipt.status, late.receipt.dispatch], [1, 'retryable-failure', 'rejected']);
+  const slow = await deliver(480, 0);
+  assert.deepEqual([slow.sends, slow.receipt.status, slow.receipt.dispatch], [0, 'retryable-failure', 'not-sent']);
+});
+
 test('pick cards: a post that may have arrived, or must wait, is not sent again as text', async () => {
   const cases: [string, NonNullable<RigOptions['cardAnswer']>][] = [
     ['429', () => new Response('{"retry_after":1}', { status: 429 })],

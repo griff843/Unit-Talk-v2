@@ -155,6 +155,14 @@ export function createDiscordDeliveryAdapter(options?: {
       // a failure is `not-sent`; after it, a failure without a definitive
       // Discord answer is `ambiguous` -- the message may exist.
       let requestIssued = false;
+      // One time limit for the whole delivery: the route, the picture and every
+      // post together. It ends before the worker's delivery watchdog, which cannot
+      // stop a request and would leave a posted pick without its receipt.
+      const startedAt = performance.now();
+      const timeLeft = (): number =>
+        fetchTimeoutMs > 0 ? fetchTimeoutMs - (performance.now() - startedAt) : Infinity;
+      /** With less than this, a post could be cut off and its outcome unknown. */
+      const enoughToPost = (): boolean => timeLeft() >= Math.min(5_000, fetchTimeoutMs / 5);
       try {
         const route = await resolveDiscordDeliveryRoute(outbox, {
           targetMap,
@@ -167,10 +175,11 @@ export function createDiscordDeliveryAdapter(options?: {
         });
         // Drawn before the only post, so the pick is never edited afterwards.
         let card = options?.drawCard ? await options.drawCard(outbox) : null;
+        if (!enoughToPost()) throw new Error('no time left to post; nothing was sent');
         const post = async (): Promise<Response> => {
           const controller = fetchTimeoutMs > 0 ? new AbortController() : null;
           const fetchTimer = controller
-            ? setTimeout(() => controller.abort(), fetchTimeoutMs)
+            ? setTimeout(() => controller.abort(), timeLeft())
             : null;
           try {
             requestIssued = true;
@@ -195,7 +204,9 @@ export function createDiscordDeliveryAdapter(options?: {
         };
 
         let response = await post();
-        if (card && isDiscordRefusal(response.status)) {
+        // A refused picture with no time left for the text: the next try starts afresh.
+        const refusedLate = card !== null && isDiscordRefusal(response.status) && !enoughToPost();
+        if (card && isDiscordRefusal(response.status) && !refusedLate) {
           // Discord refused the post, so there is no message: the pick must not be
           // lost over its picture. Anything less certain is never sent again here.
           logger.warn('Discord refused the pick card; posting the pick as text', {
@@ -209,7 +220,7 @@ export function createDiscordDeliveryAdapter(options?: {
 
         if (!response.ok) {
           const errorText = await response.text();
-          const isTerminal = isDiscordRefusal(response.status);
+          const isTerminal = isDiscordRefusal(response.status) && !refusedLate;
 
           return {
             receiptType: 'discord.message',
