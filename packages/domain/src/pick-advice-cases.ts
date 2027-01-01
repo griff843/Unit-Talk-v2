@@ -26,9 +26,9 @@ interface Case { ours: PublishedPickPosition; offers: CurrentBookOffer[]; market
 /** Posted lines of each kind, each against a range of lines and prices at two books. */
 function* cases(): Generator<Case> {
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
-  for (const [type, side, posted] of [
+  for (const [type, side, posted, sport = 'NBA'] of [
     ['player_prop', 'over', 13.5], ['player_prop', 'under', 13.5], ['player_prop', 'over', 14], ['total', 'over', 208.5],
-    ['total', 'under', 209], ['spread', 'over', -2.5], ['spread', 'over', 3], ['moneyline', 'over', null],
+    ['total', 'under', 209], ['spread', 'over', -2.5], ['spread', 'over', 3], ['moneyline', 'over', null], ['moneyline', 'over', null, 'NFL'],
   ] as const)
     for (const odds of [-160, -110, 130])
       for (const move of posted === null ? [0] : [-4, -2, -1, -0.5, 0, 0.5, 1, 2, 4])
@@ -40,8 +40,8 @@ function* cases(): Generator<Case> {
               bookmakerKey, line, overOdds: over, underOdds: under, observedAt: now.toISOString(),
             }));
             yield {
-              ours: { marketType: type, side, line: posted, odds }, offers, market: points,
-              results: type === 'spread' || type === 'moneyline' ? range(-12, 12).filter((margin) => margin !== 0) : range(Math.round(posted!) - 12, Math.round(posted!) + 12),
+              ours: { marketType: type, side, line: posted, odds }, offers, market: { ...points, sport },
+              results: type === 'spread' || type === 'moneyline' ? range(-12, 12).filter((margin) => margin !== 0 || sport === 'NFL') : range(Math.round(posted!) - 12, Math.round(posted!) + 12),
               other: (at, paid) => ({ type, side: side === 'over' ? 'under' : 'over', line: at, odds: paid }),
             };
           }

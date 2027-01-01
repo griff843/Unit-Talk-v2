@@ -1,6 +1,6 @@
 import { americanToImpliedProbability } from './hedge-detection.js';
 import {
-  bookName, chanceBetween, currentQuotes, easierGap, playerResultSpread, showQuote, TWO_WAY_SPORTS,
+  bookName, chanceBetween, currentQuotes, easierGap, playerResultSpread, showQuote, TIE_SPORTS, TWO_WAY_SPORTS,
   type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
@@ -17,7 +17,7 @@ export type PickHedgeUpdate =
   | { state: 'covered'; other: string; book: string; posted: string; cost: number;
       /** For each $100 on the pick: dollars to put on the other side, and the least both bets then end up ahead. */
       against: number; ahead: number;
-      /** One exact result returns both bets, so nothing is won. */
+      /** One result returns both bets, so nothing is won: landing exactly on the line, or a tied game. */
       push: boolean }
   | { state: 'none'; reason: string };
 
@@ -79,7 +79,7 @@ export function evaluatePickHedge(
     const best = covered[0]!;
     return {
       state: 'covered', ...said(best), ...split(position.odds, best.quote.odds),
-      push: best.gap === 0 && position.line !== null && Number.isInteger(position.line),
+      push: position.marketType === 'moneyline' ? TIE_SPORTS.has(market.sport ?? '') : best.gap === 0 && Number.isInteger(position.line),
     };
   }
 
@@ -119,7 +119,7 @@ export function pickHedgeText(
       text: `${price}\nIf you got the posted price and the other side is still there, $${
         Number.isInteger(hedge.against) ? hedge.against : hedge.against.toFixed(2)
       } on it for each $100 ends at least $${hedge.ahead} up, whichever side wins.${
-        hedge.push ? ' An exact push returns both bets.' : ''}\n${needs}`,
+        hedge.push ? ' A push returns both bets.' : ''}\n${needs}`,
     };
   }
   const first = hedge.wins[0]!;
