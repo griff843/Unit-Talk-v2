@@ -471,6 +471,9 @@ export interface AlertDetectionStatusSummary {
   };
 }
 
+export type CurrentGameOffer = Pick<ProviderOfferRecord,
+  'provider_event_id' | 'provider_market_key' | 'provider_participant_id' | 'bookmaker_key' | 'line' | 'over_odds' | 'under_odds' | 'snapshot_at'>;
+
 export interface AlertDetectionRepository {
   saveDetection(input: AlertDetectionCreateInput): Promise<AlertDetectionRecord | null>;
   findActiveCooldown(input: AlertCooldownQuery): Promise<AlertDetectionRecord | null>;
@@ -840,6 +843,16 @@ export interface ProviderOfferRepository {
     providerParticipantId: string | null;
     bookmakerKeys: readonly string[];
   }): Promise<ProviderOfferRecord[]>;
+  /**
+   * These games' full-game prices with both sides, saved after `since`, from the current table.
+   * It reads the table by time, so keep `since` to minutes.
+   */
+  listCurrentGameOffers?(criteria: {
+    providerKey: string;
+    providerEventIds: readonly string[];
+    bookmakerKeys: readonly string[];
+    since: string;
+  }): Promise<CurrentGameOffer[]>;
   listAll(): Promise<ProviderOfferRecord[]>;
   /**
    * Without `scope` this reads every partition of provider_offer_history, so its

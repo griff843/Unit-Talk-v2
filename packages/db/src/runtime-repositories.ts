@@ -45,6 +45,7 @@ import type {
   AlertDetectionCreateInput,
   AlertDetectionListOptions,
   AlertDetectionRepository,
+  CurrentGameOffer,
   AlertDetectionStatusSummary,
   AlertNotificationUpdateInput,
   AuditLogCreateInput,
@@ -2312,6 +2313,23 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
         offer.provider_market_key === criteria.providerMarketKey &&
         (offer.provider_participant_id ?? null) === criteria.providerParticipantId &&
         criteria.bookmakerKeys.includes(offer.bookmaker_key ?? ''),
+    );
+  }
+
+  async listCurrentGameOffers(criteria: {
+    providerKey: string;
+    providerEventIds: readonly string[];
+    bookmakerKeys: readonly string[];
+    since: string;
+  }): Promise<CurrentGameOffer[]> {
+    return Array.from(this.currentOffers.values()).filter(
+      (offer) =>
+        offer.provider_key === criteria.providerKey &&
+        criteria.providerEventIds.includes(offer.provider_event_id ?? '') &&
+        criteria.bookmakerKeys.includes(offer.bookmaker_key ?? '') &&
+        (offer.provider_market_key ?? '').includes('-all-game-') &&
+        offer.over_odds !== null && offer.under_odds !== null &&
+        Date.parse(offer.snapshot_at ?? '') > Date.parse(criteria.since),
     );
   }
 
@@ -6839,6 +6857,37 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
     }>);
     if (error) throw new Error(`Failed to list current market offers: ${error.message}`);
     return data ?? [];
+  }
+
+  async listCurrentGameOffers(criteria: {
+    providerKey: string;
+    providerEventIds: readonly string[];
+    bookmakerKeys: readonly string[];
+    since: string;
+  }): Promise<CurrentGameOffer[]> {
+    if (criteria.providerEventIds.length === 0) return [];
+    const PAGE = 1000;
+    const all: CurrentGameOffer[] = [];
+    for (;;) {
+      const { data, error } = await (fromUntyped(this.client, 'provider_offer_current')
+        .select('provider_event_id, provider_market_key, provider_participant_id, bookmaker_key, line, over_odds, under_odds, snapshot_at')
+        .eq('provider_key', criteria.providerKey)
+        .gt('snapshot_at', criteria.since)
+        .in('provider_event_id', [...criteria.providerEventIds])
+        .in('bookmaker_key', [...criteria.bookmakerKeys])
+        .ilike('provider_market_key', '%-all-game-%')
+        .not('over_odds', 'is', null)
+        .not('under_odds', 'is', null)
+        // A row saved between two pages only moves later ones along. The next pass reads it again.
+        .order('identity_key', { ascending: true })
+        .range(all.length, all.length + PAGE - 1) as unknown as Promise<{
+        data: CurrentGameOffer[] | null;
+        error: { message: string } | null;
+      }>);
+      if (error) throw new Error(`Failed to list current game offers: ${error.message}`);
+      all.push(...(data ?? []));
+      if ((data ?? []).length < PAGE) return all;
+    }
   }
 
   async findLatestScopedOffer(

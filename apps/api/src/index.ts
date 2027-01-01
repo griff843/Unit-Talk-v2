@@ -8,6 +8,7 @@ import { runTeamLogoEnrichmentPass } from './team-logo-enrichment-service.js';
 import { runSystemPickScan, loadSystemPickScannerConfig } from './system-pick-scanner.js';
 import { runMarketUniverseMaterializer } from './market-universe-materializer.js';
 import { runPickAvailabilityUpdates } from './pick-availability-updates.js';
+import { newMarketSteamMemory, runMarketSteamCount } from './market-steam.js';
 import { newPickLineMemory, runPickLineUpdates } from './pick-line-updates.js';
 import { runLineMovementDetection, DatabaseLineMovementRepository } from './line-movement-detector.js';
 import { runBoardScan } from './board-scan-service.js';
@@ -30,6 +31,7 @@ const LINE_MOVEMENT_DETECTOR_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const PICK_LINE_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
 /** With prices read every minute, the second reading must still be a later one, not the same move. */
 const FAST_CONFIRM_AFTER_MS = 90 * 1000;
+const MARKET_STEAM_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes — a full round takes about 8, so each is seen soon after it lands
 const PICK_AVAILABILITY_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
 const BOARD_SCAN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const CANDIDATE_SCORING_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -51,6 +53,7 @@ let closingLineRecoveryTimer: ReturnType<typeof setInterval> | null = null;
 let marketUniverseMaterializerTimer: ReturnType<typeof setInterval> | null = null;
 let lineMovementDetectorTimer: ReturnType<typeof setInterval> | null = null;
 let pickLineUpdatesTimer: ReturnType<typeof setInterval> | null = null;
+let marketSteamTimer: ReturnType<typeof setInterval> | null = null;
 let pickAvailabilityUpdatesTimer: ReturnType<typeof setInterval> | null = null;
 let boardScanTimer: ReturnType<typeof setInterval> | null = null;
 let candidateScoringTimer: ReturnType<typeof setInterval> | null = null;
@@ -181,6 +184,7 @@ server.listen(port, () => {
         memory,
         ...(fastMs ? { confirmAfterMs: FAST_CONFIRM_AFTER_MS } : {}),
         hedges: environment.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED === 'true',
+        steam: environment.UNIT_TALK_PICK_STEAM_UPDATES_ENABLED === 'true',
       })
         .catch((error: unknown) => {
           console.error(JSON.stringify({
@@ -190,6 +194,28 @@ server.listen(port, () => {
         })
         .finally(() => { running = false; });
     }, fastMs ?? PICK_LINE_UPDATES_INTERVAL_MS);
+    return { started: true };
+  });
+
+  schedulerPolicy.register('market-steam-count', () => {
+    // Saves steam on any bet so it can be counted. Nothing reads it to post.
+    if (environment.UNIT_TALK_MARKET_STEAM_COUNT_ENABLED !== 'true') {
+      return { started: false, reason: 'the market steam count is off' };
+    }
+    let running = false;
+    const memory = newMarketSteamMemory();
+    marketSteamTimer = setInterval(() => {
+      if (running) return;
+      running = true;
+      runMarketSteamCount(runtime.repositories, { logger: console, memory })
+        .catch((error: unknown) => {
+          console.error(JSON.stringify({
+            service: 'market-steam', event: 'pass.failed',
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        })
+        .finally(() => { running = false; });
+    }, MARKET_STEAM_INTERVAL_MS);
     return { started: true };
   });
 
@@ -441,6 +467,7 @@ function shutdown(signal: 'SIGINT' | 'SIGTERM') {
   if (closingLineRecoveryTimer) { clearInterval(closingLineRecoveryTimer); closingLineRecoveryTimer = null; }
   if (marketUniverseMaterializerTimer) { clearInterval(marketUniverseMaterializerTimer); marketUniverseMaterializerTimer = null; }
   if (lineMovementDetectorTimer) { clearInterval(lineMovementDetectorTimer); lineMovementDetectorTimer = null; }
+  if (marketSteamTimer) { clearInterval(marketSteamTimer); marketSteamTimer = null; }
   if (pickLineUpdatesTimer) { clearInterval(pickLineUpdatesTimer); pickLineUpdatesTimer = null; }
   if (pickAvailabilityUpdatesTimer) { clearInterval(pickAvailabilityUpdatesTimer); pickAvailabilityUpdatesTimer = null; }
   if (boardScanTimer) { clearInterval(boardScanTimer); boardScanTimer = null; }

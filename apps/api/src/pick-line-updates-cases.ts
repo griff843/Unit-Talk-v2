@@ -169,7 +169,7 @@ test('no reason is given when the readings are too far apart to show books movin
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
   const memory = newPickLineMemory();
-  for (const [line, minute] of [[220.5, '40'], [217.5, '53'], [217.5, '58']] as const) {
+  for (const [line, minute] of [[220.5, '30'], [217.5, '53'], [217.5, '58']] as const) {
     const at = `2026-12-17T22:${minute}:00.000Z`;
     await g.offers('points-all-game-ou', line, -110, -110, null, at);
     await g.run(new Date(Date.parse(at) + 30_000), false, memory);

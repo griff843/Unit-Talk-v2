@@ -106,6 +106,10 @@ export interface AppEnv {
   UNIT_TALK_PICK_LINE_UPDATES_ENABLED?: string | undefined;
   /** Adds hedges worth their fees to the line updates, which must be on too. On only when exactly `true`. */
   UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED?: string | undefined;
+  /** 'true' also saves an update when several books moved a pick together. Needs line updates. */
+  UNIT_TALK_PICK_STEAM_UPDATES_ENABLED?: string | undefined;
+  /** 'true' counts steam on every bet shortly before games. It only saves it: nothing is posted. */
+  UNIT_TALK_MARKET_STEAM_COUNT_ENABLED?: string | undefined;
   /** The API's player status check on published picks. It only saves updates. On only when exactly 'true'. */
   UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED?: string | undefined;
   UNIT_TALK_DISCORD_BOT_RUNTIME_MODE?: string | undefined;
@@ -325,6 +329,8 @@ export function loadEnvironment(rootDir = process.cwd()): AppEnv {
     UNIT_TALK_PICK_NOTICES_ENABLED: optionalEnv('UNIT_TALK_PICK_NOTICES_ENABLED', merged),
     UNIT_TALK_PICK_LINE_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_LINE_UPDATES_ENABLED', merged),
     UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED', merged),
+    UNIT_TALK_PICK_STEAM_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_STEAM_UPDATES_ENABLED', merged),
+    UNIT_TALK_MARKET_STEAM_COUNT_ENABLED: optionalEnv('UNIT_TALK_MARKET_STEAM_COUNT_ENABLED', merged),
     UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED: optionalEnv('UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED', merged),
     UNIT_TALK_DISCORD_BOT_RUNTIME_MODE: optionalEnv(
       'UNIT_TALK_DISCORD_BOT_RUNTIME_MODE',

@@ -17,6 +17,7 @@ export const SCHEDULER_CLASSIFICATIONS = {
   'line-movement-detector': 'parked-enabled',
   'pick-line-updates': 'parked-enabled',
   'pick-availability-updates': 'parked-enabled',
+  'market-steam-count': 'parked-enabled',
   'board-scan': 'parked-disabled',
   'candidate-scoring': 'parked-disabled',
   'ranked-selection': 'parked-disabled',

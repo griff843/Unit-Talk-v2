@@ -39,6 +39,7 @@ export * from './result-reply.js';
 export * from './pick-line-update.js';
 export * from './pick-playable-update.js';
 export * from './pick-move-update.js';
+export * from './steam.js';
 export * from './pick-hedge-update.js';
 export * from './pick-notice.js';
 export * from './discord-presentation.js';

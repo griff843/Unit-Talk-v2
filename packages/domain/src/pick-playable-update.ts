@@ -165,11 +165,9 @@ function fairChance(position: PublishedPickPosition, offers: readonly CurrentBoo
   return chances.length === 0 ? null : chances[Math.floor(chances.length / 2)]!;
 }
 
-/** A book's own move counts from this size, and this many books must make it between two readings. */
+/** A book's own move counts from this size, and this many books must make it between two readings within STEAM_WINDOW_MS. */
 const TOGETHER_STEP = 0.03;
 const TOGETHER_BOOKS = 3;
-/** Two readings further apart than this can't show that books moved together. */
-export const TOGETHER_WITHIN_MS = 12 * 60_000;
 
 /**
  * Did several books make the same move between two readings? On stored NBA prices the other books
@@ -184,7 +182,7 @@ export function booksMovedTogether(
   market?: PickMarket,
 ): boolean {
   const sign = direction === 'late' ? 1 : -1;
-  const moved = after.filter((quote) => {
+  const moves = (quote: BookQuote, sign: 1 | -1) => {
     const was = before.find((found) => found.bookmakerKey === quote.bookmakerKey);
     if (!was) return false;
     const price = chanceOf(quote.odds) - chanceOf(was.odds);
@@ -193,8 +191,9 @@ export function booksMovedTogether(
     // Not measured: the line's direction is all there is.
     if (from === null || to === null) return sign * (harderBy(position, quote.line!) - harderBy(position, was.line!)) > 0;
     return sign * (to - from + price) >= TOGETHER_STEP;
-  });
-  return moved.length >= TOGETHER_BOOKS;
+  };
+  // A book going the other way means they don't agree.
+  return after.filter((quote) => moves(quote, sign)).length >= TOGETHER_BOOKS && !after.some((quote) => moves(quote, sign === 1 ? -1 : 1));
 }
 
 /** The only reason a line update ever gives. It never says "sharp money": that is not measured. */

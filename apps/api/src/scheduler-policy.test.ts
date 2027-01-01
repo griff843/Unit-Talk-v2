@@ -47,6 +47,7 @@ test('production scheduler inventory explicitly classifies every current schedul
     'line-movement-detector',
     'pick-line-updates',
     'pick-availability-updates',
+    'market-steam-count',
     'board-scan',
     'candidate-scoring',
     'ranked-selection',
