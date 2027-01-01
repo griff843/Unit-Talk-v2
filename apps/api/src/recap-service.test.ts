@@ -3010,7 +3010,8 @@ test('WORK-2026121526 recap: each switch is read once, so one recap has one answ
       };
     },
   });
-  assert.deepEqual(reads, ['best-bets']);
+  // The cards have their own switch, read once the picks are known.
+  assert.deepEqual(reads, ['best-bets', 'recap-cards']);
   assert.equal(recap.shown.length, 12);
 });
 

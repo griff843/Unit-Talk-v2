@@ -3953,7 +3953,7 @@ test('UTV2-1815 grading still publishes a recap for a real stake (negative contr
   assert.equal(noticeText(posted), '✅ **WIN** +2 units · Over 24.5 points');
 });
 
-const PICK_POST = '1588029971996352746';
+const PICK_POST = '100000000000000002';
 const APP = '100000000000000001';
 /** The pick's own post, as the delivery receipt records it. */
 const withPickPost = (h: ReturnType<typeof recapHarness>, externalId: string | null = PICK_POST) => {

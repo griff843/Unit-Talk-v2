@@ -720,14 +720,32 @@ export async function postRecapSummary(
   repositories: RecapDeliveryRepositories,
   options: PostRecapOptions = {},
 ): Promise<PostRecapResult> {
-  const exclusions: RecapExclusions = { deliveryStop: 0 };
-  const detail = await computeRecapDetail(
-    period,
-    repositories,
-    options.now,
-    options.window,
-    exclusions,
-  );
+  const dryRun = options.dryRun ?? readRecapDryRun();
+  const read = async (window?: RecapWindow) => {
+    const exclusions: RecapExclusions = { deliveryStop: 0 };
+    const detail = await computeRecapDetail(
+      period,
+      repositories,
+      options.now,
+      window ?? options.window,
+      exclusions,
+    );
+    return { detail, exclusions };
+  };
+  let { detail, exclusions } = await read();
+  let art: RecapArt | null = null;
+  if (detail && !dryRun) {
+    const before = detail.summary;
+    const drawn = await drawRecapArt(detail, repositories, options);
+    if (drawn.tried) {
+      // Drawing takes a while. What is posted is what holds now: a result or a
+      // stop that changed meanwhile is in the text, and the cards are dropped.
+      ({ detail, exclusions } = await read(before.window));
+      const same = detail && JSON.stringify(detail.summary) === JSON.stringify(before);
+      // The switch is read last, so turning it off holds up to the post itself.
+      if (same && drawn.art && (await recapCardsReleased(repositories))) art = drawn.art;
+    }
+  }
   const summary = detail?.summary ?? null;
   const excluded = {
     ...(exclusions.deliveryStop > 0
@@ -739,44 +757,20 @@ export async function postRecapSummary(
     return { ok: false, reason: 'no settled picks in window', ...excluded };
   }
 
-  const dryRun = options.dryRun ?? readRecapDryRun();
   let postsCount = 0;
-  const pages = buildRecapEmbeds(summary);
-  const sent: SentRecapPage[] = [];
-  for (const [pageIndex, embed] of pages.entries()) {
+  for (const [pageIndex, embed] of buildRecapEmbeds(summary).entries()) {
     const result = await postRecapPage(
       summary,
       repositories,
       options,
       embed,
       pageIndex,
-      sent,
+      pageIndex === 0 ? art : null,
     );
     if (!result.ok) return { ...result, ...excluded };
     postsCount += result.postsCount;
-  }
-  // WORK-2026121592: cards only when this run posted the whole recap, after
-  // the text is recorded as sent, and never in the way of the text. Steps run
-  // one after another in this process. No card code loads while the switch is off.
-  const first = sent[0];
-  if (detail && first && sent.length === pages.length) {
-    const { fetchImpl } = options;
-    recapCardsQueue = recapCardsQueue
-      .then(async () => {
-        if (!(await recapCardsReleased(repositories))) return;
-        recapCardStepLoads += 1;
-        const { addRecapCards } = await import('./recap-card-step.js');
-        await addRecapCards({
-          detail,
-          message: first,
-          // WORK-2026121705: deleted once the images replace page 1.
-          laterPages: sent.slice(1),
-          repositories,
-          ...(fetchImpl ? { fetchImpl } : {}),
-          ...recapCardsTestHooks,
-        });
-      })
-      .catch(() => undefined);
+    // The cards hold the whole recap, so there are no later pages.
+    if (pageIndex === 0 && result.asCards) break;
   }
   return {
     ok: true,
@@ -788,43 +782,92 @@ export async function postRecapSummary(
   };
 }
 
-/** WORK-2026121592: a recap message this run posted, for the card step's edit. */
-export interface SentRecapPage {
-  channelId: string;
-  messageId: string;
-  embed: PresentationEmbed;
+/** The recap as its cards, ready to post: one message in place of every text page. */
+export interface RecapArt {
+  form: FormData;
+}
+
+/**
+ * WORK-2026121592: draws the cards before the recap is posted, so the post is
+ * never edited and Discord never marks it "(edited)". `art: null` means text.
+ * Drawings run one after another in this process. No card code loads while the
+ * switch is off, or when this window has been posted or may have been.
+ */
+async function drawRecapArt(
+  detail: RecapDetail,
+  repositories: RecapDeliveryRepositories,
+  options: PostRecapOptions,
+): Promise<{ tried: boolean; art: RecapArt | null }> {
+  const { period, window } = detail.summary;
+  const channel = options.channel?.trim() || DEFAULT_RECAP_CHANNEL;
+  const unsent = async (): Promise<boolean> => {
+    const row = await findRecapOutboxByIdempotencyKey(
+      repositories.outbox,
+      buildRecapIdempotencyKey(period, channel, window.endsAt),
+    );
+    return !row || row.status === 'pending';
+  };
+  if (!(await recapCardsReleased(repositories)) || !(await unsent())) return { tried: false, art: null };
+  // One limit for waiting its turn and drawing, so recaps that come together don't add up.
+  const deadline = performance.now() + (recapCardsTestHooks.limits?.makeMs ?? RECAP_CARDS_MAKE_MS);
+  const turn = recapCardsQueue.then(async () => {
+    const makeMs = deadline - performance.now();
+    if (makeMs <= 0) {
+      console.log(JSON.stringify({ service: 'recap-cards', event: 'recap-cards.skipped', period, reason: 'no-turn' }));
+      return null;
+    }
+    recapCardStepLoads += 1;
+    const { drawRecapCards } = await import('./recap-card-step.js');
+    return drawRecapCards({
+      detail,
+      repositories,
+      ...recapCardsTestHooks,
+      limits: { ...recapCardsTestHooks.limits, makeMs },
+    });
+  });
+  recapCardsQueue = turn.then(
+    () => undefined,
+    () => undefined,
+  );
+  return { tried: true, art: await turn.catch(() => null) };
 }
 
 /**
  * WORK-2026121592: the recap cards switch, a row in the live switch table.
  * Cards run only when the row exists and says not killed: a missing row, a
- * failed read or no switch repository all mean text only.
+ * failed or slow read or no switch repository all mean text only.
  */
 export const RECAP_CARDS_CONTROL = 'recap-cards' as const;
 
 export async function recapCardsReleased(
   repositories: Partial<Pick<RepositoryBundle, 'killSwitch'>>,
 ): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return (
-      (await repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL)) === false
-    );
+    const killed = await Promise.race([
+      repositories.killSwitch?.isKilled(RECAP_CARDS_CONTROL),
+      // The recap itself waits for this answer, so a read that hangs means text.
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), recapCardsTestHooks.limits?.switchMs ?? 5_000);
+      }),
+    ]);
+    return killed === false;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+/** The longest a recap waits for its cards: its turn, every read and every drawing together. */
+export const RECAP_CARDS_MAKE_MS = 45_000;
 let recapCardsQueue: Promise<void> = Promise.resolve();
-/** Settles once every card step queued so far has finished. For tests. */
-export function recapCardsSettled(): Promise<void> {
-  return recapCardsQueue;
-}
 /** How often the card step was loaded. For tests: it stays 0 while the switch is off. */
 export let recapCardStepLoads = 0;
 /** For tests only: a card loader and time limits passed to the card step. */
 export const recapCardsTestHooks: {
   loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
-  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs' | 'editMs' | 'deleteMs' | 'hangMs', number>>;
+  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs' | 'switchMs', number>>;
   photoFetchImpl?: typeof fetch;
   photoCacheDir?: string;
 } = {};
@@ -835,8 +878,8 @@ async function postRecapPage(
   options: PostRecapOptions,
   embed: PresentationEmbed,
   pageIndex: number,
-  sent: SentRecapPage[],
-): Promise<PostRecapResult> {
+  art: RecapArt | null,
+): Promise<PostRecapResult & { asCards?: boolean }> {
   const period = summary.period;
   const dryRun = options.dryRun ?? readRecapDryRun();
   const channel = options.channel?.trim() || DEFAULT_RECAP_CHANNEL;
@@ -869,12 +912,17 @@ async function postRecapPage(
   }
 
   if (existingOutbox?.status === 'sent') {
+    const receipt =
+      pageIndex === 0
+        ? await repositories.receipts.findLatestByOutboxId(existingOutbox.id, 'discord.message')
+        : null;
     return {
       ok: true,
       postsCount: 0,
       channel,
       summary,
       dryRun: false,
+      asCards: wasPostedAsCards(receipt),
     };
   }
 
@@ -923,19 +971,41 @@ async function postRecapPage(
 
   let response: Response;
   try {
-    response = await (options.fetchImpl ?? fetch)(
-      `https://discord.com/api/v10/channels/${channelId}/messages`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bot ${botToken}`,
-          'Content-Type': 'application/json',
+    const send = (form?: FormData): Promise<Response> =>
+      (options.fetchImpl ?? fetch)(
+        `https://discord.com/api/v10/channels/${channelId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bot ${botToken}`,
+            // A form sets its own content type, with its boundary.
+            ...(form ? {} : { 'Content-Type': 'application/json' }),
+          },
+          body: form ?? JSON.stringify({ embeds: [embed] }),
         },
-        body: JSON.stringify({
-          embeds: [embed],
+      );
+    response = await send(art?.form);
+    if (
+      art &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      response.status !== 408 &&
+      response.status !== 429
+    ) {
+      // Discord refused the cards, so nothing was posted: the recap goes out as text.
+      console.log(
+        JSON.stringify({
+          service: 'recap-cards',
+          event: 'recap-cards.refused',
+          period,
+          windowEndsAt: summary.window.endsAt,
+          status: response.status,
         }),
-      },
-    );
+      );
+      void response.body?.cancel().catch(() => undefined);
+      art = null;
+      response = await send();
+    }
 
     if (!response.ok) {
       // A gateway can fail after Discord accepted the post. Reuse the
@@ -1014,6 +1084,7 @@ async function postRecapPage(
       outboxId: outbox.id,
       recapPeriod: summary.period,
       windowEndsAt: summary.window.endsAt,
+      ...(art ? { recapCards: true } : {}),
     },
   });
   await repositories.audit.record({
@@ -1031,8 +1102,6 @@ async function postRecapPage(
     },
   });
   await repositories.outbox.markSent(outbox.id);
-  if (typeof body?.id === 'string' && /^\d+$/u.test(body.id))
-    sent.push({ channelId, messageId: body.id, embed });
 
   return {
     ok: true,
@@ -1040,7 +1109,14 @@ async function postRecapPage(
     channel,
     summary,
     dryRun: false,
+    asCards: art !== null,
   };
+}
+
+/** Saved with the receipt, so that a later run never adds text pages under the cards. */
+function wasPostedAsCards(receipt: { payload: unknown } | null): boolean {
+  const payload = receipt?.payload;
+  return typeof payload === 'object' && payload !== null && 'recapCards' in payload && payload.recapCards === true;
 }
 
 /** Starts `last_error` on a recap row that Discord refused, which makes it safe to send again. */
@@ -1078,14 +1154,21 @@ async function resolveRecapSendInDoubt(
   outboxId: string,
   channel: string,
   summary: RecapSummary,
-): Promise<PostRecapResult> {
+): Promise<PostRecapResult & { asCards?: boolean }> {
   const receipt = await repositories.receipts.findLatestByOutboxId(
     outboxId,
     'discord.message',
   );
   if (receipt) {
     await repositories.outbox.markSent(outboxId);
-    return { ok: true, postsCount: 0, channel, summary, dryRun: false };
+    return {
+      ok: true,
+      postsCount: 0,
+      channel,
+      summary,
+      dryRun: false,
+      asCards: wasPostedAsCards(receipt),
+    };
   }
   return {
     ok: false,
