@@ -92,7 +92,7 @@ Reference: `deploy/rollback.sh`, `deploy.yml`'s `rollback-dry-run`/`canary`/`pro
 
 ### Mechanism
 
-- `deploy/rollback.sh --tag <image-tag> [--host <host>] [--user <user>] [--path <remote-path>] [--dry-run]` rolls the docker-compose deployment back to a known image tag (`docker compose pull` + `up` at that tag).
+- `deploy/rollback.sh --tag <image-tag> [--host <host>] [--user <user>] [--path <remote-path>] [--dry-run]` rolls the docker-compose deployment back to a known image tag (`docker compose pull --policy missing` + `up` at that tag, so images already on the server need no registry login).
 - The server keeps a `.unit-talk-release.previous` file written before each deploy, recording the prior tag — this is the value to pass as `--tag` for "roll back one release."
 - `deploy.yml` validates the rollback path on every run via the `rollback-dry-run` job (`deploy/rollback.sh --dry-run --tag ...`) before `build` proceeds — a broken rollback script fails CI, not just a live incident.
 - Both `canary` and `promote` jobs will call `deploy/rollback.sh` automatically **if and only if** a `rollback_tag` was supplied at `workflow_dispatch` time and the post-deploy health poll times out.

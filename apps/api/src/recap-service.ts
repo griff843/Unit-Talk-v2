@@ -1,5 +1,6 @@
 import {
   buildPresentationPages,
+  marketLabel,
   type PresentationEmbed,
 } from '@unit-talk/domain';
 import type { PickRecord, RepositoryBundle, SettlementRecord } from '@unit-talk/db';
@@ -1113,7 +1114,7 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
       : summary.sampleContext;
   const pickLines = summary.picks.map((pick) =>
     [
-      `${capitalize(pick.result)}${formatCorrection(pick)} · **${pick.selection}** (${recapMarketLabel(pick.market)})`,
+      `${capitalize(pick.result)}${formatCorrection(pick)} · **${pick.selection}** (${marketLabel(pick.market)})`,
       pick.odds != null ? `Odds: ${pick.odds > 0 ? '+' : ''}${pick.odds}` : '',
       pick.stakeUnits != null ? `Stake: ${pick.stakeUnits}u` : '',
       pick.profitLossUnits != null
@@ -1167,7 +1168,7 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
           summary.topPlay.result !== 'win'
             ? undefined
             : [
-                `**${summary.topPlay.selection}** (${recapMarketLabel(summary.topPlay.market)})`,
+                `**${summary.topPlay.selection}** (${marketLabel(summary.topPlay.market)})`,
                 `Result: ${capitalize(summary.topPlay.result)}${formatCorrection(summary.topPlay)} · P/L: ${formatUnits(summary.topPlay.profitLossUnits)}`,
                 summary.topPlay.submittedBy
                   ? `Capper: ${summary.topPlay.submittedBy}`
@@ -1181,24 +1182,7 @@ export function buildRecapEmbeds(summary: RecapSummary): PresentationEmbed[] {
   });
 }
 
-const GAME_MARKET_LABELS: Readonly<Record<string, string>> = {
-  moneyline: 'moneyline',
-  spread: 'spread',
-  total_ou: 'game total',
-  team_total_ou: 'team total',
-};
-/**
- * The saved market name in words, never the internal one. A prop on part of a game keeps its own
- * words, so it is never shown as a whole-game bet.
- */
-export function recapMarketLabel(market: string): string {
-  const key = market.trim().toLowerCase();
-  const game = GAME_MARKET_LABELS[key.replace(/^game_(?!total$)/u, '')];
-  if (game) return game;
-  const prop = /^player[._]/u.test(key) || /-all-game-ou$/u.test(key);
-  if (prop && !/\d|half|quarter|period|inning|first|last/u.test(key)) return 'player prop';
-  return key.replace(/[._-]ou$/u, '').replace(/[._-]+/gu, ' ').trim() || 'bet';
-}
+export { marketLabel as recapMarketLabel };
 
 function formatCorrection(pick: RecapCorrection): string {
   if (!pick.corrected) return '';

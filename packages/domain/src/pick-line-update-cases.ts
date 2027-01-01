@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  evaluateGoodDownTo, evaluatePickLine, pastGoodDownToText, pickLineUpdateText, readGoodDownTo, type CurrentBookOffer, type PublishedPickPosition,
+  evaluateGoodDownTo, evaluatePickLine, pastGoodDownToText, readGoodDownTo, type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
 const now = new Date('2026-12-29T22:00:00Z');
@@ -55,13 +55,48 @@ test('no claim without two current books', () => {
   assert.equal(verdict(pick('total', 'over', null), books(224.5)), 'none', 'a pick with no line');
 });
 
-test('the text gives both numbers and no advice', () => {
-  const update = evaluatePickLine(pick('total', 'over', 220.5), books(224.5), now);
+const nba = (providerMarketKey: string) => ({ sport: 'NBA', providerMarketKey });
+const moves = (position: PublishedPickPosition, line: number, market?: PickMarket) =>
+  evaluatePickLine(position, books(line), now, market).state === 'moved';
+
+test('a player line counts as moved by what is a real move for that stat', () => {
+  const cases: Array<[string, number, number, number]> = [
+    // market, posted line, a move that stays quiet, a move that counts
+    ['points-all-game-ou', 13.5, 1, 2],
+    ['points-all-game-ou', 29.5, 2, 3],
+    ['points+rebounds+assists-all-game-ou', 20.5, 1, 2],
+    ['rebounds-all-game-ou', 5.5, 0.5, 1],
+    ['assists-all-game-ou', 3.5, 0.5, 1],
+  ];
+  for (const [key, line, quiet, counts] of cases) {
+    for (const side of ['over', 'under'] as const) for (const way of [1, -1]) {
+      const label = `${key} ${side} ${line} ${way}`;
+      assert.equal(moves(pick('player_prop', side, line), line + way * quiet, nba(key)), false, label);
+      assert.equal(moves(pick('player_prop', side, line), line + way * counts, nba(key)), true, label);
+    }
+  }
+});
+
+test('an unmeasured player line needs five in a hundred, and never less than half a point', () => {
+  const rushing = { sport: 'NFL', providerMarketKey: 'rushing_yards-all-game-ou' };
+  assert.equal(moves(pick('player_prop', 'over', 35.5), 37, rushing), false);
+  assert.equal(moves(pick('player_prop', 'over', 35.5), 38.5, rushing), true);
+  assert.equal(moves(pick('player_prop', 'over', 8.5), 9, { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' }), true);
+  // The NBA sizes are the NBA's only, even where another sport uses the same market name.
+  assert.equal(moves(pick('player_prop', 'over', 13.5), 14.5, { sport: 'NCAAB', providerMarketKey: 'points-all-game-ou' }), true);
+});
+
+test('one book is enough only for a player line no other book lists, and only for twice the move', () => {
+  const over = pick('player_prop', 'over', 8.5);
+  const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
+  const state = (offers: CurrentBookOffer[], position = over) => evaluatePickLine(position, offers, now, tackles);
+  const update = state([offer('draftkings', 9.5, 104, -135)]);
   assert.ok(update.state === 'moved');
-  assert.deepEqual(pickLineUpdateText('Over 220.5', update), {
-    title: 'Line moved · Over 220.5',
-    text: 'Now Over 224.5. Posted at Over 220.5.\nThe posted number is better than what most books offer now.',
-  });
+  assert.deepEqual([update.marketNumber, update.postedNumber, update.onlyBook], ['Over 9.5', 'Over 8.5', 'DraftKings']);
+  assert.equal(state([offer('draftkings', 9, 104, -135)]).state, 'none', 'one step is not enough');
+  assert.equal(state([offer('draftkings', 9.5), offer('fanduel', 8.5, -110, -110, 60)]).state, 'none', 'another book lists it, with an old price');
+  assert.equal(state([offer('draftkings', 9.5, -110, -110, 16)]).state, 'none', 'an old price');
+  assert.equal(state([offer('draftkings', 226)], pick('total', 'over', 220.5)).state, 'none', 'a game line has many books');
 });
 
 const goodDownTo = (position: PublishedPickPosition, line: number | null, odds: number, offers: CurrentBookOffer[]) => {

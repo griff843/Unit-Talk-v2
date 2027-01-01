@@ -387,8 +387,8 @@ test('WORK-2026121527: a timed-out cycle stops before the next game and the next
       eventUpserts: [], participantUpserts: [], eventParticipantLinks: [], maxInFlight: 0,
     };
     const repositories = makeRepositories(recorder);
-    const target = upsert === 'event' ? repositories.eventParticipants : repositories.participants;
-    const method = upsert === 'event' ? 'upsertMany' : 'upsertManyByExternalId';
+    const target = upsert === 'event' ? repositories.events : repositories.participants;
+    const method = upsert === 'event' ? 'upsertByExternalId' : 'upsertManyByExternalId';
     const original = Reflect.get(target, method) as (input: unknown) => Promise<unknown>;
     Reflect.set(target, method, async (input: unknown) => {
       controller.abort(new Error('timed out'));
@@ -408,6 +408,64 @@ test('WORK-2026121527: a timed-out cycle stops before the next game and the next
   const stopped = await stopAfter('player');
   assert.deepEqual(stopped.participantUpserts, players.slice(0, ENTITY_BATCH_SIZE));
   assert.deepEqual(stopped.eventParticipantLinks, []);
+});
+
+test('games are saved several at a time, within the cap, and sequentially when asked', async () => {
+  const run = async (concurrency: number) => {
+    const recorder = emptyRecorder();
+    const repositories = makeRepositories(recorder);
+    const save = repositories.events.upsertByExternalId.bind(repositories.events);
+    let inFlight = 0;
+    let most = 0;
+    repositories.events.upsertByExternalId = async (input) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight -= 1;
+      return save(input);
+    };
+    const events = Array.from({ length: 20 }, (_u, i) => makeEvent(`e${i}`, [`p${i}`]));
+    const summary = await resolveSgoEntities(events, repositories, { concurrency });
+    assert.equal(summary.resolvedEventsCount, 20);
+    assert.equal(summary.timings?.events, 20);
+    assert.deepEqual(
+      recorder.eventParticipantLinks.map((link) => `${link.eventId}:${link.participantId}`),
+      events.map((_event, i) => `event-e${i}:participant-p${i}`),
+    );
+    return most;
+  };
+  assert.equal(await run(4), 4);
+  assert.equal(await run(1), 1);
+});
+
+test('two copies of one game are saved in feed order, never at the same time', async () => {
+  const repositories = makeRepositories(emptyRecorder());
+  const log: string[] = [];
+  repositories.events.upsertByExternalId = (async (input: { externalId: string; eventName: string }) => {
+    log.push(`start ${input.eventName}`);
+    await new Promise((resolve) => setImmediate(resolve));
+    log.push(`end ${input.eventName}`);
+    return { id: `event-${input.externalId}` };
+  }) as unknown as typeof repositories.events.upsertByExternalId;
+  const copy = (eventName: string) => ({ ...makeEvent('same', []), eventName });
+  await resolveSgoEntities([copy('older'), copy('newer')], repositories, { concurrency: 8 });
+  assert.deepEqual(log, ['start older', 'end older', 'start newer', 'end newer']);
+});
+
+test('the teams of a sport are read once for a whole slate', async () => {
+  const repositories = makeRepositories(emptyRecorder());
+  let reads = 0;
+  repositories.participants.listByType = async () => {
+    reads += 1;
+    await new Promise((resolve) => setImmediate(resolve));
+    return [];
+  };
+  const events = Array.from({ length: 10 }, (_u, i) => ({
+    ...makeEvent(`e${i}`, []),
+    teams: { home: feedSide('H', 'Home'), away: feedSide('A', 'Away') },
+  }));
+  await resolveSgoEntities(events, repositories, { concurrency: 8 });
+  assert.equal(reads, 1);
 });
 
 test('WORK-2026121527: a cycle that times out while saving a game saves none of its players', async () => {
