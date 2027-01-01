@@ -4,7 +4,7 @@
  * It runs beside the pick delivery loop and never touches the outbox. Its own failures are
  * logged and never stop pick delivery.
  */
-import { knownText, renderPickNotice, type OriginalPost } from '@unit-talk/domain';
+import { discordGameTime, knownText, readStartsAt, renderPickNotice, type OriginalPost } from '@unit-talk/domain';
 import type { ClaimedPickNotice, PickNoticeOutcome, PickNoticeRepository, RepositoryBundle } from '@unit-talk/db';
 import { alertPickId } from './alert-card.js';
 
@@ -125,7 +125,7 @@ async function postNotice(
       options,
       'POST',
       `/channels/${notice.channelId}/messages`,
-      picture ? withPicture(message, rendering.embed.title, picture, post) : { ...message, embeds: [rendering.embed] },
+      picture ? withPicture(message, rendering.embed.title, picture, post, discordGameTime(readStartsAt(notice.body))) : { ...message, embeds: [rendering.embed] },
     );
   } catch (error) {
     // The request may have reached Discord before it failed.
@@ -174,15 +174,15 @@ async function reopenThread(
 }
 
 /** The title above the picture is what a phone notification shows. */
-function withPicture(message: object, title: string, picture: NoticePicture, post: OriginalPost | null): FormData {
+function withPicture(message: object, title: string, picture: NoticePicture, post: OriginalPost | null, starts: string | null): FormData {
   const filename = 'pick-update.png';
   const plain = (value: string): string => value.replace(/([\\*_~`|[\]])/gu, '\\$1');
   const [what, ...about] = plain(title).split(' · ');
-  const source = post ? `\nPick by ${plain(post.capper)}${post.url ? ` · [See the original pick](${post.url})` : ''}` : '';
+  const source = post ? `Pick by ${plain(post.capper)}${post.url ? ` · [See the original pick](${post.url})` : ''}` : '';
   const form = new FormData();
   form.append('payload_json', JSON.stringify({
     ...message,
-    content: [`**${what}**`, ...about].join(' · ') + source,
+    content: [`**${what}**`, ...about].join(' · ') + [starts ? `Game starts ${starts}` : '', source].filter(Boolean).map((line) => `\n${line}`).join(''),
     attachments: [{ id: 0, filename, description: picture.altText.slice(0, 1024) }],
   }));
   form.append('files[0]', new Blob([new Uint8Array(picture.png)], { type: 'image/png' }), filename);

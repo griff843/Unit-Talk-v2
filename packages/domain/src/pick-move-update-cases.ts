@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CurrentBookOffer, PublishedPickPosition } from './pick-line-update.js';
+import { discordGameTime, gameTimeLabel } from './game-time.js';
 import { evaluatePickMove, pickMoveText } from './pick-move-update.js';
 
 const now = new Date('2026-12-31T22:00:00Z');
@@ -47,4 +48,11 @@ test('a stat with its own size uses it, in its own sport only', () => {
   assert.equal(state('NCAAB', 'rebounds-all-game-ou', 8.5, [9.5, 9.5]), 'none');
   assert.equal(state('NFL', 'passing_yards-all-game-ou', 249.5, [240.5, 240.5]), 'none');
   assert.equal(state('NFL', 'passing_yards-all-game-ou', 249.5, [239.5, 239.5]), 'moved');
+});
+
+test('a game time names its day and zone, and an unclear one is left out', () => {
+  assert.equal(gameTimeLabel('2027-01-03T00:30:00Z'), 'Sat, Jan 2 · 7:30 PM ET');
+  assert.equal(gameTimeLabel('2027-07-04T17:05:00+00:00'), 'Sun, Jul 4 · 1:05 PM ET', 'summer time');
+  assert.equal(discordGameTime('2027-01-03T00:30:00.000Z'), '<t:1798936200:f>');
+  for (const unclear of [null, '', 'soon', '2027-01-03', '2027-01-03T00:30:00', 5]) assert.deepEqual([gameTimeLabel(unclear), discordGameTime(unclear)], [null, null]);
 });

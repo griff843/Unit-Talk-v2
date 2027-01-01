@@ -26,7 +26,7 @@ const mavericks: PublishedPickPosition = { marketType: 'moneyline', side: 'over'
 /** An update as the API saves it and the database returns it: record_pick_notice drops empty fields with jsonb_strip_nulls. */
 function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind: 'line' | 'hedge' | 'limit' | 'move'): Json {
   const numbers = {
-    pickId: PICK, position, quotes: currentQuotes(position, offers, now),
+    pickId: PICK, startsAt: '2027-01-03T00:30:00Z', position, quotes: currentQuotes(position, offers, now),
     otherQuotes: currentQuotes({ ...position, side: position.side === 'over' ? 'under' : 'over' }, offers, now),
   };
   const body = (said: { title: string; text: string }, details: Json) =>
@@ -88,7 +88,7 @@ test('update cards: every kind of saved update becomes a picture that says the s
     const picture = await drawers.update(1, body);
     assert.ok(isPng(picture), `${String(body['title'])} ${JSON.stringify(logs)}`);
     assert.match(picture!.altText, title);
-    assert.ok(picture!.altText.includes('Posted: ') && / Pick by [^.]+\.$/u.test(picture!.altText) && !picture!.altText.includes('\n'));
+    assert.ok(picture!.altText.includes('Posted: ') && / Pick by [^.]+\. Game starts Sat, Jan 2 · 7:30 PM ET\.$/u.test(picture!.altText) && !picture!.altText.includes('\n'));
   }
 });
 
@@ -140,7 +140,7 @@ const picture = { png: Buffer.from('made-up image'), altText: 'Too late to bet �
 const LINK = 'https://discord.com/channels/100000000000000009/100000000000000002/100000000000000003';
 async function send(answers: (() => Response | Promise<Response>)[], kind = 'line', post: { capper: string; url: string | null } | null = null) {
   const outcomes: PickNoticeOutcome[] = [], bodies: unknown[] = [], drawn: number[] = [];
-  const waiting = [{ id: 7, channelId: '100000000000000001', kind, body: { title: 'Too late to bet · A_B', text: 'Posted.', details: { pickId: PICK } }, attempt: 1 }];
+  const waiting = [{ id: 7, channelId: '100000000000000001', kind, body: { title: 'Too late to bet · A_B', text: 'Posted.', details: { pickId: PICK, ...(post ? { startsAt: '2027-01-03T00:30:00Z' } : {}) } }, attempt: 1 }];
   await sendPickNotices({
     workerId: 'w', botToken: 't',
     findPost: async (id) => (assert.equal(id, PICK), post),
@@ -192,9 +192,9 @@ test('update cards: away from the pick, the picture and the words both name the 
   const post = { capper: 'J_Doe [VIP]', url: LINK };
   const { bodies } = await send([() => new Response('no files', { status: 400 }), () => Response.json({ id: 'm1' })], 'line', post);
   const content = (JSON.parse(String((bodies[0] as FormData).get('payload_json'))) as Json)['content'];
-  assert.equal(content, `**Too late to bet** · A\\_B\nPick by J\\_Doe \\[VIP\\] · [See the original pick](${LINK})`);
+  assert.equal(content, `**Too late to bet** · A\\_B\nGame starts <t:1798936200:f>\nPick by J\\_Doe \\[VIP\\] · [See the original pick](${LINK})`);
   const fields = (JSON.parse(String(bodies[1])) as { embeds: { fields: { name: string; value: string }[] }[] }).embeds[0]!.fields;
-  assert.deepEqual(fields.map(({ name, value }) => [name, value]), [['Pick by', 'J_Doe [VIP]'], ['Original pick', `[See the post](${LINK})`]]);
+  assert.deepEqual(fields.map(({ name, value }) => [name, value]), [['Game starts', '<t:1798936200:f>'], ['Pick by', 'J_Doe [VIP]'], ['Original pick', `[See the post](${LINK})`]]);
   const player = await send([() => Response.json({ id: 'm1' })], 'availability', { ...post, url: null });
   assert.ok(String(player.bodies[0]).includes('Pick by') && !String(player.bodies[0]).includes('Original pick'));
 });

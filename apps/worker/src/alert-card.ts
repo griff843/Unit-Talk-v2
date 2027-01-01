@@ -7,6 +7,8 @@
 import type { AlertPrice, OfficialPickView, PickAlertView } from '@unit-talk/presentation-cards';
 import {
   bookName,
+  gameTimeLabel,
+  readStartsAt,
   finiteMetric,
   inHundred,
   knownText,
@@ -53,7 +55,8 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     (pick.side && position.side !== pick.side)
   )
     return null;
-  const altText = `${title}. ${text.replace(/\s*\n\s*/gu, ' ')} Pick by ${pick.capper}.`;
+  const starts = gameTimeLabel(readStartsAt(body));
+  const said = { starts, altText: `${title}. ${text.replace(/\s*\n\s*/gu, ' ')} Pick by ${pick.capper}.${starts ? ` Game starts ${starts}.` : ''}` };
 
   /** The book's price behind the words, found by the words, so the two cannot disagree. */
   const priced = (list: unknown, from: PublishedPickPosition, said: unknown, book: unknown): AlertPrice | null => {
@@ -79,13 +82,13 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     if (hedge['state'] === 'covered') {
       const { against, ahead } = hedge;
       return finiteMetric(against) && against > 0 && count(ahead)
-        ? { alert: 'covered', altText, other, against, ahead, push: hedge['push'] === true }
+        ? { alert: 'covered', ...said, other, against, ahead, push: hedge['push'] === true }
         : null;
     }
     const wins = Array.isArray(hedge['wins']) ? (hedge['wins'] as unknown[]) : [];
     const [first, last] = [wins[0], wins.at(-1)];
     if (hedge['state'] !== 'both' || !finiteMetric(first) || !finiteMetric(last) || !finiteMetric(hedge['chance'])) return null;
-    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']) };
+    return { alert: 'both', ...said, other, wins: [first, last], chance: inHundred(hedge['chance']) };
   }
 
   if (details['alert'] === 'past-limit') {
@@ -93,7 +96,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       now = priced(details['quotes'], position, status['best'], status['book']),
       limit = knownText(status['limit']);
     return now && limit && count(status['books'])
-      ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0 }
+      ? { alert: 'late', ...said, now, books: status['books'], costs: null, limit, fair: null, needed: 0 }
       : null;
   }
 
@@ -104,7 +107,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       now = priced(details['quotes'], position, move['now'], move['book']);
     if (!now || !count(books) || !finiteMetric(by) || (direction !== 'harder' && direction !== 'easier')) return null;
     const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction] };
-    return { alert: 'moved', altText, now, books, words };
+    return { alert: 'moved', ...said, now, books, words };
   }
 
   const playable = record(details['playable']),
@@ -114,7 +117,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
   if ((state !== 'late' && state !== 'turned') || playable['state'] !== state || !now || !count(books) || !finiteMetric(needed)) return null;
   return {
     alert: state,
-    altText,
+    ...said,
     now,
     books,
     costs: finiteMetric(change) ? inHundred(change) : null,

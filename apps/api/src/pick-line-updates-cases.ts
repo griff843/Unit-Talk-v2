@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createInMemoryRepositoryBundle, DatabaseEventRepository, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
-import { LINE_UPDATE_BOOKS } from '@unit-talk/domain';
+import { gameTimeLabel, LINE_UPDATE_BOOKS } from '@unit-talk/domain';
 import { newPickLineMemory, runPickLineUpdates, type PickLineMemory } from './pick-line-updates.js';
 
 const NOW = new Date('2026-12-17T23:00:00.000Z');
@@ -128,6 +128,7 @@ test('a line that moved is said plainly, once each way, only when no other updat
   const update = [...saved.values()][0]!;
   assert.match(update.text, /^Posted: Over 220\.5 at -110\. Closest of 3 books now: Over 223\.5 at \+120/);
   assert.deepEqual([update.details?.['alert'], update.details?.['pickId']], ['moved', id]);
+  assert.ok(gameTimeLabel(update.details?.['startsAt']), 'members are told when the game starts');
   await offers('points-all-game-ou', 224.5, 125, -155, null, '2026-12-17T23:06:00.000Z');
   assert.equal(await pass('2026-12-17T23:07:00.000Z'), 0, 'said once');
 });

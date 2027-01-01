@@ -1,3 +1,4 @@
+import { discordGameTime } from './game-time.js';
 import { readSettledParlayLegs } from '@unit-talk/contracts';
 import { DISCORD_FAMILIES, buildPresentationEmbed, type PresentationEmbed } from './discord-presentation.js';
 import { buildRecapEmbedData } from './recap-embed.js';
@@ -22,6 +23,10 @@ export type PickNoticeRendering =
   | { ok: true; embed: PresentationEmbed }
   | { ok: false; reason: string };
 
+/** The game's start, as saved with the update. */
+export const readStartsAt = (body: Record<string, unknown>): unknown =>
+  (body['details'] as { startsAt?: unknown } | null | undefined)?.startsAt;
+
 /** Whose pick an update is about, and the link to where it was posted. */
 export interface OriginalPost {
   capper: string;
@@ -41,12 +46,15 @@ export function renderPickNotice(
     const title = text(body['title']);
     const description = text(body['text']);
     if (!title || !description) return { ok: false, reason: 'the update has no title or text' };
+    const starts = discordGameTime(readStartsAt(body));
     return { ok: true, embed: buildPresentationEmbed('service-alert', {
       title,
       description,
-      fields: post
-        ? [{ name: 'Pick by', value: post.capper }, ...(post.url ? [{ name: 'Original pick', value: `[See the post](${post.url})` }] : [])]
-        : [],
+      fields: [
+        ...(starts ? [{ name: 'Game starts', value: starts }] : []),
+        ...(post ? [{ name: 'Pick by', value: post.capper }] : []),
+        ...(post?.url ? [{ name: 'Original pick', value: `[See the post](${post.url})` }] : []),
+      ],
     }) };
   }
   if (kind !== 'result' && kind !== 'correction') return { ok: false, reason: `unknown kind ${kind}` };
