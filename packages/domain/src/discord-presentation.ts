@@ -618,3 +618,21 @@ export function marketLabel(market: string): string {
   if (prop && !/\d|half|quarter|period|inning|first|last/u.test(key)) return 'player prop';
   return key.replace(/[._-]ou$/u, '').replace(/[._-]+/gu, ' ').trim() || 'bet';
 }
+/**
+ * The market to name beside a selection, or nothing when the selection already says it. A capper's
+ * prop names its stat in the selection. A generated one can be only a side, or
+ * `Aaron Judge Over 0.5`, so its stat has to come from the market.
+ */
+export function betMarketLabel(market: string, selection: string): string {
+  const label = marketLabel(market);
+  if (label !== 'player prop') return label;
+  const stat = market
+    .trim()
+    .toLowerCase()
+    .replace(/^player[._-]/u, '')
+    .replace(/(-all-game)?[._-]ou$/u, '')
+    .replace(/[._-]+/gu, ' ');
+  const said = selection.toLowerCase();
+  const generated = /\b(over|under)\b|^[ou]?[\s\d.]*$/u.test(said);
+  return generated && !said.includes(stat) ? stat : '';
+}

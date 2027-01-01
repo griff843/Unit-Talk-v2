@@ -18,14 +18,17 @@ import {
   type CanonicalPick,
 } from '@unit-talk/contracts';
 import * as realCards from '@unit-talk/presentation-cards';
-import { createDiscordDeliveryAdapter, createStubDeliveryAdapter } from './delivery-adapters.js';
+import {
+  buildDiscordMessagePayload,
+  createDiscordDeliveryAdapter,
+  createStubDeliveryAdapter,
+} from './delivery-adapters.js';
 import {
   confirmedPhoto,
-  createPickCardStep,
+  createPickCardDrawer,
   findTeams,
   loadCardPackage,
   NoCard,
-  PICK_CARD_CYCLE_MS,
   PICK_CARD_LIMITS,
   readPickFacts,
   type Cards,
@@ -33,7 +36,6 @@ import {
 } from './pick-card.js';
 import { PREVIEW_TEXT, sendPreview, type PreviewImage, type SendPreviewOptions } from './pick-card-preview.js';
 import { pickCardsEnabled, runWorkerCycles } from './runner.js';
-import { assertLoopWatchdogCoversCycle } from './worker-liveness.js';
 
 type Json = Record<string, unknown>;
 const TOKEN = 'made-up-token-value';
@@ -63,18 +65,18 @@ interface Request {
 }
 interface RigOptions {
   payload?: Json;
-  /** The answer to the edit. Default: 200. */
-  edit?: (init: RequestInit) => Response | Promise<Response>;
+  /** The answer to the post with the picture. Default: 200. */
+  cardAnswer?: () => Response | Promise<Response>;
   photo?: (url: string, init?: RequestInit) => Response | Promise<Response>;
-  stop?: () => Promise<boolean>;
   step?: Partial<PickCardOptions> | false;
   repositories?: Partial<RepositoryBundle>;
   target?: string;
   deliver?: Parameters<typeof runWorkerCycles>[0]['deliver'];
 }
 
-const edits = (requests: Request[]) => requests.filter((r) => r.method === 'PATCH');
 const posts = (requests: Request[]) => requests.filter((r) => r.method === 'POST');
+/** Posts that carry the picture. */
+const cardPosts = (requests: Request[]) => posts(requests).filter((r) => r.body instanceof FormData);
 const photos = (requests: Request[]) => requests.filter((r) => !r.url.startsWith('https://discord.com/'));
 
 async function rig(options: RigOptions = {}) {
@@ -83,7 +85,6 @@ async function rig(options: RigOptions = {}) {
     order: string[] = [];
   const base = createInMemoryRepositoryBundle();
   const target = options.target ?? 'discord:official-picks';
-  let sent = false;
   const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = String(input),
       method = init.method ?? 'GET';
@@ -98,8 +99,9 @@ async function rig(options: RigOptions = {}) {
     order.push(`${method} ${url.startsWith('https://discord.com/') ? 'discord' : 'photo'}`);
     if (!url.startsWith('https://discord.com/'))
       return options.photo ? options.photo(url, init) : new Response(null, { status: 404 });
-    if (method === 'PATCH') return options.edit ? options.edit(init) : Response.json({ id: '1' });
-    sent = true;
+    // An edit would make Discord mark the pick "(edited)".
+    assert.equal(method, 'POST', 'a pick is posted and never edited');
+    if (init.body instanceof FormData && options.cardAnswer) return options.cardAnswer();
     return Response.json({ id: String(9000 + posts(requests).length) });
   }) as typeof fetch;
   const teamRow = (id: string) => {
@@ -116,7 +118,7 @@ async function rig(options: RigOptions = {}) {
   const repositories = {
     ...base,
     participants: { findById: async (id: string) => teamRow(id) },
-    killSwitch: { isKilled: async () => (sent && options.stop ? options.stop() : false) },
+    killSwitch: { isKilled: async () => false },
     ...options.repositories,
   } as unknown as RepositoryBundle;
   const enqueue = async (payload = options.payload ?? realCards.queuedSample(sample('warriors-ml'))) => {
@@ -147,23 +149,21 @@ async function rig(options: RigOptions = {}) {
     return base.outbox.enqueue({ pickId: id, target, payload: queued, idempotencyKey: crypto.randomUUID() });
   };
   const row = await enqueue();
-  const afterSent =
+  const drawCard =
     options.step === false
       ? undefined
-      : createPickCardStep({
+      : createPickCardDrawer({
           repositories,
-          botToken: TOKEN,
-          fetchImpl,
           photoFetchImpl: fetchImpl,
           cacheDir: await mkdtemp(join(tmpdir(), 'pick-card-')),
           log: (line) => void logs.push(line),
           // The first real drawing in a test process is cold: on a busy CI runner it
-          // can pass the 2 s drawing limit, and the card is then skipped with no edit.
+          // can pass the 2 s drawing limit, and the pick then goes out as text.
           // Tests about the time limits set their own, which replace these.
           limits: { makeMs: 30_000, drawMs: 20_000 },
           ...options.step,
         });
-  const run = (step = afterSent) =>
+  const run = () =>
     runWorkerCycles({
       repositories,
       workerId: 'card-test',
@@ -176,16 +176,16 @@ async function rig(options: RigOptions = {}) {
           botToken: TOKEN,
           targetMap: { [target]: CHANNEL },
           fetchImpl,
+          drawCard,
         }),
       maxCycles: 1,
       persistenceMode: 'in_memory',
-      afterSent: step,
     });
   const rows = async () => ({
     receipt: await base.receipts.findLatestByOutboxId(row.id),
     sent: await base.outbox.findLatestByPick(row.pick_id, ['sent']),
   });
-  return { requests, logs, order, enqueue, run, rows, row, repositories, afterSent };
+  return { requests, logs, order, enqueue, run, rows, row };
 }
 
 /** The real package, with parts replaced. */
@@ -206,7 +206,7 @@ const SMALL_CARD = {
 } as unknown as Awaited<ReturnType<Cards['renderCard']>>;
 const quickCards = cardsWith({ renderCard: (async () => SMALL_CARD) as Cards['renderCard'] });
 
-async function editParts(request: Request): Promise<{ json: Json; image: Buffer }> {
+async function cardParts(request: Request): Promise<{ json: Json; image: Buffer }> {
   const form = request.body as FormData;
   const file = form.get('files[0]') as File;
   assert.deepEqual([...form.keys()], ['payload_json', 'files[0]']);
@@ -217,9 +217,11 @@ async function editParts(request: Request): Promise<{ json: Json; image: Buffer 
 }
 async function assertTextOnly(r: Awaited<ReturnType<typeof rig>>, reason: string): Promise<void> {
   const { receipt, sent } = await r.rows();
-  assert.equal(posts(r.requests).length, 1, 'exactly one text post');
+  assert.equal(posts(r.requests).length, 1, 'exactly one post');
+  assert.equal(cardPosts(r.requests).length, 0, 'as text');
   assert.equal(receipt?.receipt_type, 'discord.message');
   assert.equal(receipt?.external_id, '9001');
+  assert.ok(!('pickCard' in (receipt?.payload as Json)));
   assert.ok(sent, 'the row is sent');
   assert.deepEqual(
     r.logs.map((line) => line['reason']),
@@ -227,7 +229,7 @@ async function assertTextOnly(r: Awaited<ReturnType<typeof rig>>, reason: string
   );
 }
 
-// --- A. Switch and first post -----------------------------------------------
+// --- A. Switch and the one post --------------------------------------------
 
 test('pick cards: on only for exactly "true"', () => {
   for (const value of [undefined, 'false', 'TRUE', '1', ' true ', ''])
@@ -235,29 +237,40 @@ test('pick cards: on only for exactly "true"', () => {
   assert.equal(pickCardsEnabled({ UNIT_TALK_PICK_CARDS_ENABLED: 'true' }), true);
 });
 
-test('pick cards: the text post, receipt and row are the same with cards on and off', async () => {
+test('pick cards: cards on changes only what the one post carries', async () => {
   const payload = realCards.queuedSample(sample('warriors-ml'));
   const off = await rig({ payload, step: false }),
     on = await rig({ payload });
   await off.run();
   await on.run();
-  assert.equal(edits(on.requests).length, 1, JSON.stringify(on.logs));
+  assert.deepEqual([cardPosts(on.requests).length, cardPosts(off.requests).length], [1, 0], JSON.stringify(on.logs));
   assert.deepEqual(
-    on.requests.slice(0, -1).map((q) => [q.method, q.url]),
+    on.requests.map((q) => [q.method, q.url]),
     off.requests.map((q) => [q.method, q.url]),
   );
-  const body = (r: typeof on, request: Request) => String(request.body)
-      .replace(/"nonce":"[0-9a-f]+"/u, '"nonce":"ROW"')
-      .replaceAll(r.row.id, 'ROW');
-  assert.equal(body(on, posts(on.requests)[0]!), body(off, posts(off.requests)[0]!));
+  // The same message key, so Discord itself also refuses a second copy.
+  const key = async (r: typeof on) => {
+    const body = posts(r.requests)[0]!.body;
+    const json = JSON.parse(String(body instanceof FormData ? body.get('payload_json') : body)) as Json;
+    assert.equal(json['enforce_nonce'], true);
+    assert.match(String(json['nonce']), /^[0-9a-f]{20,25}$/u);
+  };
+  await key(on);
+  await key(off);
   const plain = async (r: typeof on) => {
     const { receipt, sent } = await r.rows();
-    return JSON.parse(
-      JSON.stringify({ type: receipt?.receipt_type, channel: receipt?.channel, payload: receipt?.payload, status: sent?.status, error: sent?.last_error, attempts: sent?.attempt_count })
-        .replaceAll(r.row.id, 'ROW'),
-    ) as unknown;
+    const { pickCard, ...rest } = receipt?.payload as Json;
+    return [
+      pickCard,
+      JSON.parse(
+        JSON.stringify({ type: receipt?.receipt_type, channel: receipt?.channel, rest, status: sent?.status, error: sent?.last_error, attempts: sent?.attempt_count })
+          .replaceAll(r.row.id, 'ROW'),
+      ) as unknown,
+    ];
   };
-  assert.deepEqual(await plain(on), await plain(off));
+  const [drawn, saved] = await plain(on);
+  assert.deepEqual([undefined, saved], await plain(off));
+  assert.equal(drawn, true);
 });
 
 test('pick cards: a worker with cards off never loads the card package or sharp', async () => {
@@ -270,7 +283,7 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
         return next(url, context);
       } });
       const runner = await import('./src/runner.ts'), step = await import('./src/pick-card.ts');
-      if (runner.pickCardsEnabled({}) || !step.createPickCardStep) throw new Error('wrong module');
+      if (runner.pickCardsEnabled({}) || !step.createPickCardDrawer) throw new Error('wrong module');
       ${extra}
       console.log('SEEN' + JSON.stringify([...seen].sort()));`;
     const { stdout } = await promisify(execFile)(
@@ -287,7 +300,7 @@ test('pick cards: a worker with cards off never loads the card package or sharp'
   assert.match(index, /pickCardsEnabled\(loadEnvironment\(\)\) &&[\s\S]{0,200}\? await import\('\.\/pick-card\.js'\)/u);
 });
 
-test('pick cards: nothing is loaded, read or drawn before the receipt is saved', async () => {
+test('pick cards: the picture is ready before the only post', async () => {
   const r = await rig({
     payload: realCards.queuedSample(sample('prop-photo'), PHOTO_URL),
     photo: image(await photoFile()),
@@ -299,43 +312,23 @@ test('pick cards: nothing is loaded, read or drawn before the receipt is saved',
     },
   });
   await r.run();
-  assert.deepEqual(r.order, ['POST discord', 'receipt', 'load', 'GET photo', 'PATCH discord']);
+  assert.deepEqual(r.order, ['load', 'GET photo', 'POST discord', 'receipt']);
 });
 
-test('pick cards: no edit for a dry run, a stub, another target or an unusable receipt', async () => {
-  const discord = (change: Json, status = 'sent') =>
-    (async () => ({
-      receiptType: 'discord.message',
-      status,
-      channel: CHANNEL,
-      externalId: '9001',
-      payload: { adapter: 'discord', dryRun: false },
-      ...change,
-    })) as unknown as NonNullable<RigOptions['deliver']>;
+test('pick cards: nothing is drawn for a dry run, a stub or another target', async () => {
+  let loads = 0;
+  const loadCards = async () => (loads++, loadCardPackage());
+  const drawCard = createPickCardDrawer({ repositories: {} as never, loadCards });
   const cases: Record<string, RigOptions> = {
-    'dry run': { deliver: createDiscordDeliveryAdapter({ dryRun: true, targetMap: {} }) },
+    'dry run': { deliver: createDiscordDeliveryAdapter({ dryRun: true, targetMap: {}, drawCard }) },
     stub: { deliver: createStubDeliveryAdapter({ dryRun: false }) },
-    simulation: { deliver: discord({ receiptType: 'worker.simulation' }) },
-    'another target': { target: 'discord:best-bets' },
-    recovered: { deliver: discord({ payload: { dryRun: false, recoveredFromDispatchLedger: true } }) },
-    'no message id': { deliver: discord({ externalId: undefined }) },
-    'no channel': { deliver: discord({ channel: undefined }) },
-    'a channel name': { deliver: discord({ channel: 'discord:official-picks' }) },
-    failed: { deliver: discord({ dispatch: 'rejected', reason: 'no' }, 'terminal-failure') },
-    ambiguous: { deliver: discord({ dispatch: 'ambiguous', reason: 'no' }, 'retryable-failure') },
+    'another target': { target: 'discord:best-bets', step: { loadCards } },
   };
   for (const [name, options] of Object.entries(cases)) {
     const r = await rig(options);
     await r.run();
-    assert.equal(edits(r.requests).length, 0, name);
-    assert.deepEqual(r.logs, [], name);
+    assert.deepEqual([cardPosts(r.requests).length, loads, r.logs.length], [0, 0, 0], name);
   }
-  const good = await rig({ deliver: discord({}) });
-  await good.run();
-  assert.equal(edits(good.requests).length, 1, 'the same stand-in receipt does get an edit when it is usable');
-  const result = { status: 'sent', target: 'discord:official-picks', outbox: good.row, receipt: {} };
-  await good.afterSent!(result as never);
-  assert.equal(edits(good.requests).length, 1, 'an empty receipt');
 });
 
 test('pick cards: a package that cannot load is logged once and picks keep posting', async () => {
@@ -357,7 +350,7 @@ test('pick cards: a package that cannot load is logged once and picks keep posti
 
 // --- B. Failures leave one text post ----------------------------------------
 
-test('pick cards: a card that cannot be made leaves the text post as it is', async () => {
+test('pick cards: a pick whose card cannot be made goes out as text, once', async () => {
   const warriors = realCards.queuedSample(sample('warriors-ml'));
   const drawn = (value: unknown) => ({
     loadCards: cardsWith({
@@ -377,57 +370,94 @@ test('pick cards: a card that cannot be made leaves the text post as it is', asy
     const r = await rig(options);
     await r.run();
     await assertTextOnly(r, reason);
-    assert.equal(edits(r.requests).length, 0, reason);
     await r.run();
     assert.equal(posts(r.requests).length, 1, `${reason}: nothing is tried again`);
   }
 });
 
-test('pick cards: a refused, slow or dropped edit is tried once and leaves the text post', async () => {
-  const cases: [string, NonNullable<RigOptions['edit']>][] = [
-    ...[400, 403, 404, 429, 500].map(
-      (status): [string, () => Response] => [
-        `edit-refused-${status}`,
-        () => new Response('{"retry_after":0}', { status }),
-      ],
-    ),
-    ['edit-timed-out', () => new Promise<Response>(() => {})],
-    ['edit-failed', () => Promise.reject(new Error('socket hang up'))],
-  ];
-  for (const [reason, edit] of cases) {
-    const r = await rig({ edit, step: { loadCards: quickCards, limits: { editMs: 150 } } });
+test('pick cards: a picture Discord refuses becomes one text post', async () => {
+  for (const status of [400, 403, 404, 413]) {
+    const r = await rig({ cardAnswer: () => new Response('{}', { status }), step: { loadCards: quickCards } });
     await r.run();
-    await assertTextOnly(r, reason);
     await r.run();
-    assert.equal(edits(r.requests).length, 1, `${reason}: one try`);
-    assert.equal(posts(r.requests).length, 1, reason);
+    assert.deepEqual([posts(r.requests).length, cardPosts(r.requests).length], [2, 1], String(status));
+    assert.equal(typeof posts(r.requests)[1]?.body, 'string');
+    const { receipt, sent } = await r.rows();
+    assert.equal(receipt?.external_id, '9002');
+    assert.ok(sent && !('pickCard' in (receipt?.payload as Json)));
   }
 });
 
-test('pick cards: a worker stopped while drawing or editing does not send the pick again', async () => {
+test('pick cards: the picture and both posts share one time limit, shorter than the watchdog', async () => {
+  const payload = { ...realCards.queuedSample(sample('warriors-ml')), deliveryDestination: DESTINATION };
+  const deliver = async (drawMs: number, answerMs: number) => {
+    const bodies: unknown[] = [];
+    const adapter = createDiscordDeliveryAdapter({
+      dryRun: false,
+      botToken: TOKEN,
+      targetMap: {},
+      fetchTimeoutMs: 500,
+      drawCard: async () => (await sleep(drawMs), { png: Buffer.from('x'), altText: 'x' }),
+      fetchImpl: (async (_url: string, init: RequestInit = {}) => {
+        if (init.method !== 'POST')
+          return Response.json({ id: CHANNEL, guild_id: DESTINATION.guildId, type: 11, thread_metadata: { archived: false, locked: true } });
+        bodies.push(init.body);
+        if (bodies.length > 1)
+          return new Promise<Response>((_, reject) =>
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          );
+        await sleep(answerMs);
+        return new Response('{}', { status: 400 });
+      }) as typeof fetch,
+    });
+    const start = performance.now();
+    const receipt = await adapter({ id: crypto.randomUUID(), pick_id: 'p', target: 'discord:official-picks', payload } as never);
+    return { sends: bodies.length, receipt, ms: performance.now() - start };
+  };
+  const shared = await deliver(50, 150);
+  assert.equal(shared.sends, 2);
+  assert.ok(shared.ms < 650, `the text post got only the time that was left: ${shared.ms} ms`);
+  const late = await deliver(50, 420);
+  assert.deepEqual([late.sends, late.receipt.status, late.receipt.dispatch], [1, 'retryable-failure', 'rejected']);
+  const slow = await deliver(480, 0);
+  assert.deepEqual([slow.sends, slow.receipt.status, slow.receipt.dispatch], [0, 'retryable-failure', 'not-sent']);
+});
+
+test('pick cards: a post that may have arrived, or must wait, is not sent again as text', async () => {
+  const cases: [string, NonNullable<RigOptions['cardAnswer']>][] = [
+    ['429', () => new Response('{"retry_after":1}', { status: 429 })],
+    ['500', () => new Response('{}', { status: 500 })],
+    ['502', () => new Response('{}', { status: 502 })],
+    ['no message id', () => Response.json({})],
+    ['dropped', () => Promise.reject(new Error('socket hang up'))],
+  ];
+  for (const [name, cardAnswer] of cases) {
+    const r = await rig({ cardAnswer, step: { loadCards: quickCards } });
+    await r.run();
+    await r.run();
+    assert.equal(posts(r.requests).length, 1, name);
+  }
+});
+
+test('pick cards: a worker stopped while drawing or posting does not send the pick again', async () => {
   const never = new Promise<never>(() => {});
-  const stopped: RigOptions[] = [
-    { step: { loadCards: cardsWith({ renderCard: (() => never) as Cards['renderCard'] }), limits: { makeMs: 5_000 } } },
-    { step: { loadCards: quickCards, limits: { editMs: 5_000 } }, edit: () => never },
+  const stopped: [number, RigOptions][] = [
+    [0, { step: { loadCards: cardsWith({ renderCard: (() => never) as Cards['renderCard'] }) } }],
+    [1, { step: { loadCards: quickCards }, cardAnswer: () => never }],
   ];
-  for (const options of stopped) {
+  for (const [sends, options] of stopped) {
     const r = await rig(options);
-    // The first process never gets past its card. A new one starts on the same data.
+    // The first process never gets past this pick. A new one starts on the same data.
     const first = r.run();
-    for (let i = 0; i < 1000 && (options.edit ? edits(r.requests).length === 0 : !(await r.rows()).receipt); i++)
-      await sleep(5);
-    await sleep(50);
-    assert.equal(await Promise.race([first, sleep(10).then(() => 'busy')]), 'busy');
-    const [cycle] = await r.run(async () => {});
+    assert.equal(await Promise.race([first, sleep(300).then(() => 'busy')]), 'busy');
+    const [cycle] = await r.run();
     assert.equal(cycle?.results[0]?.status, 'idle');
-    assert.equal(posts(r.requests).length, 1);
-    assert.ok((await r.rows()).sent);
+    assert.equal(posts(r.requests).length, sends);
   }
 });
 
-test('pick cards: a step that throws, or cannot log, never stops the cycle', async () => {
+test('pick cards: a drawing that cannot log never stops the pick', async () => {
   const r = await rig({
-    edit: () => new Response(null, { status: 500 }),
     step: {
       loadCards: quickCards,
       log: () => {
@@ -436,18 +466,12 @@ test('pick cards: a step that throws, or cannot log, never stops the cycle', asy
     },
   });
   assert.equal((await r.run())[0]?.results[0]?.status, 'sent');
-  const thrown = await rig();
-  const [cycle] = await thrown.run(async () => {
-    throw new Error('broken step');
-  });
-  assert.equal(cycle?.results[0]?.status, 'sent');
-  await thrown.enqueue();
-  assert.equal((await thrown.run())[0]?.results[0]?.status, 'sent');
+  assert.equal(cardPosts(r.requests).length, 1);
 });
 
 test('pick cards: work that fails after its time-out never ends the process', async () => {
   const code = `
-    const { createPickCardStep, loadCardPackage } = await import('./src/pick-card.ts');
+    const { createPickCardDrawer, loadCardPackage } = await import('./src/pick-card.ts');
     const cards = await loadCardPackage();
     const late = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('late')), ms));
     const { queuedSample, LAYOUT_SAMPLES } = cards;
@@ -457,20 +481,16 @@ test('pick cards: work that fails after its time-out never ends the process', as
     const quick = async () => ({ ...cards, fetchAndCacheArt: async () => null, renderCard: async () => ok });
     const reasons = [];
     const one = async (change = {}, repos = {}) => {
-      const step = createPickCardStep({
-        botToken: 'x', loadCards: quick, log: (l) => reasons.push(l.reason ?? 'added'),
-        fetchImpl: async () => new Response(null, { status: 200 }),
-        limits: { makeMs: 60, drawMs: 40, photoMs: 30, editMs: 60, hangMs: 2000 },
-        repositories: { participants: { findById: team }, killSwitch: { isKilled: async () => false }, ...repos }, ...change });
-      await step({ status: 'sent', target: 'discord:official-picks', outbox: { id: 'o', target: 'discord:official-picks', payload },
-        receipt: { receipt_type: 'discord.message', channel: '1', external_id: '2', payload: { dryRun: false } } });
+      const draw = createPickCardDrawer({
+        loadCards: quick, log: (l) => reasons.push(l.reason ?? 'drawn'),
+        limits: { makeMs: 60, drawMs: 40, photoMs: 30 },
+        repositories: { participants: { findById: team }, ...repos }, ...change });
+      await draw({ id: 'o', target: 'discord:official-picks', payload });
     };
     await one({ loadCards: () => late(150) });
     await one({}, { participants: { findById: () => late(150) } });
     await one({ loadCards: async () => ({ ...cards, fetchAndCacheArt: (a, b, o) => { const w = late(150); o.onWork(w); return w; }, renderCard: async () => ok }) });
     await one({ loadCards: async () => ({ ...cards, fetchAndCacheArt: async () => null, renderCard: (a, b, c, d, o) => { const w = late(150); o.onWork(w); return w; } }) });
-    await one({}, { killSwitch: { isKilled: () => late(150) } });
-    await one({ fetchImpl: () => late(150) });
     await new Promise((r) => setTimeout(r, 300));
     await one();
     console.log('REASONS' + reasons.join(','));`;
@@ -481,12 +501,15 @@ test('pick cards: work that fails after its time-out never ends the process', as
   );
   assert.equal(
     /REASONS(.*)/u.exec(stdout)?.[1]?.trim(),
-    'too-slow,too-slow,too-slow,too-slow,stop-check-too-slow,edit-timed-out,added',
+    'too-slow,too-slow,too-slow,too-slow,drawn',
   );
 });
 
 test('pick cards: the bot token is never logged', async () => {
-  const r = await rig({ edit: () => Promise.reject(new Error(`failed with Bot ${TOKEN}`)) });
+  const r = await rig({
+    step: { loadCards: quickCards },
+    cardAnswer: () => Promise.reject(new Error(`failed with Bot ${TOKEN}`)),
+  });
   const printed: string[] = [];
   const original = console.log;
   console.log = (...args: unknown[]) => void printed.push(args.map(String).join(' '));
@@ -495,51 +518,39 @@ test('pick cards: the bot token is never logged', async () => {
   } finally {
     console.log = original;
   }
-  assert.deepEqual(r.logs.map((l) => l['reason']), ['edit-failed']);
+  assert.equal(cardPosts(r.requests).length, 1);
   assert.ok(!JSON.stringify([r.logs, printed]).includes(TOKEN));
 });
 
-// --- C. Stop check and time limits ------------------------------------------
+// --- C. Time limits ---------------------------------------------------------
 
-test('pick cards: no edit when the stop is engaged, broken, slow or missing', async () => {
-  const cases: [string, RigOptions][] = [
-    ['stop-engaged', { stop: async () => true }],
-    ['stop-check-failed', { stop: () => Promise.reject(new Error('database is down')) }],
-    ['stop-check-too-slow', { stop: () => new Promise<boolean>(() => {}) }],
-    ['stop-engaged', { stop: async () => undefined as unknown as boolean }],
-  ];
-  for (const [reason, options] of cases) {
-    const r = await rig({ ...options, step: { loadCards: quickCards, limits: { editMs: 100 } } });
-    await r.run();
-    await assertTextOnly(r, reason);
-    assert.equal(edits(r.requests).length, 0, reason);
-  }
-  const r = await rig();
-  const { killSwitch: _none, ...rest } = r.repositories;
-  const lines: Json[] = [];
-  const step = createPickCardStep({
-    repositories: rest,
-    botToken: TOKEN,
-    loadCards: quickCards,
-    fetchImpl: () => Promise.reject(new Error('must not be called')),
-    log: (line) => void lines.push(line),
-  });
-  await r.run(step);
-  assert.deepEqual(lines.map((l) => l['reason']), ['stop-check-missing']);
-});
-
-test('pick cards: the next pick is not claimed until a slow drawing has really finished', async () => {
-  let finished = false;
+test('pick cards: a slow drawing never holds the pick, and the next one is not drawn beside it', async () => {
+  let finish = (): void => {};
+  let drawings = 0;
   const r = await rig({
-    step: { loadCards: slowDrawing(500, () => (finished = true)), limits: { drawMs: 100, makeMs: 200 } },
+    step: {
+      loadCards: cardsWith({
+        renderCard: (async (...args: Parameters<Cards['renderCard']>) => {
+          if (drawings++ > 0) return SMALL_CARD;
+          args[4]?.onWork?.(new Promise<void>((resolve) => (finish = resolve)));
+          return new Promise(() => {});
+        }) as Cards['renderCard'],
+      }),
+      limits: { makeMs: 200 },
+    },
   });
   await r.run();
-  assert.equal(finished, true, 'the cycle waited for the drawing');
-  assert.equal(edits(r.requests).length, 0);
-  assert.match(String(r.logs[0]?.['reason']), /too-slow|not-drawn/u);
+  await assertTextOnly(r, 'too-slow');
+  await r.enqueue();
+  await r.run();
+  assert.deepEqual([posts(r.requests).length, drawings, r.logs[1]?.['reason']], [2, 1, 'still-drawing']);
+  finish();
+  await r.enqueue();
+  await r.run();
+  assert.deepEqual([posts(r.requests).length, cardPosts(r.requests).length], [3, 1], 'then cards are back');
 });
 
-test('pick cards: a drawing that fits the whole time but not its own limit gets no edit', async () => {
+test('pick cards: a drawing that fits the whole time but not its own limit gives a text post', async () => {
   const r = await rig({ step: { loadCards: slowDrawing(300), limits: { drawMs: 100, makeMs: 3000 } } });
   await r.run();
   await assertTextOnly(r, 'not-drawn');
@@ -563,27 +574,10 @@ test('pick cards: a package load that outlasts the time starts nothing after it'
     },
   });
   await r.run();
+  assert.equal(loaded, false, 'the pick did not wait for it');
+  await sleep(500);
   assert.deepEqual([loaded, reads], [true, 0]);
   await assertTextOnly(r, 'too-slow');
-});
-
-test('pick cards: a drawing that never ends turns cards off, once, and picks keep posting', async () => {
-  const r = await rig({
-    step: {
-      loadCards: cardsWith({
-        renderCard: (async (...args: Parameters<Cards['renderCard']>) => {
-          args[4]?.onWork?.(new Promise(() => {}));
-          return null;
-        }) as Cards['renderCard'],
-      }),
-      limits: { hangMs: 300 },
-    },
-  });
-  await r.run();
-  await assertTextOnly(r, 'drawing-stuck-cards-off-until-restart');
-  await r.enqueue();
-  await r.run();
-  assert.deepEqual([posts(r.requests).length, r.logs.length], [2, 1]);
 });
 
 test('pick cards: after a slow photo, the drawing starts only when the photo work has finished', async () => {
@@ -601,14 +595,16 @@ test('pick cards: after a slow photo, the drawing starts only when the photo wor
   const r = await rig({ payload, step: { loadCards: cards(250) } });
   await r.run();
   assert.deepEqual(order.splice(0), ['photo finished', 'drawing']);
-  assert.equal(edits(r.requests).length, 1);
+  assert.equal(cardPosts(r.requests).length, 1);
   const late = await rig({ payload, step: { loadCards: cards(400), limits: { makeMs: 200 } } });
   await late.run();
-  assert.deepEqual(order, ['photo finished'], 'no time left: no drawing, and the cycle still waited');
+  assert.deepEqual(order, [], 'the pick did not wait for the photo');
+  await sleep(500);
+  assert.deepEqual(order, ['photo finished'], 'and no drawing starts later');
   await assertTextOnly(late, 'too-slow');
 });
 
-test('pick cards: a slow team lookup gets no edit, starts nothing later and keeps cards on', async () => {
+test('pick cards: a slow team lookup gives a text post, starts nothing later and keeps cards on', async () => {
   let slow = true,
     drawings = 0;
   const r = await rig({
@@ -632,95 +628,58 @@ test('pick cards: a slow team lookup gets no edit, starts nothing later and keep
   slow = false;
   await r.enqueue();
   await r.run();
-  assert.equal(edits(r.requests).length, 1);
+  assert.equal(cardPosts(r.requests).length, 1);
 });
 
-test('pick cards: the next pick waits 10 seconds more at most, or about 35 once after a hang', async (t) => {
-  // Every wait in the step is bounded by one of these, so their sums are the bound.
-  assert.deepEqual(PICK_CARD_LIMITS, { makeMs: 5000, drawMs: 2000, photoMs: 1500, editMs: 5000, hangMs: 30_000 });
-  assert.ok(PICK_CARD_LIMITS.hangMs + PICK_CARD_LIMITS.editMs <= PICK_CARD_CYCLE_MS);
+test('pick cards: a card holds its pick for 5 seconds at most', async (t) => {
+  assert.deepEqual(PICK_CARD_LIMITS, { makeMs: 5000, drawMs: 2000, photoMs: 1500 });
   const never = new Promise<never>(() => {});
-  const outbox = { id: 'o', target: 'discord:official-picks', payload: realCards.queuedSample(sample('warriors-ml')) };
-  const result = {
-    status: 'sent',
-    target: 'discord:official-picks',
-    outbox,
-    receipt: { receipt_type: 'discord.message', channel: '1', external_id: '2', payload: { dryRun: false } },
-  } as never;
-  const measure = async (change: Partial<PickCardOptions>): Promise<number> => {
-    const step = createPickCardStep({
-      repositories: {
-        participants: { findById: async () => null },
-        referenceData: {},
-        killSwitch: { isKilled: async () => false },
-      } as never,
-      botToken: TOKEN,
+  const outbox = outboxOf(realCards.queuedSample(sample('warriors-ml')));
+  const stuck: Record<string, Partial<PickCardOptions>> = {
+    'the package': { loadCards: () => never },
+    'the teams': { repositories: { participants: { findById: () => never } } as never },
+    'the drawing': { loadCards: async () => ({ ...realCards, renderCard: () => never }) as unknown as Cards },
+  };
+  for (const [name, change] of Object.entries(stuck)) {
+    const draw = createPickCardDrawer({
+      repositories: { participants: { findById: async () => null }, referenceData: {} } as never,
       log: () => {},
       loadCards: async () => realCards,
       ...change,
     });
     let now = 0,
-      done = false;
+      result: unknown = 'waiting';
     t.mock.timers.enable({ apis: ['setTimeout'] });
     t.mock.method(performance, 'now', () => now);
-    void step(result).then(() => (done = true));
-    while (!done && now < 100_000) {
+    void draw(outbox).then((value) => (result = value));
+    while (result === 'waiting' && now < 20_000) {
       for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
-      if (done) break;
+      if (result !== 'waiting') break;
       now += 100;
       t.mock.timers.tick(100);
     }
     t.mock.timers.reset();
     t.mock.restoreAll();
-    return now;
-  };
-  // Ready just before the first limit, then an edit that never answers.
-  const slowest = await measure({
-    loadCards: async () =>
-      ({
-        ...realCards,
-        renderCard: () => new Promise((resolve) => setTimeout(() => resolve(SMALL_CARD), 4900)),
-      }) as unknown as Cards,
-    fetchImpl: () => never,
-  });
-  assert.ok(slowest > 9000 && slowest <= 10_100, `waited ${slowest} ms`);
-  const hung = await measure({
-    loadCards: async () =>
-      ({
-        ...realCards,
-        renderCard: (...args: Parameters<Cards['renderCard']>) => {
-          args[4]?.onWork?.(never);
-          return never;
-        },
-      }) as unknown as Cards,
-  });
-  assert.ok(hung >= 29_900 && hung <= 35_000, `waited ${hung} ms`);
+    assert.deepEqual([result, now], [null, 5000], name);
+  }
 });
 
-test('pick cards: the loop watchdog check includes the card time only with cards on', async () => {
-  const env = { UNIT_TALK_WORKER_LOOP_WATCHDOG_MS: '70000' } as NodeJS.ProcessEnv;
-  const cycle = { pollIntervalMs: 5000, targetCount: 1, deliveryWatchdogMs: 60_000 };
-  assert.doesNotThrow(() => assertLoopWatchdogCoversCycle(env, 70_000, cycle));
-  assert.throws(() =>
-    assertLoopWatchdogCoversCycle(env, 70_000, { ...cycle, pollIntervalMs: 5000 + PICK_CARD_CYCLE_MS }),
-  );
+test('pick cards: the card is drawn inside the delivery, so its own watchdog covers it', async () => {
   const index = await readFile(join(here, 'index.ts'), 'utf8');
-  assert.match(index, /pollIntervalMs: runtime\.pollIntervalMs \+ \(pickCards\?\.PICK_CARD_CYCLE_MS \?\? 0\)/u);
+  assert.match(index, /createDeliveryAdapter\(\{[^}]*drawCard,\s*\}\)/u);
+  assert.match(index, /pollIntervalMs: runtime\.pollIntervalMs,/u);
 });
 
-// --- D. The edit ------------------------------------------------------------
+// --- D. The post ------------------------------------------------------------
 
-test('pick cards: one edit of that message replaces the text with one image and its alt text', async () => {
+test('pick cards: the pick is one post of one image with its alt text', async () => {
   const r = await rig();
   await r.run();
-  const [edit, ...more] = edits(r.requests);
-  assert.equal(more.length, 0);
-  assert.equal(edit?.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages/9001`);
-  const { json, image } = await editParts(edit!);
-  // WORK-2026121705: the text embed goes in the same edit; nothing else is sent.
-  assert.deepEqual(Object.keys(json).sort(), ['allowed_mentions', 'attachments', 'embeds']);
-  assert.deepEqual(json['embeds'], []);
-  assert.ok(!('content' in json) && !('flags' in json) && !('components' in json));
+  assert.equal(posts(r.requests).length, 1);
+  const post = posts(r.requests)[0]!;
+  assert.equal(post.url, `https://discord.com/api/v10/channels/${CHANNEL}/messages`);
+  const { json, image } = await cardParts(post);
+  assert.deepEqual(Object.keys(json).sort(), ['allowed_mentions', 'attachments', 'enforce_nonce', 'nonce']);
   assert.deepEqual(json['allowed_mentions'], { parse: [] });
   assert.deepEqual(json['attachments'], [
     { id: 0, filename: 'official-pick.png', description: (json['attachments'] as Json[])[0]?.['description'] },
@@ -729,16 +688,16 @@ test('pick cards: one edit of that message replaces the text with one image and 
   assert.deepEqual(image.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 });
 
-test('pick cards: the card says what the text post says, for every bet type', async () => {
+test('pick cards: the card says what the text post would say, for every bet type', async () => {
   const all = [...realCards.DECEMBER_16, ...realCards.LAYOUT_SAMPLES].filter((entry) => !entry.noLogo);
   for (const entry of all) {
     const payload = realCards.queuedSample(entry);
     const r = await rig({ payload });
     await r.run();
-    assert.equal(edits(r.requests).length, 1, entry.id);
-    const { json } = await editParts(edits(r.requests)[0]!);
+    assert.equal(cardPosts(r.requests).length, 1, entry.id);
+    const { json } = await cardParts(cardPosts(r.requests)[0]!);
     const alt = String((json['attachments'] as Json[])[0]?.['description']);
-    const text = String(posts(r.requests)[0]?.body);
+    const text = JSON.stringify(buildDiscordMessagePayload(r.row));
     const odds = `${entry.odds > 0 ? '+' : ''}${entry.odds}`;
     assert.ok(text.includes(odds) && alt.includes(odds), `${entry.id}: odds in ${alt}`);
     assert.ok(text.includes(String(payload['selection'])), entry.id);
@@ -748,20 +707,6 @@ test('pick cards: the card says what the text post says, for every bet type', as
     assert.ok(alt.includes(entry.capper ?? 'griff843'), `${entry.id}: capper in ${alt}`);
     assert.doesNotMatch(alt, /GAME-TOTAL|\.00u|team:|player:/u);
   }
-});
-
-test('pick cards: a pick changed after it was queued cannot change the card', async () => {
-  const r = await rig();
-  // Any read of the pick after the post would hit this.
-  let reads = 0;
-  const find = r.repositories.picks.findPickById.bind(r.repositories.picks);
-  r.repositories.picks.findPickById = async (id) => {
-    if (posts(r.requests).length > 0 && (await r.rows()).receipt) reads++;
-    return find(id);
-  };
-  await r.run();
-  assert.equal(edits(r.requests).length, 1);
-  assert.equal(reads, 0);
 });
 
 // --- Facts ------------------------------------------------------------------
@@ -950,7 +895,7 @@ async function drawnWithPhoto(payload: Json, photo?: RigOptions['photo'], limits
     },
   });
   await r.run();
-  assert.equal(edits(r.requests).length, 1, `a card is drawn: ${JSON.stringify(r.logs)}`);
+  assert.equal(cardPosts(r.requests).length, 1, `a card is drawn: ${JSON.stringify(r.logs)}`);
   return { photo: got[0], fetched: photos(r.requests).length, r };
 }
 
@@ -1038,7 +983,7 @@ test('pick cards: only the confirmed address is fetched, and no drawn card is ke
   });
   await r.run();
   assert.deepEqual(photos(r.requests).map((q) => q.url), [PHOTO_URL]);
-  assert.equal(edits(r.requests).length, 1);
+  assert.equal(cardPosts(r.requests).length, 1);
   assert.equal(kept, 0, 'the worker keeps no drawn card in memory');
 });
 
@@ -1099,7 +1044,7 @@ test('pick cards: a saved photo copy is reused and stays small', async () => {
   await r.run();
   await r.enqueue();
   await r.run();
-  assert.deepEqual([photos(r.requests).length, edits(r.requests).length], [1, 2]);
+  assert.deepEqual([photos(r.requests).length, cardPosts(r.requests).length], [1, 2]);
   const sizes = await Promise.all((await readdir(cacheDir)).map(async (f) => (await stat(join(cacheDir, f))).size));
   assert.ok(sizes.length > 0 && sizes.reduce((a, b) => a + b, 0) < 10 * 1024 * 1024);
 });

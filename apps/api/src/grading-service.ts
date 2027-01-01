@@ -1,8 +1,7 @@
 import { isApprovedStagingTarget, isLoopbackTarget } from '@unit-talk/db/target-identity';
 import {
-  DISCORD_FAMILIES,
   LIVE_SGO_KEY_BY_MARKET_TYPE_ID,
-  buildRecapEmbedData,
+  buildResultReply,
   parsePeriodMarket,
   periodResultKey,
   readSettledPickResult,
@@ -1788,39 +1787,52 @@ export async function postSettlementRecapIfPossible(
 
       const correction = await readCorrection(
         settlementRecord,
-        result,
         repositories,
         options,
       );
 
-      const response = await fetch(
-        `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
-        {
-          method: 'POST',
-          signal: AbortSignal.timeout(8_000),
-          headers: {
-            Authorization: `Bot ${botToken}`,
-            'Content-Type': 'application/json',
+      const content = buildResultReply({
+        market: pick.market,
+        selection: pick.selection,
+        result,
+        correction,
+        profitLossUnits,
+        legs: readSettledLegs(pick, settlementRecord),
+      });
+      const post = (replyTo?: string) =>
+        fetch(
+          `https://discord.com/api/v10/channels/${resolution.channelId}/messages`,
+          {
+            method: 'POST',
+            signal: AbortSignal.timeout(8_000),
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              content,
+              // The result hangs under the pick it is about. If that post is gone, it still goes out.
+              ...(replyTo
+                ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } }
+                : {}),
+              allowed_mentions: { parse: [], replied_user: false },
+            }),
           },
-          body: JSON.stringify({
-            embeds: [
-              buildRecapEmbedData({
-                market: pick.market,
-                selection: pick.selection,
-                result,
-                ...correction,
-                stakeUnits: stakeResolution.stake_units,
-                profitLossUnits,
-                // Never shown until closing prices are marked trusted and Griff turns it on.
-                // The value stays saved on the settlement record.
-                clvPercent: null,
-                submittedBy: readSubmittedBy(pick),
-                legs: readSettledLegs(pick, settlementRecord),
-              }),
-            ],
-          }),
-        },
-      );
+        );
+      let response = await post(resolution.messageId);
+      if (
+        resolution.messageId &&
+        response.status >= 400 &&
+        response.status < 500 &&
+        response.status !== 429
+      ) {
+        // Discord refused it, so nothing was posted. A bot that may not read the thread's
+        // history can't reply, and the result must not be lost over that.
+        options.logger?.warn?.(
+          `Result reply for pick ${pick.id} was refused (${response.status}); posting it without the link to the pick`,
+        );
+        response = await post();
+      }
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -1872,7 +1884,9 @@ async function resolveRecapChannel(
     ReturnType<RepositoryBundle['outbox']['findLatestByPick']>
   >,
   repositories: Pick<RepositoryBundle, 'receipts'>,
-): Promise<{ ok: true; channelId: string } | { ok: false; reason: string }> {
+): Promise<
+  { ok: true; channelId: string; messageId?: string } | { ok: false; reason: string }
+> {
   if (!outboxRecord) {
     return { ok: false, reason: 'no_sent_distribution_outbox' };
   }
@@ -1892,13 +1906,13 @@ async function resolveRecapChannel(
   // fix the recap would be rewriting delivery history to repair a reader.
   const payloadChannelId = readReceiptPayloadChannelId(receipt?.payload);
   if (payloadChannelId) {
-    return { ok: true, channelId: payloadChannelId };
+    return { ok: true, channelId: payloadChannelId, ...readPostedMessage(receipt) };
   }
 
   if (receipt?.channel) {
     const receiptChannelId = normalizeDiscordChannelId(receipt.channel);
     if (receiptChannelId) {
-      return { ok: true, channelId: receiptChannelId };
+      return { ok: true, channelId: receiptChannelId, ...readPostedMessage(receipt) };
     }
   }
 
@@ -1911,6 +1925,14 @@ async function resolveRecapChannel(
     ok: false,
     reason: 'no_receipt_channel_or_resolvable_outbox_target',
   };
+}
+
+/** The pick's own post, to reply to. Empty when the receipt names no real Discord message. */
+function readPostedMessage(
+  receipt: { external_id: string | null } | null | undefined,
+): { messageId?: string } {
+  const id = receipt?.external_id?.trim();
+  return id && /^\d{15,22}$/u.test(id) ? { messageId: id } : {};
 }
 
 /** Which rule chose the game a pick was settled against. Stored with the settlement. */
@@ -2391,28 +2413,22 @@ function readPickEventName(pick: PickRecord): string {
  */
 async function readCorrection(
   settlementRecord: SettlementRecord,
-  correctedResult: SettledPickResult,
   repositories: Partial<Pick<RepositoryBundle, 'settlements'>>,
   options: RunGradingPassOptions,
-) {
-  if (!settlementRecord.corrects_id) return {};
-  let previous: SettledPickResult | null = null;
+): Promise<{ was: SettledPickResult | null } | undefined> {
+  if (!settlementRecord.corrects_id) return undefined;
   try {
     const rows =
       (await repositories.settlements?.listByPick(settlementRecord.pick_id)) ?? [];
     const replaced = readReplacedResult(settlementRecord, rows);
-    if (!replaced.corrected) return {};
-    previous = readSettledPickResult(replaced.previousResult);
+    if (!replaced.corrected) return undefined;
+    return { was: readSettledPickResult(replaced.previousResult) };
   } catch {
     options.logger?.warn?.(
       `Previous result for pick ${settlementRecord.pick_id} could not be read; the notice says only that it is a correction.`,
     );
+    return { was: null };
   }
-  return {
-    result: 'correction' as const,
-    correctedResult,
-    ...(previous ? { previousResult: DISCORD_FAMILIES[previous] } : {}),
-  };
 }
 
 /**
@@ -2464,18 +2480,6 @@ function readDiscordTargetMap() {
   } catch {
     return {};
   }
-}
-
-function readSubmittedBy(pick: PickRecord) {
-  const metadata = asRecord(pick.metadata);
-  const capper =
-    typeof metadata?.['capper'] === 'string'
-      ? metadata['capper']
-      : typeof metadata?.['submittedBy'] === 'string'
-        ? metadata['submittedBy']
-        : null;
-
-  return capper?.trim() || '';
 }
 
 /**
