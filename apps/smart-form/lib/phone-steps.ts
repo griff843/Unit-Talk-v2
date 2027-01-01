@@ -56,30 +56,47 @@ export async function changeScreen(update: () => void, { top = 0, back = false }
 /** The phone's own back button goes back one screen instead of leaving with the pick half made. */
 export function usePhoneBack(depth: number, goBack: () => void) {
   const entries = useRef(0);
+  const unwinding = useRef(false);
   const latest = useRef({ depth, goBack });
   latest.current = { depth, goBack };
+
+  /** One history entry for each screen past the first, also after the form jumps back by itself. */
+  const match = useCallback(() => {
+    if (unwinding.current || !isPhone()) return;
+    try {
+      while (entries.current < latest.current.depth) {
+        window.history.pushState({ ...window.history.state, phoneStep: entries.current + 1 }, '');
+        entries.current += 1;
+      }
+      if (entries.current > latest.current.depth) {
+        unwinding.current = true;
+        window.history.go(latest.current.depth - entries.current);
+      }
+    } catch { /* A page without history still has the button on screen. */ }
+  }, []);
 
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       entries.current = Number((event.state as { phoneStep?: number } | null)?.phoneStep) || 0;
-      if (latest.current.depth > entries.current) latest.current.goBack();
+      if (unwinding.current) {
+        unwinding.current = false;
+        match();
+      } else if (latest.current.depth > entries.current) latest.current.goBack();
     };
+    // Each screen sets its own place. The browser would put back the place of another screen.
+    const restoration = window.history.scrollRestoration;
+    if (isPhone()) window.history.scrollRestoration = 'manual';
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.history.scrollRestoration = restoration;
+    };
+  }, [match]);
 
-  useEffect(() => {
-    if (!isPhone()) return;
-    try {
-      while (entries.current < depth) {
-        window.history.pushState({ ...window.history.state, phoneStep: entries.current + 1 }, '');
-        entries.current += 1;
-      }
-    } catch { /* A page without history still has the button on screen. */ }
-  }, [depth]);
+  useEffect(match, [depth, match]);
 
   return useCallback(() => {
-    if (entries.current > 0 && entries.current === latest.current.depth) window.history.back();
+    if (!unwinding.current && entries.current > 0 && entries.current === latest.current.depth) window.history.back();
     else latest.current.goBack();
   }, []);
 }

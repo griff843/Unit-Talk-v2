@@ -47,8 +47,9 @@ export interface Ruler {
 /**
  * Draws the ruler in `root` and reports each step the finger passes. Letting go reports the resting
  * number at once, and the ruler then glides to it: what is shown in the field is always what is sent.
+ * A slide the browser takes over calls `onCancel`, since only the field knows if it was empty before.
  */
-export function mountRuler(root: HTMLElement, start: number, startScale: RulerScale, onPick: (value: number) => void): Ruler {
+export function mountRuler(root: HTMLElement, start: number, startScale: RulerScale, onPick: (value: number) => void, onCancel: () => void): Ruler {
   const canvas = root.appendChild(document.createElement('canvas'));
   const ink = canvas.getContext('2d');
   const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -146,7 +147,7 @@ export function mountRuler(root: HTMLElement, start: number, startScale: RulerSc
     // The browser took the gesture over, for example to scroll: put the number back.
     if (event.type === 'pointercancel') {
       speed = 0;
-      if (told !== before) { told = before; onPick(scale.toValue(before)); }
+      if (told !== before) { told = before; onCancel(); }
       glide(before);
       return;
     }

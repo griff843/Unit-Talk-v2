@@ -2139,7 +2139,7 @@ export function BetForm({
   }
 
   const step: PhoneStep = ticketOpen ? 'ticket' : selectedMatchup ? 'pick' : 'game';
-  const goBack = usePhoneBack(step === 'ticket' ? (selectedMatchup ? 2 : 1) : step === 'pick' ? 1 : 0, () => {
+  const goBack = usePhoneBack(successResult ? 0 : step === 'ticket' ? (selectedMatchup ? 2 : 1) : step === 'pick' ? 1 : 0, () => {
     if (ticketOpen) void changeScreen(() => setTicketOpen(false), { top: pricesScrollRef.current, back: true });
     else if (selectedMatchup) void changeScreen(clearSelectedMatchup, { back: true });
   });

@@ -144,4 +144,17 @@ test('the ruler steps the odds, and scrolling past it never changes them', async
   await page.mouse.move(middle.x - 80, middle.y, { steps: 8 });
   await page.mouse.up();
   await expect(odds).toHaveValue(/^\+1\d\d$/);
+
+  // A slide the browser takes over puts back what was there, also when that was nothing.
+  await odds.fill('');
+  await odds.blur();
+  const moved = (await track.boundingBox())!;
+  const start = { x: moved.x + moved.width / 2, y: moved.y + moved.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 80, start.y, { steps: 8 });
+  await expect(odds).not.toHaveValue('');
+  await track.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true });
+  await page.mouse.up();
+  await expect(odds).toHaveValue('');
 });

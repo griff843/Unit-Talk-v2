@@ -10,7 +10,7 @@ export interface NumberRulerProps {
   value: number | string | undefined;
   /** Where the ruler rests while the field is empty. Nothing is filled in until it is moved. */
   from: number | undefined;
-  onPick: (value: number) => void;
+  onPick: (value: number | undefined) => void;
 }
 
 /** Slide, or press minus and plus. The field above it can still be typed in. */
@@ -21,12 +21,13 @@ export function NumberRuler({ kind, name, value, from, onPick }: NumberRulerProp
   const scale = kind === 'odds' ? oddsScale(shown) : lineScale(shown, kind === 'spread');
   const root = useRef<HTMLDivElement>(null);
   const ruler = useRef<Ruler | null>(null);
+  const before = useRef<number | undefined>(undefined);
   const latest = useRef({ shown, scale, onPick });
   latest.current = { shown, scale, onPick };
 
   useEffect(() => {
     if (!root.current) return;
-    const mounted = mountRuler(root.current, latest.current.shown, latest.current.scale, (next) => latest.current.onPick(next));
+    const mounted = mountRuler(root.current, latest.current.shown, latest.current.scale, (next) => latest.current.onPick(next), () => latest.current.onPick(before.current));
     ruler.current = mounted;
     return () => mounted.stop();
   }, []);
@@ -47,6 +48,7 @@ export function NumberRuler({ kind, name, value, from, onPick }: NumberRulerProp
         aria-valuemax={scale.toValue(scale.max)}
         aria-valuenow={shown}
         aria-valuetext={set ? scale.format(shown) : 'Not set'}
+        onPointerDownCapture={(event) => { if (event.isPrimary) before.current = Number.isFinite(typed) ? typed : undefined; }}
         onKeyDown={(event) => {
           const by = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 0;
           if (!by) return;

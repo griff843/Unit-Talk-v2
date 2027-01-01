@@ -171,4 +171,10 @@ test('a phone goes from the games to a price to the ticket, and its back button 
   await send(page).click();
   await expect(page.getByRole('heading', { name: 'Saved as Track Only' })).toBeVisible();
   expect(sent).toHaveLength(1);
+
+  // The form went from the ticket to the receipt by itself. Back still moves exactly one screen.
+  await page.getByRole('button', { name: 'Another on this game' }).click();
+  await expect(page.getByText('Choose a price')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /Kings @ Suns/ })).toBeVisible();
 });
