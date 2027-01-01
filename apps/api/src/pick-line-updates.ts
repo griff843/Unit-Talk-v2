@@ -1,11 +1,11 @@
 /**
  * WORK-2026122996: compare each open, published pick with what books offer now, and save one
- * update when the line has moved. Saving is all this does: the worker sends it later, behind the
+ * update when it is no longer worth betting. Saving is all this does: the worker sends it later, behind the
  * pick-notice switches, and the database refuses a pick that was never delivered to members.
  */
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  evaluateGoodDownTo, evaluatePickHedge, evaluatePickLine, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickLineUpdateText, readGoodDownTo,
+  evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
@@ -30,14 +30,18 @@ export async function runPickLineUpdates(
   options: {
     now?: Date;
     logger?: Pick<Console, 'error'>;
-    /** Also says whether the price is within the capper's own "Good down to". Off unless true. */
-    goodDownTo?: boolean;
+    /**
+     * What the last pass saw, by update. About a third of moves come back before the game, so an
+     * update is saved only when a newer price says the same. Kept by the caller between passes.
+     */
+    seen?: Map<string, string>;
     /** Also looks for a hedge worth its fees on the other side. Off unless true. */
     hedges?: boolean;
   } = {},
 ): Promise<PickLineUpdateResult> {
   const now = options.now ?? new Date();
   const result: PickLineUpdateResult = { open: 0, compared: 0, saved: 0, failed: 0 };
+  const stillSeen = new Map<string, string>();
   const { pickNotices, providerOffers } = repositories;
   if (!pickNotices || !providerOffers.listCurrentMarketOffers) return result;
 
@@ -62,35 +66,36 @@ export async function runPickLineUpdates(
         }));
         const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
         const market = { sport: pick.sport_id, providerMarketKey: feed.providerMarketKey };
+        const limit = readGoodDownTo(feed.position, pick.metadata);
+        const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
+        const playable = evaluatePickPlayable(feed.position, offers, now, market);
+        // The capper's own limit decides when it is too late. The default is for picks without one.
+        const update = goodDownTo?.state === 'past'
+          ? { ending: 'past-limit', ...pastGoodDownToText(pick.selection, goodDownTo) }
+          : playable.state === 'turned' || (playable.state === 'late' && !limit)
+            ? { ending: playable.state === 'late' ? 'better' : 'worse', ...pickPlayableText(pick.selection, playable) }
+            : null;
         const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
         if (hedge && hedge.state !== 'none') {
+          const { title, text } = pickHedgeText(pick.selection, hedge);
           // Said once for a pick, and in place of the plain line update, which would tell members less.
           // Its key marks it as a hedge. The kind stays `line`, which the database already allows.
           if (await pickNotices.recordUpdate({
             key: `${pick.id}:line:hedge`, kind: 'line', pickId: pick.id,
-            ...pickHedgeText(pick.selection, hedge), expiresAt,
+            title, text: update && update.ending !== 'worse' ? `${text}\nIt is too late to bet the posted side now.` : text, expiresAt,
           })) result.saved += 1;
           continue;
         }
-        const limit = options.goodDownTo ? readGoodDownTo(feed.position, pick.metadata) : null;
-        const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
-        if (goodDownTo?.state === 'past') {
-          // Said once, and in place of the plain line update, which would tell members less.
-          if (await pickNotices.recordUpdate({
-            key: `${pick.id}:line:past-limit`, kind: 'line', pickId: pick.id,
-            ...pastGoodDownToText(pick.selection, goodDownTo), expiresAt,
-          })) result.saved += 1;
-          continue;
-        }
-        const update = evaluatePickLine(feed.position, offers, now, market);
-        if (update.state === 'none') continue;
+        if (!update) continue;
+        // Once for each ending, so a line that keeps moving does not keep posting.
+        const key = `${pick.id}:line:${update.ending}`;
+        const newest = offers.reduce((latest, offer) => (offer.observedAt && offer.observedAt > latest ? offer.observedAt : latest), '');
+        const before = options.seen?.get(key);
+        // The same price read twice is still one reading. Keep the first time it was seen.
+        stillSeen.set(key, before ?? newest);
+        if (options.seen && !(before !== undefined && newest > before)) continue;
         const saved = await pickNotices.recordUpdate({
-          // Once for each direction, so a line that keeps moving does not keep posting.
-          key: `${pick.id}:line:${update.pickNumber}`,
-          kind: 'line',
-          pickId: pick.id,
-          ...pickLineUpdateText(pick.selection, update, goodDownTo),
-          expiresAt,
+          key, kind: 'line', pickId: pick.id, title: update.title, text: update.text, expiresAt,
         });
         if (saved) result.saved += 1;
       } catch (error) {
@@ -101,6 +106,11 @@ export async function runPickLineUpdates(
         }));
       }
     }
-    if (picks.length < PAGE) return result;
+    if (picks.length < PAGE) break;
   }
+  if (options.seen) {
+    options.seen.clear();
+    for (const [key, at] of stillSeen) options.seen.set(key, at);
+  }
+  return result;
 }

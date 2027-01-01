@@ -36,6 +36,7 @@ export * from './edge-decay/index.js';
 export * from './hedge-detection.js';
 export * from './recap-embed.js';
 export * from './pick-line-update.js';
+export * from './pick-playable-update.js';
 export * from './pick-hedge-update.js';
 export * from './pick-notice.js';
 export * from './discord-presentation.js';

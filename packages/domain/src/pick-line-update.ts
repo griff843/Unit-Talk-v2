@@ -54,7 +54,7 @@ const MIN_PLAYER_STEP = 0.5;
 const ONE_BOOK_STEPS = 2;
 /** A moneyline is judged by its chance of winning: ten cents means far more at -110 than at -425. */
 const MONEYLINE_STEP = 0.03;
-const MIN_BOOKS = 2;
+export const LINE_MIN_BOOKS = 2;
 /** The books the SGO collector stores, PRIORITY_BOOKMAKERS in its fetcher. A test compares the two. */
 export const LINE_UPDATE_BOOKS = ['pinnacle', 'draftkings', 'fanduel', 'betmgm', 'fanatics', 'bet365', 'bovada'] as const;
 /** The collector checks every five minutes. An older price is not called current. */
@@ -92,7 +92,7 @@ export function evaluatePickLine(
   // A book that stopped pricing the market still has its old row here, so it still counts as listed.
   const onlyBook = position.marketType === 'player_prop' && current.length === 1
     && new Set(offers.flatMap((offer) => offer.bookmakerKey ?? [])).size === 1;
-  if (current.length < MIN_BOOKS && !onlyBook) return none('fewer than two books have a current price');
+  if (current.length < LINE_MIN_BOOKS && !onlyBook) return none('fewer than two books have a current price');
   const numbers = current.map((quote) => quote.line ?? quote.odds);
 
   if (position.marketType === 'moneyline') {
@@ -119,25 +119,6 @@ export function evaluatePickLine(
     state: 'moved', pickNumber: change > 0 === wantsLow ? 'better' : 'worse',
     marketNumber: showLine(position, middle), postedNumber: showLine(position, position.line), books: current.length,
     ...(onlyBook ? { onlyBook: bookName(current[0]!.bookmakerKey) } : {}),
-  };
-}
-
-/** What members read. It states two numbers and which is easier; it never says what to bet. */
-export function pickLineUpdateText(
-  selection: string,
-  update: Extract<PickLineUpdate, { state: 'moved' }>,
-  goodDownTo: GoodDownToStatus = { state: 'unknown' },
-): { title: string; text: string } {
-  return {
-    title: `Line moved · ${selection}`,
-    text: `Now ${update.marketNumber}. Posted at ${update.postedNumber}.\n${
-      update.pickNumber === 'better'
-        ? `The posted number is better than what ${update.onlyBook ? `${update.onlyBook} offers` : 'most books offer'} now.`
-        : 'The market has moved away from this pick.'}${
-      update.onlyBook ? `\nOnly ${update.onlyBook} has this line among the books we check.` : ''}${
-      goodDownTo.state === 'within'
-        ? `\nGood down to ${goodDownTo.limit}: ${goodDownTo.book} has ${goodDownTo.best}.`
-        : ''}`,
   };
 }
 
@@ -246,7 +227,7 @@ export function evaluateGoodDownTo(
     return line >= 0 && price >= 0;
   };
   const within = current.filter((quote) => asGood(quote, limit) || asGood(quote, position));
-  const past = current.length >= MIN_BOOKS && current.every((quote) => !asGood(quote, limit) && asGood(limit, quote));
+  const past = current.length >= LINE_MIN_BOOKS && current.every((quote) => !asGood(quote, limit) && asGood(limit, quote));
   if (within.length === 0 && !past) return { state: 'unknown' };
   const best = [...(past ? current : within)].sort((left, right) => {
     const { line, price } = easier(position, right, left);

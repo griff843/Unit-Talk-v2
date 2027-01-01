@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  evaluateGoodDownTo, evaluatePickLine, pastGoodDownToText, pickLineUpdateText, readGoodDownTo, type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
+  evaluateGoodDownTo, evaluatePickLine, pastGoodDownToText, readGoodDownTo, type CurrentBookOffer, type PickMarket, type PublishedPickPosition,
 } from './pick-line-update.js';
 
 const now = new Date('2026-12-29T22:00:00Z');
@@ -92,24 +92,11 @@ test('one book is enough only for a player line no other book lists, and only fo
   const state = (offers: CurrentBookOffer[], position = over) => evaluatePickLine(position, offers, now, tackles);
   const update = state([offer('draftkings', 9.5, 104, -135)]);
   assert.ok(update.state === 'moved');
-  assert.deepEqual(pickLineUpdateText('Roquan Smith Over 8.5', update).text.split('\n'), [
-    'Now Over 9.5. Posted at Over 8.5.',
-    'The posted number is better than what DraftKings offers now.',
-    'Only DraftKings has this line among the books we check.',
-  ]);
+  assert.deepEqual([update.marketNumber, update.postedNumber, update.onlyBook], ['Over 9.5', 'Over 8.5', 'DraftKings']);
   assert.equal(state([offer('draftkings', 9, 104, -135)]).state, 'none', 'one step is not enough');
   assert.equal(state([offer('draftkings', 9.5), offer('fanduel', 8.5, -110, -110, 60)]).state, 'none', 'another book lists it, with an old price');
   assert.equal(state([offer('draftkings', 9.5, -110, -110, 16)]).state, 'none', 'an old price');
   assert.equal(state([offer('draftkings', 226)], pick('total', 'over', 220.5)).state, 'none', 'a game line has many books');
-});
-
-test('the text gives both numbers and no advice', () => {
-  const update = evaluatePickLine(pick('total', 'over', 220.5), books(224.5), now);
-  assert.ok(update.state === 'moved');
-  assert.deepEqual(pickLineUpdateText('Over 220.5', update), {
-    title: 'Line moved · Over 220.5',
-    text: 'Now Over 224.5. Posted at Over 220.5.\nThe posted number is better than what most books offer now.',
-  });
 });
 
 const goodDownTo = (position: PublishedPickPosition, line: number | null, odds: number, offers: CurrentBookOffer[]) => {

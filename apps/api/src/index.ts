@@ -169,12 +169,13 @@ server.listen(port, () => {
       return { started: false, reason: 'pick notice repository unavailable' };
     }
     let running = false;
+    const seen = new Map<string, string>();
     pickLineUpdatesTimer = setInterval(() => {
       if (running) return;
       running = true;
       runPickLineUpdates(runtime.repositories, {
         logger: console,
-        goodDownTo: environment.UNIT_TALK_PICK_GOOD_DOWN_TO_ENABLED === 'true',
+        seen,
         hedges: environment.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED === 'true',
       })
         .catch((error: unknown) => {
