@@ -75,6 +75,11 @@ test('advice: getting off a bet does what the words say, for any stake', () => {
     const update = evaluatePickPlayable(ours, offers, now, market);
     if (update.state !== 'turned') continue;
     const { text } = pickPlayableText('Pick', update);
+    const paid = (ours.side === 'over' ? offers[0]!.overOdds : offers[0]!.underOdds)!;
+    const ourSideNow = { ...bet(ours), line: offers[0]!.line, odds: paid };
+    const wins = (one: Bet) => results.filter((result) => profit(one, 1, result) > 0).length;
+    if (text.includes('an easier number than ours')) assert.ok(results.every((result) => profit(ourSideNow, 1, result) >= Math.min(0, profit(bet(ours), 1, result))) && wins(ourSideNow) >= wins(bet(ours)), text);
+    else assert.ok(text.includes('a better price than ours') && back(paid) > back(ours.odds), text);
     const found = update.otherSide!;
     const sold = other(ours.marketType === 'spread' ? offers[0]!.line : found.line, (ours.side === 'over' ? offers[0]!.underOdds : offers[0]!.overOdds)!);
     // `other` reads a spread from our team, so the other side's line is turned round.

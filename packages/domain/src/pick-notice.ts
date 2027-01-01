@@ -22,16 +22,32 @@ export type PickNoticeRendering =
   | { ok: true; embed: PresentationEmbed }
   | { ok: false; reason: string };
 
+/** Whose pick an update is about, and the link to where it was posted. */
+export interface OriginalPost {
+  capper: string;
+  url: string | null;
+}
+
 /**
  * What members read, built only from the fact saved with the event. A fact that cannot be
  * shown truthfully is refused with a reason, never padded with a guess.
  */
-export function renderPickNotice(kind: string, body: Record<string, unknown>): PickNoticeRendering {
+export function renderPickNotice(
+  kind: string,
+  body: Record<string, unknown>,
+  post: OriginalPost | null = null,
+): PickNoticeRendering {
   if (kind === 'line' || kind === 'availability') {
     const title = text(body['title']);
     const description = text(body['text']);
     if (!title || !description) return { ok: false, reason: 'the update has no title or text' };
-    return { ok: true, embed: buildPresentationEmbed('service-alert', { title, description }) };
+    return { ok: true, embed: buildPresentationEmbed('service-alert', {
+      title,
+      description,
+      fields: post
+        ? [{ name: 'Pick by', value: post.capper }, ...(post.url ? [{ name: 'Original pick', value: `[See the post](${post.url})` }] : [])]
+        : [],
+    }) };
   }
   if (kind !== 'result' && kind !== 'correction') return { ok: false, reason: `unknown kind ${kind}` };
 

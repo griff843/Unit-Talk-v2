@@ -1,8 +1,10 @@
 /**
  * The card for an update on a published pick: too late to bet, the market turned, or a hedge.
  *
- * It belongs to the pick card's family and is made from its parts. Look and words approved by
- * the owner on January 1, 2027. A warning is drawn in grey, so nobody takes it for a new pick.
+ * It belongs to the pick card's family and is made from its parts. The owner approved the look on
+ * January 1, 2027, with one plain line at the bottom. That line is `plainLine`, so its words can
+ * change without touching the drawing. The full explanation is in the saved text.
+ * A warning is drawn in grey, so nobody takes it for a new pick.
  */
 import { parseRightsPolicy } from './art-rights.js';
 import { usableArt } from './asset.js';
@@ -18,7 +20,7 @@ import {
   type PreparedPhoto,
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
-export const PICK_ALERT_VERSION = '1.0.0';
+export const PICK_ALERT_VERSION = '2.0.0';
 /** A price at one book, from the side it is for. */
 export interface AlertPrice {
   line: number | null;
@@ -46,25 +48,19 @@ export type PickAlertView = {
       /** Our estimate of wins in 100 for the posted bet, and what its price needs. */
       fair: number | null;
       needed: number;
-      together: boolean;
-      /** `turned`: what the other side does for someone who has the posted bet. */
-      otherSide?: { side: string | null; bothLose: string | null };
     }
   | {
-      alert: 'moved';
+      alert: 'moved' | 'steam';
       now: AlertPrice;
       books: number;
       /** The saved words, because the worker reads them from the same place as the message. */
-      words: { why: string; out: string; in: string };
+      words: { why: string; out: string };
     }
   | {
       alert: 'both';
       other: AlertPrice;
       wins: [first: number, last: number];
       chance: number;
-      /** With stakes that would pay back the same: what it costs when only one wins. */
-      otherwise: string;
-      late: boolean;
     }
   | {
       alert: 'covered';
@@ -72,7 +68,6 @@ export type PickAlertView = {
       against: number;
       ahead: number;
       push: boolean;
-      late: boolean;
     }
 );
 const GOLD = '#C9A24B',
@@ -85,6 +80,7 @@ const TONES = {
   late: '#FFB224',
   turned: '#FF6A3D',
   moved: '#B9C7DD',
+  steam: '#A99BFF',
   both: '#45C8F0',
   covered: '#45C8F0',
 } as const;
@@ -92,74 +88,56 @@ const HEADLINES = {
   late: 'TOO LATE TO BET',
   turned: 'MARKET TURNED',
   moved: 'LINE MOVED',
+  steam: 'SEVERAL BOOKS MOVED',
   both: 'BOTH CAN WIN',
   covered: 'BOTH SIDES COVERED',
 } as const;
+const HEIGHT = 622;
 /** Where the words on the left end and the player begins. */
 const RIGHT = 752;
 
-interface Words {
-  why: string;
-  out: string;
-  in: string;
-}
 type Warning = Extract<PickAlertView, { costs: number | null }>;
+/** Its words come with it, so they match the saved message. */
+const hasWords = (a: PickAlertView): a is Extract<PickAlertView, { words: object }> =>
+  a.alert === 'moved' || a.alert === 'steam';
 const isWarning = (a: PickAlertView): a is Warning =>
   a.alert === 'late' || a.alert === 'turned';
-function warningWords(a: Warning): Words {
-  if (a.alert === 'late')
-    return {
-      why: a.limit
-        ? `The capper’s limit was ${a.limit}.`
-        : a.costs === null
-          ? 'Every book we checked has a harder number.'
-          : a.breakEven
-            ? `It now needs ${a.breakEven} wins in 100 to break even, up from ${a.needed}.`
-            : `We estimate it costs ${a.costs} wins in 100 now, from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}.`,
-      out: 'Skip it. No book we checked still has the posted bet.',
-      in:
-        a.costs === null || a.breakEven
-          ? 'If you got the posted bet, your number is better than any we found now.'
-          : 'If you got the posted bet, we estimate it beats any we found now.',
-    };
-  const side = a.otherSide?.side ? `the ${a.otherSide.side}` : 'the other side';
-  return {
-    why:
-      a.fair === null
-        ? 'No book we checked still has our number.'
-        : `We estimate ${a.fair} wins in 100 from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}. It needs ${a.needed}.`,
-    out: a.together
-      ? 'Check the news. Several books moved at once. We can’t tell why.'
-      : 'Check the news first. We don’t know why it moved.',
-    in: `Ride it out or add ${side}. It cuts a loss, but a win too.${
-      a.otherSide?.bothLose ? ` ${a.otherSide.bothLose}.` : ''
-    }`,
-  };
-}
-function words(a: PickAlertView): Words {
-  if (isWarning(a)) return warningWords(a);
-  if (a.alert === 'moved') {
-    const set = (text: string): string => text.replace(/'/gu, '’');
-    return { why: set(a.words.why), out: set(a.words.out), in: set(a.words.in) };
-  }
-  const needs = a.late
-    ? 'Too late for our side now. This needs the posted bet.'
-    : 'This works only if you have the posted bet.';
-  if (a.alert === 'both')
-    return {
-      why: `We estimate both win ${a.chance} times in 100, from past NBA results.`,
-      out: needs,
-      in: `Otherwise one wins, one loses: ${a.otherwise} if both would pay back the same.`,
-    };
-  const put = `$${Number.isInteger(a.against) ? a.against : a.against.toFixed(2)}`;
-  return {
-    why: a.push
+/** The small line under the numbers: what they mean, and where an estimate comes from. */
+function reason(a: PickAlertView): string {
+  if (hasWords(a)) return a.words.why;
+  if (a.alert === 'both') return `We estimate both win ${a.chance} times in 100, from past NBA results.`;
+  if (a.alert === 'covered')
+    return a.push
       ? 'An exact push returns both bets.'
-      : `$100 and ${put} in, at least $${Math.floor(100 + a.against + a.ahead)} back, whoever wins.`,
-    out: needs,
-    in: `If ${oddsLabel(a.other.odds)} is still there, ${put} per $100 ends at least $${a.ahead} up.`,
-  };
+      : `$100 and ${dollars(a.against)} in, at least $${Math.floor(100 + a.against + a.ahead)} back, whoever wins.`;
+  if (a.alert === 'turned')
+    return a.fair === null
+      ? 'No book we checked still has our number.'
+      : `Posted bet: we estimate ${a.fair} in 100 from ${a.pastResults ? 'odds, past results' : 'the books’ odds'}. Needs ${a.needed}.`;
+  if (a.limit) return `The capper’s limit was ${a.limit}.`;
+  if (a.costs === null) return 'Every book we checked has a harder number.';
+  if (a.breakEven) return `It now needs ${a.breakEven} wins in 100 to break even, up from ${a.needed}.`;
+  return `We estimate it costs ${a.costs} wins in 100 now, from ${a.pastResults ? 'odds and past results' : 'the books’ odds'}.`;
 }
+/** The one plain line at the bottom. It must be true every time it is shown. */
+function plainLine(p: OfficialPickView, a: PickAlertView): string {
+  if (isWarning(a))
+    return a.alert === 'late'
+      ? 'Haven’t bet it? Skip it. No book we checked still has the posted bet.'
+      : 'The market moved away from our side. Check the news before you bet.';
+  if (hasWords(a)) return a.words.out;
+  const named = other(p, a.other);
+  const side = named.startsWith('Other side')
+    ? named.replace('Other side', 'the other side')
+    : p.market === 'moneyline' || p.market === 'spread'
+      ? `the ${named}`
+      : named;
+  if (a.alert === 'both') return `Got the posted bet? Adding ${side} wins both if it lands ${landing(a.wins)}.`;
+  return `Got the posted bet? ${dollars(a.against)} on ${side} for each $100 ends at least $${a.ahead} up${a.push ? ', unless it pushes' : ''}.`;
+}
+const dollars = (amount: number): string => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+const landing = ([first, last]: readonly [number, number]): string =>
+  first === last ? `on ${first}` : `${first} to ${last}`;
 /** Two lines of about the same length, or null when the text needs more. */
 function twoLines(text: string, size: number, width: number): string[] | null {
   const parts = text.split(' ');
@@ -337,7 +315,7 @@ export function pickAlertCard(
   const p = a.pick,
     d = new Drawing(),
     tone = TONES[a.alert],
-    warning = isWarning(a) || a.alert === 'moved';
+    warning = isWarning(a) || hasWords(a);
   const hero = p.market === 'game-total' ? undefined : p.team,
     pair = !hero && p.away && p.home ? [p.away, p.home] : null,
     shown = p.market === 'player-prop' && hero ? photo : null,
@@ -390,10 +368,17 @@ export function pickAlertCard(
     d.boxes.push({ id: 'league', x: 1096, y: 26, width: 50, height: 50 });
     b += picture(mark.dataUri, 1096, 26, 50);
   }
-  const eyebrow = d.text('eyebrow', 76, 124, 'PICK UPDATE', {
-    size: 30,
+  const by = `PICK BY ${p.capper}`.toUpperCase();
+  const fits = (size: number, tracking: number): boolean =>
+    measure(by, size, 'BarlowCondensed-SemiBold', tracking * size) <= 420;
+  let bySize = 30;
+  const spacing = fits(bySize, 0.14) ? 0.14 : 0.02;
+  while (bySize > 22 && !fits(bySize, spacing)) bySize--;
+  if (!fits(bySize, spacing)) return null;
+  const eyebrow = d.text('eyebrow', 76, 124, by, {
+    size: bySize,
     weight: 600,
-    tracking: 0.14,
+    tracking: spacing,
     fill: tone,
   });
   b +=
@@ -426,7 +411,7 @@ export function pickAlertCard(
       'plus',
       tone,
     );
-  else if (isWarning(a) || a.alert === 'moved') {
+  else if (isWarning(a) || hasWords(a)) {
     // The line is the big number, unless only the price moved.
     const line = (value: number): string =>
       p.market === 'spread' ? (value === 0 ? 'PK' : oddsLabel(value)) : `${value}`;
@@ -436,7 +421,7 @@ export function pickAlertCard(
         ? `NOW, ONLY AT ${a.now.book.toUpperCase()}`
         : a.alert === 'moved'
           ? `CLOSEST OF ${a.books} BOOKS NOW`
-        : a.alert === 'late'
+        : a.alert === 'late' || a.alert === 'steam'
           ? `BEST OF ${a.books} BOOKS NOW`
           : `EASIER AT ${a.books === 2 ? 'BOTH' : `ALL ${a.books}`} BOOKS NOW`;
     b += numbers(
@@ -458,35 +443,26 @@ export function pickAlertCard(
       tone,
     );
   }
-  const said = words(a);
+  const curly = (text: string): string => text.replace(/'/gu, '’');
   b +=
-    d.text('why', 56, 499, said.why, { size: 36, width: 690, floor: 28, weight: 600 })
+    d.text('why', 56, 499, curly(reason(a)), { size: 36, width: 690, floor: 28, weight: 600 })
       .svg +
-    '<rect x="0" y="520" width="1200" height="155" fill="#000" fill-opacity=".78"/>' +
-    `<rect x="0" y="520" width="1200" height="3" fill="${tone}"/><rect x="590" y="546" width="1" height="104" fill="#3A3C42"/>`;
-  for (const [id, x, label, text] of [
-    ['out', 56, 'HAVEN’T BET IT?', said.out],
-    ['in', 624, 'ALREADY BET IT?', said.in],
-  ] as const) {
-    b += d.text(`${id}-label`, x, 560, label, {
-      size: 28,
-      weight: 600,
-      tracking: 0.04,
-      fill: tone,
-    }).svg;
-    let size = 40,
-      lines = twoLines(text, size, 512);
-    while (!lines && size > 32) lines = twoLines(text, --size, 512);
-    if (!lines) return null;
-    lines.forEach((value, i) => {
-      b += d.text(`${id}-${i}`, x, 604 + i * 43, value, { size, weight: 600 }).svg;
-    });
-  }
+    `<rect x="0" y="520" width="1200" height="${HEIGHT - 520}" fill="#000" fill-opacity=".78"/>` +
+    `<rect x="0" y="520" width="1200" height="3" fill="${tone}"/>`;
+  const line = curly(plainLine(p, a));
+  const lineFits = (size: number): boolean => measure(line, size, 'BarlowCondensed-SemiBold') <= 1088;
+  let size = 46;
+  while (size > 38 && !lineFits(size)) size--;
+  const lines = lineFits(size) ? [line] : twoLines(line, (size = 36), 1088);
+  if (!lines) return null;
+  lines.forEach((value, i) => {
+    b += d.text(`line-${i}`, 56, (lines.length === 1 ? 588 : 565) + i * 42, value, { size, weight: 600 }).svg;
+  });
   if (d.cut) return null;
   return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${defs}</defs><rect width="1200" height="675" fill="${BLACK}"/>${b}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${HEIGHT}" viewBox="0 0 1200 ${HEIGHT}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs>${defs}</defs><rect width="1200" height="675" fill="${BLACK}"/>${b}<rect width="1200" height="5" fill="${GOLD}"/></svg>`,
     width: 1200,
-    height: 675,
+    height: HEIGHT,
     altText: a.altText,
     rightsPolicy: context.rightsPolicy,
     assets: [],

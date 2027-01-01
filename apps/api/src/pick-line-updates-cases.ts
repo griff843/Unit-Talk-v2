@@ -177,6 +177,35 @@ test('no reason is given when the readings are too far apart to show books movin
   assert.match(g.saved.get(`${id}:line:worse`)!.text, /Check the news first\. We don't know why it moved\./);
 });
 
+test('books that moved together are said once, after a second price, and only when switched on and nothing stronger fits', async () => {
+  const play = async (steam: boolean, moves: [number, string, string[]?][], behind = 13.5) => {
+    const g = await game();
+    const id = g.pick(null, { market: 'player_points_ou', selection: 'Jalen Brunson Over 13.5', line: 13.5, participant_id: g.brunson.id }, true, { player: 'Jalen Brunson' });
+    const memory = newPickLineMemory();
+    const saved: number[] = [];
+    for (const [line, minute, books = ['pinnacle', 'draftkings', 'fanduel']] of moves) {
+      const at = `2026-12-17T22:${minute}:00.000Z`;
+      await g.offers('points-all-game-ou', 13.5, -110, -110, 'JALEN BRUNSON', at, 'sgo', ['pinnacle', 'draftkings', 'fanduel'].filter((book) => !books.includes(book)));
+      await g.offers('points-all-game-ou', line, -110, -110, 'JALEN BRUNSON', at, 'sgo', books);
+      await g.offers('points-all-game-ou', behind, -110, -110, 'JALEN BRUNSON', at, 'sgo', ['bovada']);
+      saved.push((await runPickLineUpdates(g.repositories, { now: new Date(Date.parse(at) + 10_000), memory, steam, confirmAfterMs: 90_000 })).saved);
+    }
+    return { id, saved, updates: [...g.saved].map(([key, value]) => ({ key, ...value })) };
+  };
+  const moves: [number, string, string[]?][] = [[13.5, '30'], [15.5, '31', ['pinnacle']], [15.5, '32', ['pinnacle', 'draftkings']], [15.5, '33'], [15.5, '34'], [15.5, '35'], [15.5, '36']];
+  const on = await play(true, moves);
+  assert.deepEqual(on.saved, [0, 0, 0, 0, 0, 1, 0], 'one book a minute still counts as together');
+  assert.deepEqual(on.updates.map((update) => update.key), [`${on.id}:line:steam-with`]);
+  assert.match(on.updates[0]!.text, /^Posted: Over 13\.5 at -110\. Best of 4 books now: Over 13\.5 at -110 \(Bovada\)\.\n3 books moved towards our side/);
+  const details = on.updates[0]!.details as { alert: string; pickId: string; steam: { moved: string[]; direction: string } };
+  assert.deepEqual([details.alert, details.pickId, details.steam.direction, details.steam.moved.length], ['steam', on.id, 'with', 3]);
+  assert.deepEqual((await play(false, moves)).updates, [], 'off');
+  assert.deepEqual((await play(true, [[13.5, '30'], [14.5, '32'], [13.5, '34'], [13.5, '36']])).updates, [], 'it came back');
+  const late = await play(true, [[13.5, '30'], [16.5, '32'], [16.5, '34']], 16.5);
+  assert.deepEqual(late.updates.map((update) => update.key), [`${late.id}:line:better`], 'one move, one update');
+  assert.match(late.updates[0]!.text, /Several books moved together/);
+});
+
 test('a hedge is silent unless switched on, and takes the line update\'s place only once members are shown hedges', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'player_points_ou', selection: 'Jalen Brunson Over 13.5', line: 13.5, participant_id: g.brunson.id }, true, { player: 'Jalen Brunson' });

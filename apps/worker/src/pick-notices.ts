@@ -4,8 +4,9 @@
  * It runs beside the pick delivery loop and never touches the outbox. Its own failures are
  * logged and never stop pick delivery.
  */
-import { renderPickNotice } from '@unit-talk/domain';
-import type { ClaimedPickNotice, PickNoticeOutcome, PickNoticeRepository } from '@unit-talk/db';
+import { knownText, renderPickNotice, type OriginalPost } from '@unit-talk/domain';
+import type { ClaimedPickNotice, PickNoticeOutcome, PickNoticeRepository, RepositoryBundle } from '@unit-talk/db';
+import { alertPickId } from './alert-card.js';
 
 /** A request ends well before its lease, so a hung send cannot arrive after a correction. */
 export const PICK_NOTICE_REQUEST_TIMEOUT_MS = 25_000;
@@ -19,6 +20,8 @@ export interface PickNoticeSenderOptions {
   fetchImpl?: typeof fetch | undefined;
   apiBaseUrl?: string | undefined;
   requestTimeoutMs?: number | undefined;
+  /** Whose pick it is and where it was posted, so an update makes sense in any channel. Never throws. */
+  findPost?: ((pickId: string) => Promise<OriginalPost | null>) | undefined;
   /** The picture for a line or hedge update, or null to post its words. Never throws. */
   drawUpdate?: ((noticeId: number, body: Record<string, unknown>) => Promise<NoticePicture | null>) | undefined;
 }
@@ -44,6 +47,42 @@ export function pickNoticesEnabled(
   );
 }
 
+const SNOWFLAKE = /^\d{17,20}$/u;
+const FIND_POST_TIMEOUT_MS = 5_000;
+
+/** Reads the pick's own sent post and its receipt. Without a receipt the capper is still named. */
+export function createPostFinder(
+  repositories: Pick<RepositoryBundle, 'outbox' | 'receipts'>,
+  timeoutMs = FIND_POST_TIMEOUT_MS,
+): (pickId: string) => Promise<OriginalPost | null> {
+  const find = async (pickId: string): Promise<OriginalPost | null> => {
+    const sent = (await repositories.outbox.listByPickId(pickId)).find(
+      (row) => row.status === 'sent' && row.target === 'discord:official-picks',
+    );
+    const payload = sent?.payload as { metadata?: { capper?: unknown } | null } | null | undefined;
+    const capper = knownText(payload?.metadata?.capper);
+    if (!sent || !capper) return null;
+    const receipt = await repositories.receipts.findLatestByOutboxId(sent.id, 'discord.message').catch(() => null);
+    const guild = (receipt?.payload as { guildId?: unknown } | null | undefined)?.guildId;
+    const ids = [guild, receipt?.channel, receipt?.external_id];
+    return {
+      capper,
+      url: ids.every((id) => typeof id === 'string' && SNOWFLAKE.test(id)) ? `https://discord.com/channels/${ids.join('/')}` : null,
+    };
+  };
+  return async (pickId) => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
+    try {
+      return await Promise.race([find(pickId), late]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /** Sends what is waiting and allowed. Stops at the first sign that Discord is refusing work. */
 export async function sendPickNotices(options: PickNoticeSenderOptions): Promise<PickNoticePass> {
   const pass: PickNoticePass = { sent: 0, refused: 0, retry: 0, unresolved: 0 };
@@ -51,7 +90,9 @@ export async function sendPickNotices(options: PickNoticeSenderOptions): Promise
     const notice = await options.notices.claim(options.workerId, PICK_NOTICE_LEASE_SECONDS);
     if (!notice) break;
     const picture = notice.kind === 'line' && options.drawUpdate ? await options.drawUpdate(notice.id, notice.body) : null;
-    const outcome = await postNotice(notice, options, picture);
+    const pickId = notice.kind === 'line' || notice.kind === 'availability' ? alertPickId(notice.body) : null;
+    const post = pickId && options.findPost ? await options.findPost(pickId) : null;
+    const outcome = await postNotice(notice, options, picture, post);
     await options.notices.finish(notice, options.workerId, outcome);
     pass[outcome.outcome] += 1;
     if (outcome.outcome === 'retry' || outcome.outcome === 'unresolved') break;
@@ -66,9 +107,10 @@ async function postNotice(
   notice: ClaimedPickNotice,
   options: PickNoticeSenderOptions,
   picture: NoticePicture | null,
+  post: OriginalPost | null,
   reopened = false,
 ): Promise<PickNoticeOutcome> {
-  const rendering = renderPickNotice(notice.kind, notice.body);
+  const rendering = renderPickNotice(notice.kind, notice.body, post);
   if (!rendering.ok) return { outcome: 'refused', reason: rendering.reason };
 
   let response: Response;
@@ -83,7 +125,7 @@ async function postNotice(
       options,
       'POST',
       `/channels/${notice.channelId}/messages`,
-      picture ? withPicture(message, rendering.embed.title, picture) : { ...message, embeds: [rendering.embed] },
+      picture ? withPicture(message, rendering.embed.title, picture, post) : { ...message, embeds: [rendering.embed] },
     );
   } catch (error) {
     // The request may have reached Discord before it failed.
@@ -95,9 +137,9 @@ async function postNotice(
   }
   if (response.status >= 400 && response.status < 500) {
     const text = await readText(response);
-    if (!reopened && isThreadClosed(text)) return (await reopenThread(notice, options)) ?? postNotice(notice, options, picture, true);
+    if (!reopened && isThreadClosed(text)) return (await reopenThread(notice, options)) ?? postNotice(notice, options, picture, post, true);
     // Nothing was posted. Discord may have refused only the picture, so the words go out instead.
-    if (picture && response.status !== 401 && response.status !== 404) return postNotice(notice, options, null, reopened);
+    if (picture && response.status !== 401 && response.status !== 404) return postNotice(notice, options, null, post, reopened);
     return { outcome: 'refused', reason: `HTTP ${response.status}: ${text}` };
   }
   if (!response.ok) return { outcome: 'unresolved', reason: `HTTP ${response.status}` };
@@ -132,13 +174,15 @@ async function reopenThread(
 }
 
 /** The title above the picture is what a phone notification shows. */
-function withPicture(message: object, title: string, picture: NoticePicture): FormData {
+function withPicture(message: object, title: string, picture: NoticePicture, post: OriginalPost | null): FormData {
   const filename = 'pick-update.png';
-  const [what, ...about] = title.replace(/([\\*_~`|])/gu, '\\$1').split(' · ');
+  const plain = (value: string): string => value.replace(/([\\*_~`|[\]])/gu, '\\$1');
+  const [what, ...about] = plain(title).split(' · ');
+  const source = post ? `\nPick by ${plain(post.capper)}${post.url ? ` · [See the original pick](${post.url})` : ''}` : '';
   const form = new FormData();
   form.append('payload_json', JSON.stringify({
     ...message,
-    content: [`**${what}**`, ...about].join(' · '),
+    content: [`**${what}**`, ...about].join(' · ') + source,
     attachments: [{ id: 0, filename, description: picture.altText.slice(0, 1024) }],
   }));
   form.append('files[0]', new Blob([new Uint8Array(picture.png)], { type: 'image/png' }), filename);

@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { CurrentGameOffer, RepositoryBundle } from '@unit-talk/db';
-import { findSteam, LINE_UPDATE_BOOKS, STEAM_WINDOW_MS, type CurrentBookOffer, type Steam, type SteamMarket } from '@unit-talk/domain';
+import { firstSteam, LINE_UPDATE_BOOKS, STEAM_WINDOW_MS, type CurrentBookOffer, type Steam, type SteamMarket } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
 
 /** Most moves come in the last two hours. Further out, books move one at a time. */
@@ -23,7 +23,7 @@ type Repositories = Pick<
 
 interface Reading { at: string; bets: Map<string, CurrentBookOffer[]> }
 /** Steam seen once, waiting for a later price that still shows it. */
-interface Pending { at: string; from: Reading; open: Steam['open'] }
+interface Pending { at: string; from: { at: string; offers: CurrentBookOffer[] }; open: Steam['open'] }
 
 export interface MarketSteamMemory {
   /** Each game's readings of the last 21 minutes, oldest first. */
@@ -34,7 +34,7 @@ export const newMarketSteamMemory = (): MarketSteamMemory => ({ readings: new Ma
 
 export interface MarketSteamResult { games: number; seen: number; saved: number }
 
-interface Found { bet: string; market: SteamMarket; player: string | null; steam: Steam; pending: Pending; before: CurrentBookOffer[] }
+interface Found { bet: string; market: SteamMarket; player: string | null; steam: Steam; pending: Pending }
 
 export async function runMarketSteamCount(
   repositories: Repositories,
@@ -76,22 +76,24 @@ export async function runMarketSteamCount(
     if (!at || at <= (earlier.at(-1)?.at ?? '')) continue;
     const reading: Reading = { at, bets: groupBets(offers) };
     memory.readings.set(game, [...earlier, reading]);
-    const first = earlier[0];
-    if (!first) continue;
+    if (earlier.length === 0) continue;
     for (const [bet, current] of reading.bets) {
       const [key, player] = bet.split('|') as [string, string];
       const market = steamMarket(games.get(game)!.sport, key, player);
       if (!market) continue;
       const id = `${game}|${bet}`;
       const waiting = memory.pending.get(id);
-      const from = waiting?.from ?? first;
-      const before = from.bets.get(bet);
-      const steam = before ? findSteam(market, { offers: before, at: new Date(from.at) }, { offers: current, at: now }) : null;
-      if (!steam) { memory.pending.delete(id); continue; }
+      const older = waiting ? [waiting.from] : earlier.flatMap((seen) => {
+        const was = seen.bets.get(bet);
+        return was ? [{ at: seen.at, offers: was }] : [];
+      }).reverse();
+      const found = firstSteam(market, older, { offers: current, at: now });
+      if (!found) { memory.pending.delete(id); continue; }
+      const { steam, from } = found;
       const pending = waiting ?? { at, from, open: steam.open };
       if (!waiting) { memory.pending.set(id, pending); result.seen += 1; continue; }
       memory.pending.delete(id);
-      confirmed.push({ game, bet, market, player: player || null, steam, pending, before: before! });
+      confirmed.push({ game, bet, market, player: player || null, steam, pending });
     }
   }
   if (confirmed.length === 0) return result;
@@ -115,7 +117,7 @@ export async function runMarketSteamCount(
       return row.line ?? (best.steam.side === 'over' ? row.overOdds! : row.underOdds!);
     };
     const [oldLine, newLine] = [
-      numberOf(best.before),
+      numberOf(best.pending.from.offers),
       numberOf(memory.readings.get(best.game)!.at(-1)!.bets.get(best.bet)!),
     ];
     const change = Math.round((newLine - oldLine) * 1e4) / 1e4;
@@ -134,7 +136,7 @@ export async function runMarketSteamCount(
         open: best.steam.open, openWhenFirstSeen: best.pending.open, firstSeenAt: best.pending.at,
         startsAt: new Date(games.get(best.game)!.startsAt).toISOString(),
         sameMove: found.length, onPick: found.some((one) => picked.has(`${one.game}|${one.bet}`)),
-        before: best.before, after: memory.readings.get(best.game)!.at(-1)!.bets.get(best.bet),
+        before: best.pending.from.offers, after: memory.readings.get(best.game)!.at(-1)!.bets.get(best.bet),
       },
     });
     if (saved) result.saved += 1;

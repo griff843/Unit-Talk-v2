@@ -211,6 +211,20 @@ counts as closed:
 A saved line, hedge or player update expires after 15 minutes and is never sent late. Apply migration
 `20270101200000` before turning line or hedge updates on: without it, `pick-updates` alone opens both.
 
+Line, hedge and player updates post in one channel, `pick_notice_settings.updates_channel_id`, which
+starts as alerts-feed (migration `20270102150000`). Results and corrections stay where the pick was
+posted. Closing a switch stops the next update at once. Only a message already on its way to Discord
+can still appear. Reopening it within 15 minutes sends what was still waiting.
+
+### Several books moved together (steam)
+
+`UNIT_TALK_PICK_STEAM_UPDATES_ENABLED` also saves an update when three or more books moved a pick's bet
+together and no other line update fits. It needs line updates on, uses the same `line-updates` switch
+and posts in the same channel. `UNIT_TALK_MARKET_STEAM_COUNT_ENABLED` counts the same thing on every
+NBA, college basketball, NFL, college football and NHL bet in the three hours before a game. It only
+saves rows in `alert_detections` (`metadata.kind` is `market-steam`). Nothing posts them. Both are off
+unless exactly `true`, and the Deploy workflow does not pass either one on yet.
+
 ## Faster price checks for games with an open pick
 
 `UNIT_TALK_OPEN_PICK_CHECK_MS` (60000 to 300000, empty is off) makes the collector read the prices of

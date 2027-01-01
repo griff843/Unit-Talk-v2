@@ -1,4 +1,5 @@
 import './pick-line-updates-cases.js';
+import './market-steam-cases.js';
 import './pick-availability-updates-cases.js';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

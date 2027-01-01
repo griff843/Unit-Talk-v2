@@ -6,7 +6,7 @@
 import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, findSteam, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, pickSteam, pickSteamText, readGoodDownTo, showQuote, STEAM_WINDOW_MS,
+  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, firstSteam, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, pickSteam, pickSteamText, readGoodDownTo, showQuote, STEAM_WINDOW_MS,
   type BookQuote, type CurrentBookOffer,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
@@ -91,6 +91,8 @@ export async function runPickLineUpdates(
         // What each book offered on both sides when this was decided. It can't be rebuilt later.
         const numbers = {
           pickId: pick.id,
+          // The sending step drops the update once this game has started.
+          eventId: feed.providerEventId,
           position: feed.position, quotes,
           otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
         };
@@ -100,8 +102,8 @@ export async function runPickLineUpdates(
         const earlier = (options.memory?.prices.get(pick.id) ?? [])
           .filter((seen) => Date.parse(newest) - Date.parse(seen.at) <= STEAM_WINDOW_MS);
         next.prices.set(pick.id, newest && newest > (earlier.at(-1)?.at ?? '') ? [...earlier, reading] : earlier);
-        /** The oldest price the newest one is compared with. */
-        const first = earlier.find((seen) => seen.at < newest);
+        // Compared with each of them, newest first: a number that left and came back would hide the move otherwise.
+        const older = earlier.filter((seen) => seen.at < newest).reverse();
         const limit = readGoodDownTo(feed.position, pick.metadata);
         const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
         const playable = evaluatePickPlayable(feed.position, offers, now, market);
@@ -131,12 +133,10 @@ export async function runPickLineUpdates(
         if (!state) {
           const steamKey = `${pick.id}:line:steam`;
           const pending = options.steam ? options.memory?.steam.get(steamKey) : undefined;
-          const from = pending?.from ?? first;
-          const steam = options.steam && from
-            ? findSteam({ ...market, marketType: feed.position.marketType }, { offers: from.offers, at: new Date(from.at) }, { offers, at: now }) : null;
-          const said = steam && pickSteam(feed.position, steam, quotes, market, goodDownTo?.state === 'within' ? goodDownTo : undefined);
+          const found = options.steam ? firstSteam({ ...market, marketType: feed.position.marketType }, pending ? [pending.from] : older, { offers, at: now }) : null;
+          const said = found && pickSteam(feed.position, found.steam, quotes, market, goodDownTo?.state === 'within' ? goodDownTo : undefined);
           if (said) {
-            const seen = pending ?? { at: newest, from: from! };
+            const seen = pending ?? { at: newest, from: found.from };
             // The move must still be there at a later price, like every other line update.
             if (!(newest > seen.at && Date.parse(newest) - Date.parse(seen.at) >= (options.confirmAfterMs ?? 0))) {
               next.steam.set(steamKey, seen);
@@ -144,7 +144,7 @@ export async function runPickLineUpdates(
             }
             if (await pickNotices.recordUpdate({
               key: `${steamKey}-${said.direction}`, kind: 'line', pickId: pick.id, ...pickSteamText(pick.selection, said), expiresAt,
-              details: { alert: 'steam', ...numbers, steam: { ...said, size: steam!.size } },
+              details: { alert: 'steam', ...numbers, steam: { ...said, size: found.steam.size } },
             })) {
               result.saved += 1;
               continue;
@@ -163,8 +163,8 @@ export async function runPickLineUpdates(
         const key = `${pick.id}:line:${ending}`;
         const waiting = options.memory?.waiting.get(key) ?? {
           at: newest,
-          together: first !== undefined
-            && booksMovedTogether(feed.position, first.quotes, quotes, state === 'turned' ? 'turned' : 'late', market),
+          together: older.some((seen) =>
+            booksMovedTogether(feed.position, seen.quotes, quotes, state === 'turned' ? 'turned' : 'late', market)),
         };
         next.waiting.set(key, waiting);
         // The same price read twice is still one reading.

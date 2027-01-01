@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { OutboxRecord, PickNoticeOutcome } from '@unit-talk/db';
 import {
-  currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, showQuote,
+  currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, findSteam, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, pickSteam, pickSteamText, showQuote,
   type CurrentBookOffer, type PublishedPickPosition,
 } from '@unit-talk/domain';
 import { DECEMBER_16, LAYOUT_SAMPLES, queuedSample } from '@unit-talk/presentation-cards';
 import { createCardDrawers } from './pick-card.js';
-import { sendPickNotices } from './pick-notices.js';
+import { createPostFinder, sendPickNotices } from './pick-notices.js';
 
 type Json = Record<string, unknown>;
 const PICK = '11111111-1111-4111-8111-111111111111';
@@ -52,6 +52,19 @@ function saved(position: PublishedPickPosition, offers: CurrentBookOffer[], kind
   return body(pickPlayableText('The pick', playable), { alert: playable.state, playable, together: false });
 }
 
+/** Three of four books moved together and one did not. */
+function steamed(position: PublishedPickPosition, before: number | null, after: number | null, odds: [number, number]): Json {
+  const all = (line: number | null, over?: number, under?: number) => ['draftkings', 'fanduel', 'fanatics'].map((book) => offer(book, line, over, under));
+  const behind = offer('bovada', before, position.odds, position.marketType === 'moneyline' ? 165 : -110);
+  const first = [...all(before, position.odds, position.marketType === 'moneyline' ? 165 : -110), behind], offers = [...all(after, ...odds), behind];
+  const market = position.marketType === 'moneyline' ? { ...points, providerMarketKey: 'points-all-game-ml' } : points;
+  const steam = findSteam({ ...market, marketType: position.marketType }, { offers: first, at: now }, { offers, at: now });
+  assert.ok(steam);
+  const quotes = currentQuotes(position, offers, now), said = pickSteam(position, steam, quotes, market)!;
+  return JSON.parse(JSON.stringify({ ...pickSteamText('The pick', said), details: { pickId: PICK, position, quotes, alert: 'steam', steam: { ...said, size: steam.size } } },
+    (_, value: unknown) => value ?? undefined)) as Json;
+}
+
 async function rig(pick: 'tatum' | 'mavericks', rows: Partial<OutboxRecord>[] = [{}]) {
   const sample = [...DECEMBER_16, ...LAYOUT_SAMPLES].find((entry) => entry.id === (pick === 'tatum' ? 'prop-no-photo' : 'mavericks-ml'))!;
   const logs: Json[] = [];
@@ -80,6 +93,8 @@ test('update cards: every kind of saved update becomes a picture that says the s
     ['tatum', saved(tatum, two(29.5, -120, -102), 'limit'), /^Too late to bet/],
     ['tatum', saved(tatum, two(29.5, 105, -130), 'move'), /^Line moved/],
     ['tatum', saved(tatum, two(31.5), 'hedge'), /^Both can win/],
+    ['tatum', steamed(tatum, 27.5, 28.5, [-115, -110]), /^Several books moved/],
+    ['mavericks', steamed(mavericks, null, null, [-230, 195]), /^Several books moved/],
     ['mavericks', saved(mavericks, two(null, -230, 190), 'line'), /^Too late to bet/],
     ['mavericks', saved(mavericks, two(null, -260, 220), 'hedge'), /^Both sides covered/],
   ];
@@ -88,7 +103,7 @@ test('update cards: every kind of saved update becomes a picture that says the s
     const picture = await drawers.update(1, body);
     assert.ok(isPng(picture), `${String(body['title'])} ${JSON.stringify(logs)}`);
     assert.match(picture!.altText, title);
-    assert.ok(picture!.altText.includes('Posted: ') && !picture!.altText.includes('\n'));
+    assert.ok(picture!.altText.includes('Posted: ') && / Pick by [^.]+\.$/u.test(picture!.altText) && !picture!.altText.includes('\n'));
   }
 });
 
@@ -137,11 +152,13 @@ test('update cards: a turn that never comes leaves a pick as text within its own
 });
 
 const picture = { png: Buffer.from('made-up image'), altText: 'Too late to bet · A_B. Posted.' };
-async function send(answers: (() => Response | Promise<Response>)[], kind = 'line') {
+const LINK = 'https://discord.com/channels/100000000000000009/100000000000000002/100000000000000003';
+async function send(answers: (() => Response | Promise<Response>)[], kind = 'line', post: { capper: string; url: string | null } | null = null) {
   const outcomes: PickNoticeOutcome[] = [], bodies: unknown[] = [], drawn: number[] = [];
-  const waiting = [{ id: 7, channelId: '100000000000000001', kind, body: { title: 'Too late to bet · A_B', text: 'Posted.' }, attempt: 1 }];
+  const waiting = [{ id: 7, channelId: '100000000000000001', kind, body: { title: 'Too late to bet · A_B', text: 'Posted.', details: { pickId: PICK } }, attempt: 1 }];
   await sendPickNotices({
     workerId: 'w', botToken: 't',
+    findPost: async (id) => (assert.equal(id, PICK), post),
     drawUpdate: async (id) => (drawn.push(id), picture),
     notices: {
       ownsSettlement: async () => false, recordUpdate: async () => false,
@@ -184,4 +201,29 @@ test('update cards: a refused picture is posted once as words, and an uncertain 
 test('update cards: player updates stay words', async () => {
   const { drawn, bodies } = await send([() => Response.json({ id: 'm1' })], 'availability');
   assert.deepEqual([drawn.length, typeof bodies[0]], [0, 'string']);
+});
+
+test('update cards: away from the pick, the picture and the words both name the capper and link to the post', async () => {
+  const post = { capper: 'J_Doe [VIP]', url: LINK };
+  const { bodies } = await send([() => new Response('no files', { status: 400 }), () => Response.json({ id: 'm1' })], 'line', post);
+  const content = (JSON.parse(String((bodies[0] as FormData).get('payload_json'))) as Json)['content'];
+  assert.equal(content, `**Too late to bet** · A\\_B\nPick by J\\_Doe \\[VIP\\] · [See the original pick](${LINK})`);
+  const fields = (JSON.parse(String(bodies[1])) as { embeds: { fields: { name: string; value: string }[] }[] }).embeds[0]!.fields;
+  assert.deepEqual(fields.map(({ name, value }) => [name, value]), [['Pick by', 'J_Doe [VIP]'], ['Original pick', `[See the post](${LINK})`]]);
+  const player = await send([() => Response.json({ id: 'm1' })], 'availability', { ...post, url: null });
+  assert.ok(String(player.bodies[0]).includes('Pick by') && !String(player.bodies[0]).includes('Original pick'));
+});
+
+test('update cards: the link is the post on its receipt, and a missing part leaves only the link out', async () => {
+  const { outbox } = await rig('tatum');
+  const receipt = { channel: '100000000000000002', external_id: '100000000000000003', payload: { guildId: '100000000000000009' } };
+  const find = (rows: unknown[], read: () => Promise<unknown>, ms?: number) =>
+    createPostFinder({ outbox: { listByPickId: async () => rows }, receipts: { findLatestByOutboxId: read } } as never, ms)(PICK);
+  const capper = ((outbox.payload as Json)['metadata'] as Json)['capper'];
+  assert.deepEqual(await find([{ ...outbox, status: 'pending' }, outbox], async () => receipt), { capper, url: LINK });
+  for (const bad of [null, { ...receipt, payload: {} }, { ...receipt, external_id: null }, { ...receipt, channel: 'discord:official-picks' }])
+    assert.deepEqual(await find([outbox], async () => bad), { capper, url: null });
+  assert.deepEqual(await find([outbox], async () => { throw new Error('offline'); }), { capper, url: null });
+  assert.equal(await find([{ ...outbox, target: 'discord:best-bets' }], async () => receipt), null);
+  assert.equal(await find([outbox], () => new Promise(() => {}), 20), null);
 });

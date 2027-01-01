@@ -132,6 +132,19 @@ export function findSteam(
   };
 }
 
+/** Steam since the first of these readings that shows any. */
+export function firstSteam<T extends { offers: readonly CurrentBookOffer[]; at: string }>(
+  market: SteamMarket,
+  readings: readonly T[],
+  after: { offers: readonly CurrentBookOffer[]; at: Date },
+): { steam: Steam; from: T } | null {
+  for (const from of readings) {
+    const steam = findSteam(market, { offers: from.offers, at: new Date(from.at) }, after);
+    if (steam) return { steam, from };
+  }
+  return null;
+}
+
 /** Steam on a published pick. `with`: the books moved towards the pick's own side. */
 export interface PickSteam {
   direction: 'with' | 'against';
@@ -172,13 +185,24 @@ export function pickSteam(
   };
 }
 
-/** Facts only: who moved, which way, and the easiest number left. DRAFT words, not approved for members. */
+/** What members read, also on the card. DRAFT words, not approved for members. */
+export const steamWords = {
+  why: (moved: number, direction: PickSteam['direction']) =>
+    `${moved} books moved ${direction === 'with' ? 'towards' : 'away from'} our side within about 20 minutes.`,
+  inside: (limit: string) => `Still inside the capper's limit of ${limit}. Check the price before you bet.`,
+  out: {
+    with: "Haven't bet it? Check the price before you bet. It may be gone.",
+    against: 'The books moved away from our side. Check the news before you bet.',
+  },
+  cause: "That can mean respected money or news. We can't tell which.",
+} as const;
+export const steamAdvice = (steam: Pick<PickSteam, 'direction' | 'insideLimit'>) =>
+  steam.insideLimit ? steamWords.inside(steam.insideLimit) : steamWords.out[steam.direction];
+
 export function pickSteamText(selection: string, steam: PickSteam): { title: string; text: string } {
   return {
     title: `Several books moved · ${selection}`,
-    text: `Posted: ${steam.posted}. ${steam.moved.join(', ')} moved ${steam.direction === 'with' ? 'towards' : 'away from'} our side within about 20 minutes. `
-      + `Best of ${steam.books} ${steam.books === 1 ? 'book' : 'books'} now: ${steam.now} (${steam.book})${
-        steam.insideLimit ? `, still inside the capper's limit of ${steam.insideLimit}` : ''}.\n`
-      + "That can mean respected money or news. We can't tell which.",
+    text: `Posted: ${steam.posted}. Best of ${steam.books} ${steam.books === 1 ? 'book' : 'books'} now: ${steam.now} (${steam.book}).\n`
+      + `${steamWords.why(steam.moved.length, steam.direction)} ${steamWords.cause}\n${steamAdvice(steam)}`,
   };
 }

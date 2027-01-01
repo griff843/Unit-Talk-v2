@@ -1947,18 +1947,21 @@ export type Database = {
           changed_by: string | null
           id: boolean
           owns_results: boolean
+          updates_channel_id: string
         }
         Insert: {
           changed_at?: string
           changed_by?: string | null
           id?: boolean
           owns_results?: boolean
+          updates_channel_id?: string
         }
         Update: {
           changed_at?: string
           changed_by?: string | null
           id?: boolean
           owns_results?: boolean
+          updates_channel_id?: string
         }
         Relationships: []
       }
@@ -4255,6 +4258,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      pick_notice_game_started: { Args: { p_body: Json }; Returns: boolean }
       pick_notice_route: {
         Args: {
           p_is_result: boolean

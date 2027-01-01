@@ -9,11 +9,11 @@ import {
   bookName,
   finiteMetric,
   inHundred,
-  hedgeCostWords,
   knownText,
   lineMoveWords,
-  resultRange,
   showQuote,
+  steamAdvice,
+  steamWords,
   type BookQuote,
   type PublishedPickPosition,
 } from '@unit-talk/domain';
@@ -55,7 +55,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     (pick.side && position.side !== pick.side)
   )
     return null;
-  const altText = `${title}. ${text.replace(/\s*\n\s*/gu, ' ')}`;
+  const altText = `${title}. ${text.replace(/\s*\n\s*/gu, ' ')} Pick by ${pick.capper}.`;
 
   /** The book's price behind the words, found by the words, so the two cannot disagree. */
   const priced = (list: unknown, from: PublishedPickPosition, said: unknown, book: unknown): AlertPrice | null => {
@@ -77,18 +77,17 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     const hedge = record(details['hedge']);
     const otherSide = { ...position, side: position.side === 'over' ? ('under' as const) : ('over' as const) };
     const other = priced(details['otherQuotes'], otherSide, hedge['other'], hedge['book']);
-    const late = details['late'] === true;
     if (!other || !finiteMetric(hedge['cost'])) return null;
     if (hedge['state'] === 'covered') {
       const { against, ahead } = hedge;
       return finiteMetric(against) && against > 0 && count(ahead)
-        ? { alert: 'covered', altText, other, against, ahead, push: hedge['push'] === true, late }
+        ? { alert: 'covered', altText, other, against, ahead, push: hedge['push'] === true }
         : null;
     }
     const wins = Array.isArray(hedge['wins']) ? (hedge['wins'] as unknown[]) : [];
     const [first, last] = [wins[0], wins.at(-1)];
     if (hedge['state'] !== 'both' || !finiteMetric(first) || !finiteMetric(last) || !finiteMetric(hedge['chance'])) return null;
-    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']), otherwise: hedgeCostWords(hedge['cost']), late };
+    return { alert: 'both', altText, other, wins: [first, last], chance: inHundred(hedge['chance']) };
   }
 
   if (details['alert'] === 'past-limit') {
@@ -96,7 +95,7 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       now = priced(details['quotes'], position, status['best'], status['book']),
       limit = knownText(status['limit']);
     return now && limit && count(status['books'])
-      ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0, together: false }
+      ? { alert: 'late', altText, now, books: status['books'], costs: null, limit, fair: null, needed: 0 }
       : null;
   }
 
@@ -106,16 +105,22 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
       limit = knownText(move['insideLimit']),
       now = priced(details['quotes'], position, move['now'], move['book']);
     if (!now || !count(books) || !finiteMetric(by) || (direction !== 'harder' && direction !== 'easier')) return null;
-    const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction], in: lineMoveWords.in[direction] };
+    const words = { why: lineMoveWords.why(by), out: limit ? lineMoveWords.inside(limit) : lineMoveWords.out[direction] };
     return { alert: 'moved', altText, now, books, words };
+  }
+
+  if (details['alert'] === 'steam') {
+    const steam = record(details['steam']),
+      { direction, books, moved } = steam,
+      insideLimit = knownText(steam['insideLimit']),
+      now = priced(details['quotes'], position, steam['now'], steam['book']);
+    if (!now || !count(books) || !Array.isArray(moved) || moved.length === 0 || (direction !== 'with' && direction !== 'against')) return null;
+    return { alert: 'steam', altText, now, books, words: { why: steamWords.why(moved.length, direction), out: steamAdvice({ direction, ...(insideLimit ? { insideLimit } : {}) }) } };
   }
 
   const playable = record(details['playable']),
     state = details['alert'],
-    { change, fair, needed, books, breakEven } = playable,
-    against = record(playable['otherSide']),
-    lost = against['bothLose'],
-    side = knownText(against['side']) ?? null;
+    { change, fair, needed, books, breakEven } = playable;
   const now = priced(details['quotes'], position, playable['now'], playable['book']);
   if ((state !== 'late' && state !== 'turned') || playable['state'] !== state || !now || !count(books) || !finiteMetric(needed)) return null;
   return {
@@ -128,11 +133,5 @@ export function readAlert(body: Json, pick: OfficialPickView): AlertBody | null 
     needed: inHundred(needed),
     breakEven: finiteMetric(breakEven) ? inHundred(breakEven) : null,
     pastResults: playable['pastResults'] === true,
-    together: details['together'] === true,
-    otherSide: {
-      side,
-      bothLose: against['draw'] === true ? 'A draw can lose both' : !Array.isArray(lost) || !finiteMetric(lost[0]) || !finiteMetric(lost[1]) ? null
-        : side ? `${resultRange([lost[0], lost[1]])} loses both` : 'Both can lose',
-    },
   };
 }

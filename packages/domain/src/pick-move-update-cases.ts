@@ -38,3 +38,13 @@ test('the line-moved text holds to the facts for every result', () => {
     assert.equal(text.includes('it is easier to beat than any'), wins(lines[0]) < wins(posted));
   }
 });
+
+test('a stat with its own size uses it, in its own sport only', () => {
+  const state = (sport: string, providerMarketKey: string, posted: number, lines: number[]) =>
+    evaluatePickMove(pick('player_prop', 'over', posted), at(...lines), now, { sport, providerMarketKey }).state;
+  assert.equal(state('NBA', 'rebounds-all-game-ou', 8.5, [9.5, 9.5]), 'moved');
+  assert.equal(state('NBA', 'points-all-game-ou', 27.5, [28.5, 28.5]), 'none');
+  assert.equal(state('NCAAB', 'rebounds-all-game-ou', 8.5, [9.5, 9.5]), 'none');
+  assert.equal(state('NFL', 'passing_yards-all-game-ou', 249.5, [240.5, 240.5]), 'none');
+  assert.equal(state('NFL', 'passing_yards-all-game-ou', 249.5, [239.5, 239.5]), 'moved');
+});
