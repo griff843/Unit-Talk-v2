@@ -70,8 +70,11 @@ export class OpenPickChecks {
   private passing = false;
   private restUntil = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
-  /** The last price saved to history for each book, by game. */
-  private readonly saved = new Map<string, Map<string, string>>();
+  /**
+   * The last price the checks saved to history for each book, by league and game. Forgotten when the
+   * league's own round starts, because that round saves prices too.
+   */
+  private readonly saved = new Map<string, Map<string, Map<string, string>>>();
   private readonly now: () => number;
 
   constructor(private readonly options: OpenPickChecksOptions, private readonly runtime: Runtime) {
@@ -95,6 +98,7 @@ export class OpenPickChecks {
    * write can't be cut off, and the league's own round must not write beside it.
    */
   async finish(league: string): Promise<boolean> {
+    this.saved.delete(league);
     if (this.running?.league !== league) return true;
     const limit = this.runtime.finishWaitMs ?? LEAGUE_TIMEOUT_MS + 10_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,6 +107,7 @@ export class OpenPickChecks {
       new Promise<boolean>((done) => { timer = setTimeout(() => done(false), limit); }),
     ]);
     clearTimeout(timer);
+    this.saved.delete(league);
     return ended;
   }
 
@@ -114,7 +119,7 @@ export class OpenPickChecks {
       const at = this.now();
       const games = (await this.options.readOpenPicks()).filter((game) => at - Date.parse(game.startsAt) < GAME_LENGTH_MS);
       const open = new Set(games.map((game) => game.providerEventId));
-      for (const id of this.saved.keys()) if (!open.has(id)) this.saved.delete(id);
+      for (const own of this.saved.values()) for (const id of own.keys()) if (!open.has(id)) own.delete(id);
 
       for (const league of this.runtime.leagues) {
         const own = games.filter((game) => catalogSportId(game.sportId) === catalogSportId(league));
@@ -176,7 +181,8 @@ export class OpenPickChecks {
     signal.throwIfAborted();
     const key = (offer: (typeof offers)[number]) => `${pickedPropKey({ ...offer, marketKey: offer.providerMarketKey })}|${offer.bookmakerKey ?? ''}`;
     const price = (offer: (typeof offers)[number]) => `${offer.line}|${offer.overOdds}|${offer.underOdds}`;
-    const changed = offers.filter((offer) => this.saved.get(offer.providerEventId)?.get(key(offer)) !== price(offer));
+    const saved = this.saved.get(league) ?? new Map<string, Map<string, string>>();
+    const changed = offers.filter((offer) => saved.get(offer.providerEventId)?.get(key(offer)) !== price(offer));
     const changedKeys = new Set(changed.map((offer) => offer.idempotencyKey));
     await withProviderDbRetry(
       () => this.runtime.providerOffers.upsertBatch(offers, { saveToHistory: (offer) => changedKeys.has(offer.idempotencyKey) }),
@@ -184,10 +190,11 @@ export class OpenPickChecks {
       { providerKey: 'sgo', sportKey: league },
     );
     for (const offer of changed) {
-      const game = this.saved.get(offer.providerEventId) ?? new Map<string, string>();
+      const game = saved.get(offer.providerEventId) ?? new Map<string, string>();
       game.set(key(offer), price(offer));
-      this.saved.set(offer.providerEventId, game);
+      saved.set(offer.providerEventId, game);
     }
+    this.saved.set(league, saved);
     this.runtime.logger?.info?.(`[open-picks] ${league}: ${games.length} game(s), ${offers.length} price(s), ${changed.length} changed`);
   }
 }

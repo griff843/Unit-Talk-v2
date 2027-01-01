@@ -220,7 +220,7 @@ hedges at the same pace. A line update still needs a second price, at least 90 s
 - One request per league, for the picked player's over/under or the three game lines only.
 - A league is skipped while its own full round runs, and a full round waits for a running check.
 - The checks stop while half of any enforced SGO limit is used, and rest 5 minutes after a failure.
-- History gets a row only when a book's line or price changed. Current prices are updated each time.
+- History gets a row only when a book's line or price changed, and once after each full round. Current prices are updated each time.
 - Only `human-capper-data` passes it on. To turn it off, clear the variable and deploy.
 
 **Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the

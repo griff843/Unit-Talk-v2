@@ -126,6 +126,13 @@ test('every check updates the current price, and history gets a row only when th
   assert.ok(history[0]! > 0);
   assert.equal(history[1], 0);
   assert.ok(history[2]! > 0 && history[3]! > 0);
+  // The league's own round may have saved another price since, so the same price is saved again.
+  await checks.finish('NFL');
+  await next();
+  assert.equal(history[4], 0);
+  await checks.finish('NBA');
+  await next();
+  assert.ok(history[5]! > 0);
 });
 
 test('nothing is asked for while the league is busy, the budget is half used, or the game is long over', async () => {
