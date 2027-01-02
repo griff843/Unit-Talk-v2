@@ -2042,18 +2042,21 @@ export type Database = {
           changed_by: string | null
           id: boolean
           owns_results: boolean
+          updates_channel_id: string
         }
         Insert: {
           changed_at?: string
           changed_by?: string | null
           id?: boolean
           owns_results?: boolean
+          updates_channel_id?: string
         }
         Update: {
           changed_at?: string
           changed_by?: string | null
           id?: boolean
           owns_results?: boolean
+          updates_channel_id?: string
         }
         Relationships: []
       }
@@ -4383,6 +4386,9 @@ export type Database = {
         }
         Returns: boolean
       }
+      pick_notice_for_members: { Args: { p_pick_id: string }; Returns: boolean }
+      pick_notice_game_started: { Args: { p_body: Json }; Returns: boolean }
+      pick_notice_outranked: { Args: { p_key: string; p_pick_id: string }; Returns: boolean }
       pick_notice_route: {
         Args: {
           p_is_result: boolean
@@ -4446,6 +4452,7 @@ export type Database = {
       }
       record_pick_notice: {
         Args: {
+          p_details?: Json
           p_expires_at: string
           p_key: string
           p_kind: string

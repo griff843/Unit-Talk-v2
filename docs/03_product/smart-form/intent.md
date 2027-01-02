@@ -49,6 +49,7 @@ From GitHub issue #1747. It takes effect when Griff approves this merge. The gap
 | Smart Form stays its own app and must be excellent on a phone | Deployed, separate from Command Center |
 | Stakes are 1 to 5 units in half steps, everywhere (decided by Griff, 2026-12-16) | Two defects to fix in code: the form and server still accept 0.5, and Discord `/pick` accepts 0.01 to 1,000 |
 | AI helps draft the supporting analysis, and **the capper checks it** before it goes out | Not built. The pick must record that the capper approved the text. The draft uses only stored data and invents nothing |
+| A pick can carry a written breakdown, and is never restricted for lacking one, whatever its size. 4 and 5 unit picks are Best Bets (Griff, 2027-01-01) | The form offers it as optional, and a written one is posted under the pick card. Best Bet is a label on that breakdown: it sends nothing to the `best-bets` channel |
 | A live (in-game) pick that counts as official goes through this form like any other | The form accepts started games but stores no live label |
 
 ## 2. Who it is for, and in what order
@@ -259,11 +260,15 @@ This is the safety boundary of the whole surface, and it is enforced server-side
   value is refused. (Before WORK-2026092802, an allow-listed capper's explicit Track Only request
   was rewritten to `delivery-eligible`; production pick `c12f1e2f` was queued that way on
   2026-09-28. The fix was deployed at `063a9f36a` and accepted in production with pick `92789b58`.)
-- `apps/api/src/official-pick-sports.ts` — the sports whose picks may be official: NBA and NFL. An
-  official pick in any other sport is refused with `OFFICIAL_PICK_SPORT_NOT_TESTED` and nothing is
-  saved; the same pick as Track Only is accepted. Release checks the saved pick again, so approving
-  an older one sends nothing either (`sport-not-tested`). A sport is added after its Track Only
-  picks have been saved, priced and settled correctly in production.
+- `apps/api/src/official-pick-sports.ts` — the sports whose picks may be official: every sport
+  the form offers (Adavius, 2027-01-02). A pick that names no sport, or a sport taken off the list, is
+  refused with `OFFICIAL_PICK_SPORT_NOT_TESTED`, and approving an older one sends nothing either
+  (`sport-not-tested`).
+- `SELF_SETTLING_SPORTS` in `packages/contracts/src/settlement.ts` — NBA, NFL, NHL and NCAAF official
+  picks settle by themselves. An official pick, or a parlay with a leg, in any other sport is posted
+  and stays open (`sport_settled_by_hand`) until a person enters the result in Command Center; until
+  then no result is posted or counted. A sport is added after its Track Only picks have settled
+  correctly from real finals in production.
 - `SMART_FORM_HTTP_CONTRACT_GUARD` in the same handler — a Smart Form submission that reaches HTTP
   declaring no `distributionMode` at all is refused.
 - `submit-pick-controller.ts`, the Track Only branch — a Track Only pick returns

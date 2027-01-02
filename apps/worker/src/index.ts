@@ -10,7 +10,7 @@ import { createWorkerRuntimeDependencies } from './runtime.js';
 import { createDeliveryAdapter, createSimulationDeliveryAdapter } from './delivery-adapters.js';
 import { pickCardsEnabled, runWorkerCycles } from './runner.js';
 import { readPersonalAlertSettings, startPersonalAlertLoop } from './personal-alerts.js';
-import { pickNoticesEnabled, startPickNoticeLoop } from './pick-notices.js';
+import { createPostFinder, pickNoticesEnabled, startPickNoticeLoop } from './pick-notices.js';
 import { invalidateExpiredCertificationProofs } from './certification-runtime.js';
 import {
   assertLoopWatchdogCoversCycle,
@@ -146,7 +146,8 @@ if (runtime.autorun) {
     }),
   );
 
-  const drawCard = pickCards?.createPickCardDrawer({ repositories: runtime.repositories });
+  const drawers = pickCards?.createCardDrawers({ repositories: runtime.repositories });
+  const drawCard = drawers?.pick;
   if (drawCard) console.log(JSON.stringify({ event: 'worker.pick-cards-on', workerId: runtime.workerId }));
 
   const deliveryAdapter = runtime.simulationMode
@@ -165,6 +166,8 @@ if (runtime.autorun) {
       workerId: runtime.workerId,
       botToken: noticeToken,
       pollIntervalMs: runtime.pollIntervalMs,
+      findPost: createPostFinder(runtime.repositories),
+      drawUpdate: drawers?.update,
       log: (line) => console.log(JSON.stringify(line)),
     });
     console.log(JSON.stringify({ event: 'worker.pick-notices-on', workerId: runtime.workerId }));
@@ -174,6 +177,7 @@ if (runtime.autorun) {
     startPersonalAlertLoop({
       ...personalAlerts,
       alerts: runtime.repositories.personalAlerts,
+      findPost: createPostFinder(runtime.repositories),
       workerId: runtime.workerId,
       botToken: noticeToken,
       pollIntervalMs: runtime.pollIntervalMs,

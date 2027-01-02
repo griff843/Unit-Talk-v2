@@ -1,6 +1,8 @@
 import {
+  buildBreakdownPresentation,
   buildPickPresentation,
   finiteMetric,
+  goodDownToText,
   knownText,
 } from '@unit-talk/domain';
 import { loadEnvironment } from '@unit-talk/config';
@@ -11,6 +13,7 @@ import {
   isHumanDeliveryTarget,
   parseGovernedTargetFromDeliveryTarget,
   readParlayLegDisplay,
+  readPickBreakdown,
   readPinnedDeliveryDestination,
 } from '@unit-talk/contracts';
 import { createLogger, serializeError } from '@unit-talk/observability';
@@ -781,7 +784,7 @@ function isDiscordRefusal(status: number): boolean {
   return status >= 400 && status < 500 && status !== 429;
 }
 
-/** The pick as its picture alone. The alt text says what the text post would. */
+/** The pick as its picture. The alt text says what the text post would. Discord shows a breakdown under it. */
 function buildPickCardForm(
   outbox: OutboxRecord,
   card: { png: Uint8Array; altText: string },
@@ -789,6 +792,7 @@ function buildPickCardForm(
 ): FormData {
   const filename = 'official-pick.png';
   const form = new FormData();
+  const embeds = buildCardEmbeds(outbox);
   form.append(
     'payload_json',
     JSON.stringify({
@@ -798,6 +802,7 @@ function buildPickCardForm(
       // A card is only ever drawn for an official pick.
       ...(followButton ? { components: [followButtonRow(outbox.pick_id)] } : {}),
       allowed_mentions: { parse: [] },
+      ...(embeds.length > 0 ? { embeds } : {}),
     }),
   );
   form.append(
@@ -827,6 +832,7 @@ export function buildDiscordMessagePayload(outbox: OutboxRecord, followButton = 
     eventName: knownText(metadata.eventName),
     eventTime: knownText(metadata.eventTime) ?? knownText(metadata.gameTime),
     notes: knownText(metadata.thesis),
+    breakdown: readBreakdown(payload, metadata),
     legs: readParlayLegDisplay(metadata),
     // WORK-2026110302: only an identity-verified image is shown. Legacy or
     // caller-supplied thumbnails lack the flag and fall back to the text brand.
@@ -844,6 +850,18 @@ export function buildDiscordMessagePayload(outbox: OutboxRecord, followButton = 
       ? { components: [followButtonRow(outbox.pick_id)] }
       : {}),
   };
+}
+
+function readBreakdown(payload: Record<string, unknown>, metadata: Record<string, unknown>) {
+  const breakdown = readPickBreakdown(metadata);
+  return breakdown && { ...breakdown, goodDownTo: goodDownToText({ line: payload.line, odds: payload.odds, metadata }) };
+}
+
+/** What goes under the card in the same post: the breakdown, or nothing. */
+export function buildCardEmbeds(outbox: OutboxRecord) {
+  const payload = isRecord(outbox.payload) ? outbox.payload : {};
+  const breakdown = readBreakdown(payload, isRecord(payload.metadata) ? payload.metadata : {});
+  return breakdown ? [buildBreakdownPresentation(breakdown, readStakeUnits(payload.stakeUnits))] : [];
 }
 
 function readStakeUnits(value: unknown): number | null {

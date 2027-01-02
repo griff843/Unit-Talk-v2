@@ -510,6 +510,8 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .smart-form-shell .mode-options label:has(:checked) :is(strong, small) { color: #12130f; }
 .smart-form-shell .mode-options label[data-closed] { border: 1px dashed hsl(var(--border)); background: none; box-shadow: none; }
 .limit-field { border: 0; border-radius: 12px; background: hsl(var(--fill)); }
+.smart-form-shell .breakdown-field textarea { display: block; width: 100%; padding: 12px; border: 1px solid transparent; background: hsl(var(--background)); font-size: 16px; line-height: 1.45; resize: vertical; }
+.smart-form-shell .breakdown-field textarea[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
 .review-section .bg-card { border: 0; background: none; padding-inline: 0; }
 
 /* The pick, drawn like the card members get. */

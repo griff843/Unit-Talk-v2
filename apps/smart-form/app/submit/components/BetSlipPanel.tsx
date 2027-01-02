@@ -251,7 +251,7 @@ export function BetSlipPanel({
     odds: 'Odds', units: 'Units', capperConviction: 'Conviction',
     team: 'Team', playerName: 'Player', statType: 'Stat', line: 'Line',
     direction: 'Over or under', gameDate: 'Date', capper: 'Capper',
-    trackOnly: 'Official or Track Only',
+    trackOnly: 'Official or Track Only', breakdownWhy: 'Breakdown', breakdownRisk: 'What would change your mind',
   };
   const goodDownTo = validation.success ? resolveGoodDownTo(validation.data) : null;
   const remaining = validation.success ? [] : [...new Set(validation.error.issues.map(

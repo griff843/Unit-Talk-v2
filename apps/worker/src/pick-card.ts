@@ -20,6 +20,7 @@ import type {
 } from '@unit-talk/presentation-cards';
 import type { OutboxRecord, RepositoryBundle } from '@unit-talk/db';
 import { finiteMetric, knownText } from '@unit-talk/domain';
+import { alertPickId, readAlert, type AlertBody } from './alert-card.js';
 
 export type Cards = typeof import('@unit-talk/presentation-cards');
 
@@ -38,7 +39,8 @@ export const PICK_CARD_LIMITS = {
 } as const;
 
 export interface PickCardOptions {
-  repositories: Pick<RepositoryBundle, 'participants' | 'referenceData'>;
+  repositories: Pick<RepositoryBundle, 'participants' | 'referenceData'> &
+    Partial<Pick<RepositoryBundle, 'outbox'>>;
   photoFetchImpl?: typeof fetch;
   loadCards?: () => Promise<Cards>;
   cacheDir?: string;
@@ -348,11 +350,13 @@ export async function drawPickCard(
   photo: { participantId: string; art: CachedArt } | null,
   deadlineMs: number,
   onWork: (work: Promise<void>) => void = () => {},
+  /** Draws the card of an update on this pick instead. */
+  alert: AlertBody | null = null,
 ): Promise<RenderResult | null> {
   return cards.renderCard(
-    'official-pick',
-    cards.OFFICIAL_PICK_VERSION,
-    facts,
+    alert ? 'pick-alert' : 'official-pick',
+    alert ? cards.PICK_ALERT_VERSION : cards.OFFICIAL_PICK_VERSION,
+    alert ? { facts, alert } : facts,
     async () => {
       const context = {
         rightsPolicy: RIGHTS,
@@ -367,7 +371,9 @@ export async function drawPickCard(
           }
         : facts;
       const prepared = photo ? await cards.preparePhoto(photo.art, photo.participantId, context) : null;
-      return cards.officialPickCard(view, context, prepared);
+      return alert
+        ? cards.pickAlertCard({ ...alert, pick: view }, context, prepared)
+        : cards.officialPickCard(view, context, prepared);
     },
     { rightsPolicy: RIGHTS, deadlineMs, cache: new cards.RenderCache(0), onWork },
   );
@@ -383,19 +389,29 @@ export async function loadCardPackage(): Promise<Cards> {
 /** What the delivery adapter puts in the post. */
 export type PickCardPicture = Pick<RenderResult, 'png' | 'altText'>;
 
-/** Never throws. Null means: post the pick as text. */
-export function createPickCardDrawer(
-  options: PickCardOptions,
-): (outbox: OutboxRecord) => Promise<PickCardPicture | null> {
+/** Both never throw. Null means: post it as text. */
+export interface CardDrawers {
+  pick(outbox: OutboxRecord): Promise<PickCardPicture | null>;
+  /** The card for a saved line or hedge update, from the pick as it was posted. */
+  update(noticeId: number, body: Record<string, unknown>): Promise<PickCardPicture | null>;
+}
+
+export const createPickCardDrawer = (options: PickCardOptions): CardDrawers['pick'] =>
+  createCardDrawers(options).pick;
+
+/** One set for the whole worker, because a small container draws one picture at a time. */
+export function createCardDrawers(options: PickCardOptions): CardDrawers {
   const limits = { ...PICK_CARD_LIMITS, ...options.limits };
   const cacheDir = options.cacheDir ?? join(tmpdir(), 'unit-talk-player-photos');
   const loadCards = options.loadCards ?? loadCardPackage;
   let off = false;
   /** Image work that is still running, also after its pick went out as text. */
   const images = new Set<Promise<void>>();
-  const log = (event: string, outboxId: string, fields: Record<string, unknown> = {}): void => {
+  /** The card being made now. Picks and updates are sent side by side, so they take turns. */
+  let making: Promise<unknown> | null = null;
+  const log = (event: string, about: Record<string, unknown>, fields: Record<string, unknown>): void => {
     try {
-      const line = { event, outboxId, ...fields };
+      const line = { event, ...about, ...fields };
       if (options.log) options.log(line);
       else console.log(JSON.stringify(line));
     } catch {
@@ -403,12 +419,34 @@ export function createPickCardDrawer(
     }
   };
 
-  async function make(outbox: OutboxRecord): Promise<RenderResult> {
-    // A small container draws one picture at a time.
-    if (images.size > 0) throw new NoCard('still-drawing');
-    const facts = readPickFacts(outbox);
+  interface Source {
+    outbox: OutboxRecord;
+    facts: OfficialPickView;
+    alert: AlertBody | null;
+  }
+  async function make(read: () => Source | Promise<Source>): Promise<RenderResult> {
     const start = performance.now();
     const left = (): number => limits.makeMs - (performance.now() - start);
+    while (making) if ((await within(making, left())) === 'late') throw new NoCard('still-drawing');
+    const work = makeNow(read, left);
+    const settled = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    making = settled;
+    try {
+      return await work;
+    } finally {
+      if (making === settled) making = null;
+    }
+  }
+
+  async function makeNow(
+    read: () => Source | Promise<Source>,
+    left: () => number,
+  ): Promise<RenderResult> {
+    // A small container draws one picture at a time.
+    if (images.size > 0) throw new NoCard('still-drawing');
     let stopped = false;
     const inTime = (): void => {
       if (stopped || left() <= 0) throw new NoCard('too-slow');
@@ -426,6 +464,8 @@ export function createPickCardDrawer(
     };
 
     const run = async (): Promise<RenderResult> => {
+      const { outbox, facts, alert } = await read();
+      inTime();
       const loading = loadCards();
       track(loading);
       let cards: Cards;
@@ -467,7 +507,7 @@ export function createPickCardDrawer(
         inTime();
         if (art) photo = { participantId: source.participantId, art };
       }
-      const card = await drawPickCard(cards, facts, teams, photo, Math.min(limits.drawMs, left()), track);
+      const card = await drawPickCard(cards, facts, teams, photo, Math.min(limits.drawMs, left()), track, alert);
       if (!card) throw new NoCard('not-drawn');
       return card;
     };
@@ -484,22 +524,49 @@ export function createPickCardDrawer(
     return outcome.value;
   }
 
-  return async (outbox) => {
-    if (off || outbox.target !== TARGET) return null;
+  async function attempt(
+    name: 'pick-card' | 'update-card',
+    about: Record<string, unknown>,
+    read: () => Source | Promise<Source>,
+  ): Promise<PickCardPicture | null> {
     const start = performance.now();
     try {
-      const card = await make(outbox);
-      log('worker.pick-card-drawn', outbox.id, {
+      const card = await make(read);
+      log(`worker.${name}-drawn`, about, {
         drawnMs: Math.round(performance.now() - start),
         bytes: card.png.length,
       });
       return card;
     } catch (error) {
-      log('worker.pick-card-skipped', outbox.id, {
+      log(`worker.${name}-skipped`, about, {
         // Only fixed codes are logged, never an error's own text.
         reason: error instanceof NoCard ? error.message : 'unexpected-error',
       });
       return null;
     }
+  }
+
+  return {
+    pick: async (outbox) =>
+      off || outbox.target !== TARGET
+        ? null
+        : attempt('pick-card', { outboxId: outbox.id }, () => ({
+            outbox,
+            facts: readPickFacts(outbox),
+            alert: null,
+          })),
+    update: async (noticeId, body) => {
+      const pickId = alertPickId(body);
+      if (off || !pickId || !options.repositories.outbox) return null;
+      return attempt('update-card', { noticeId }, async () => {
+        const rows = await options.repositories.outbox!.listByPickId(pickId);
+        const outbox = rows.find((row) => row.status === 'sent' && row.target === TARGET);
+        if (!outbox) throw new NoCard('pick-not-posted');
+        const facts = readPickFacts(outbox);
+        const alert = readAlert(body, facts);
+        if (!alert) throw new NoCard('update-unclear');
+        return { outbox, facts, alert };
+      });
+    },
   };
 }

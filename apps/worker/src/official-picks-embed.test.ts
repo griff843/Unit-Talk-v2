@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { OutboxRecord } from '@unit-talk/db';
-import { buildDiscordMessagePayload } from './delivery-adapters.js';
+import { buildCardEmbeds, buildDiscordMessagePayload } from './delivery-adapters.js';
 
 function officialOutbox(
   payloadOverrides: Record<string, unknown> = {},
@@ -101,6 +101,32 @@ test('official picks show Market, Odds, Units and Capper', () => {
   assert.equal(field(embed, 'Units'), '3u');
   assert.equal(field(embed, 'Capper'), 'griff843');
   assert.equal(field(embed, 'Thesis'), 'Bullpen edge.');
+});
+
+test('a breakdown is under the card, with the limit in words, and in the text post without a card', () => {
+  const why = 'Boston starts a rookie.';
+  const outbox = officialOutbox({
+    stakeUnits: 4, line: 27.5, odds: -115,
+    metadata: {
+      marketType: 'player-prop', overUnder: 'over', goodDownTo: { line: 28.5, odds: -120 },
+      breakdown: { why, risk: 'He is ruled out.' },
+    },
+  });
+  const { embed } = embedOf(outbox);
+  assert.equal(field(embed, 'Best Bet · Why we like it'), why);
+  assert.equal(field(embedOf(officialOutbox({ stakeUnits: 3, metadata: { breakdown: { why } } })).embed, 'Why we like it'), why);
+  assert.equal(field(embed, 'Good down to'), 'Over 28.5 at -120');
+  const [under, ...more] = buildCardEmbeds(outbox);
+  assert.equal(more.length, 0);
+  assert.equal(under?.title, 'Best Bet · Why we like it');
+  assert.equal(under?.description, why);
+  assert.deepEqual(under?.fields.map(({ name, value }) => [name, value]), [
+    ['Good down to', 'Over 28.5 at -120'], ['What would change our mind', 'He is ruled out.'],
+  ]);
+  const three = buildCardEmbeds(officialOutbox({ stakeUnits: 3, metadata: { breakdown: { why } } }));
+  assert.equal(three[0]?.title, 'Why we like it');
+  assert.deepEqual(three[0]?.fields, []);
+  assert.deepEqual(buildCardEmbeds(officialOutbox()), []);
 });
 
 test('units read a numeric string, and disappear when absent', () => {

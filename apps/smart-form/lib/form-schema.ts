@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { goodDownToProblem } from './good-down-to';
 import {
+  BREAKDOWN_RISK_MAX,
+  BREAKDOWN_WHY_MAX,
   isValidPickUnits,
   PICK_UNITS_MAX,
   PICK_UNITS_MIN,
@@ -103,6 +105,9 @@ export const betFormSchema = z
     // capper identity is derived from the bearer token on the server (UTV2-658)
     capper: z.string().optional(),
     gameDate: z.string().min(1, 'Date is required'),
+    // The capper's own words for members. Needed by size, see lib/breakdown.ts.
+    breakdownWhy: z.string().max(BREAKDOWN_WHY_MAX, `Use at most ${BREAKDOWN_WHY_MAX} characters`).optional(),
+    breakdownRisk: z.string().max(BREAKDOWN_RISK_MAX, `Use at most ${BREAKDOWN_RISK_MAX} characters`).optional(),
     // No default: a pick is official or Track Only because the capper said so.
     trackOnly: z.boolean({ required_error: 'Choose Official pick or Track Only' }),
   })

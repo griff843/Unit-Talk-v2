@@ -5,10 +5,10 @@
 -- personal_notices  one private message to one member about one event, and how that went
 --
 -- It only reads picks, settlements and channel updates. Nothing here runs inside a settlement.
--- An alert about an open pick is made only after the same update was sent in the pick's own channel,
--- so a member is never told privately what the channel was not told. A result comes from the
+-- An alert about an open pick is made only after the same update was sent in its channel, whichever
+-- channel that is, so a member is never told privately what the channel was not told. A result comes from the
 -- settlement itself: the channel shows it as a mark on the pick, which is saved nowhere, and results
--- are free for everyone.
+-- are free for everyone. A pick that only staff may see is never followed and never messaged about.
 --
 -- FAIL-CLOSED-PRECONDITION: public.pick_follows, public.personal_notices
 DO $$
@@ -65,7 +65,7 @@ ALTER TABLE public.pick_follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.personal_notices ENABLE ROW LEVEL SECURITY;
 
 -- on: newly following. already: was following. closed: the pick is settled or withdrawn.
--- unavailable: off, or a pick members were never sent (Track Only, held, unknown).
+-- unavailable: off, or a pick not every member may see (Track Only, held, staff-only, unknown).
 CREATE FUNCTION public.follow_pick(p_discord_id text, p_pick_id uuid, p_channel_id text)
 RETURNS TABLE (state text, selection text, odds numeric)
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public
@@ -76,7 +76,8 @@ DECLARE
   v_state text;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.delivery_kill_switch s WHERE s.target = 'personal-alerts' AND s.killed = false)
-     OR NOT EXISTS (SELECT 1 FROM public.pick_notice_route(p_pick_id, false)) THEN
+     OR NOT EXISTS (SELECT 1 FROM public.pick_notice_route(p_pick_id, false))
+     OR NOT public.pick_notice_for_members(p_pick_id) THEN
     RETURN QUERY SELECT 'unavailable'::text, NULL::text, NULL::numeric; RETURN;
   END IF;
   -- Waits for a settlement in progress, so nobody starts following a pick that just closed.
@@ -198,9 +199,12 @@ BEGIN
    WHERE p.status = 'pending'
      AND (p.expires_at <= now()
        OR p.created_at <= now() - interval '1 day'
+       -- Asked again here, because a pick can be marked staff-only after a member tapped.
+       OR NOT public.pick_notice_for_members(p.pick_id)
        -- Anything but a result is about an open pick, whatever kinds are added later.
        OR (p.kind NOT IN ('result', 'correction')
-         AND NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = p.pick_id AND k.status = 'posted')));
+         AND (public.pick_notice_game_started(p.body)
+           OR NOT EXISTS (SELECT 1 FROM public.picks k WHERE k.id = p.pick_id AND k.status = 'posted'))));
 
   SELECT p.id INTO v_id
   FROM public.personal_notices p

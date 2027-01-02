@@ -71,12 +71,21 @@ export type HumanCapperRecapControl = typeof humanCapperRecapControl;
  */
 export const pickUpdatesControl = 'pick-updates' as const;
 
+/**
+ * A line update, and a hedge, each also need a switch of their own, so they can be saved and read
+ * without posting while other updates post. The database adds these when it saves the update.
+ */
+export const lineUpdatesControl = 'line-updates' as const;
+export const hedgeUpdatesControl = 'hedge-updates' as const;
+
 /** Every key the delivery kill switch accepts: the governed targets plus the controls. */
 export const deliveryControlKeys = [
   ...governedDeliveryTargets,
   humanCapperRecapControl,
   pickUpdatesControl,
   personalAlertsControl,
+  lineUpdatesControl,
+  hedgeUpdatesControl,
 ] as const;
 export type DeliveryControlKey = (typeof deliveryControlKeys)[number];
 

@@ -528,7 +528,7 @@ test('WORK-2026103005: staff-canary per-pick recap retains only its pinned priva
     marketKey: 'points-all-game-ou', actualValue: 29 });
   const pick = await repositories.picks.findPickById(pickId);
   assert.ok(pick);
-  pick.metadata = { ...(pick.metadata as Record<string, unknown>), deliveryAuthorization: {
+  pick.metadata = { ...(pick.metadata as Record<string, unknown>), sport: 'NBA', deliveryAuthorization: {
     version: humanCapperDeliveryAuthorizationVersion, decision: 'authorized', authority: 'server-allowlist',
     capperId: 'griff843', allowlistSource: 'UNIT_TALK_HUMAN_CAPPER_DELIVERY_ALLOWLIST',
     decidedAt: '2026-03-26T00:00:00.000Z', audience: 'staff-canary',
@@ -3953,7 +3953,7 @@ test('UTV2-1815 grading still publishes a recap for a real stake (negative contr
   assert.equal(noticeText(posted), '✅ **WIN** +2 units · Over 24.5 points');
 });
 
-const PICK_POST = '1588029971996352746';
+const PICK_POST = '100000000000000002';
 const APP = '100000000000000001';
 /** The pick's own post, as the delivery receipt records it. */
 const withPickPost = (h: ReturnType<typeof recapHarness>, externalId: string | null = PICK_POST) => {
@@ -6719,6 +6719,8 @@ function authorizeDelivery(
     ...pick,
     metadata: {
       ...(asRecord(pick.metadata) ?? {}),
+      // Smart Form always names the sport, and only some sports settle by themselves.
+      sport: 'NBA',
       deliveryAuthorization: {
         version: humanCapperDeliveryAuthorizationVersion,
         decision: 'authorized',

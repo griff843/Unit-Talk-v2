@@ -67,6 +67,11 @@ export interface PickMarket {
   providerMarketKey: string;
 }
 
+/** Games where one of the two teams wins, or a tie returns both bets. A soccer draw loses both. */
+export const TWO_WAY_SPORTS: ReadonlySet<string> = new Set(['NBA', 'NCAAB', 'NFL', 'NCAAF', 'NHL', 'MLB']);
+/** Of those, the ones where a game can end tied, overtime included. */
+export const TIE_SPORTS: ReadonlySet<string> = new Set(['NFL']);
+
 /** How far this player usually finishes from this line, or null when that has not been measured. */
 export function playerResultSpread(market: PickMarket | undefined, line: number): number | null {
   const spread = market?.sport === 'NBA' && Object.hasOwn(NBA_RESULT_SPREAD, market.providerMarketKey)
@@ -220,6 +225,25 @@ export function readGoodDownTo(position: PublishedPickPosition, metadata: unknow
   return byLine < 0 || (byLine === 0 && price <= 0) ? { line, odds } : null;
 }
 
+/**
+ * The capper's own limit in words, such as `Over 28.5 at -120`, for a pick as it is delivered.
+ * Null when the pick has none or it can't be used.
+ */
+export function goodDownToText(pick: { line: unknown; odds: unknown; metadata: unknown }): string | null {
+  const { marketType, overUnder } = (pick.metadata ?? {}) as { marketType?: unknown; overUnder?: unknown };
+  if (typeof marketType !== 'string' || typeof pick.odds !== 'number') return null;
+  const family = /moneyline$/u.test(marketType) ? 'moneyline' : /spread$/u.test(marketType) ? 'spread' : 'total';
+  if (family === 'total' && overUnder !== 'over' && overUnder !== 'under') return null;
+  const position: PublishedPickPosition = {
+    marketType: family,
+    side: overUnder === 'under' ? 'under' : 'over',
+    line: family === 'moneyline' || typeof pick.line !== 'number' ? null : pick.line,
+    odds: pick.odds,
+  };
+  const limit = readGoodDownTo(position, pick.metadata);
+  return limit ? showQuote(position, limit) : null;
+}
+
 /** `within`: a book still offers the limit, the posted number, or better. `past`: every book is worse than the limit. */
 export type GoodDownToStatus =
   | { state: 'within' | 'past'; limit: string; best: string; book: string; books: number }
@@ -251,13 +275,20 @@ export function evaluateGoodDownTo(
   };
 }
 
-/** What members read when every book has gone past the capper's own limit. It never says what to bet. */
+export const SKIP_TEXT = 'Skip it. No book we checked still has the posted bet.';
+/** True of a harder line at every book, and of a worse price at the same line. */
+export const BETTER_NUMBER_TEXT = 'If you got the posted bet, your number is better than any we found now.';
+
+/** What members read when every book has gone past the capper's own limit. */
 export function pastGoodDownToText(
   selection: string,
   status: { limit: string; best: string; book: string; books: number },
+  posted: string,
 ): { title: string; text: string } {
   return {
-    title: `Past the capper's limit · ${selection}`,
-    text: `Good down to ${status.limit}. The best of ${status.books} books we checked is now ${status.best} (${status.book}).`,
+    title: `Too late to bet · ${selection}`,
+    text: `Posted: ${posted}. Best of ${status.books} books now: ${status.best} (${status.book}).\n`
+      + `Haven't bet it? ${SKIP_TEXT} The capper's limit was ${status.limit}.\n`
+      + `Already bet it? ${BETTER_NUMBER_TEXT}`,
   };
 }

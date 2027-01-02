@@ -17,6 +17,7 @@ import {
   priceParlay,
 } from '@unit-talk/contracts/ticket';
 import type { SubmitPickPayload } from './api-client';
+import { resolveBreakdown } from './breakdown';
 import { betFormSchema, type BetFormValues } from './form-schema';
 import { buildSelectionString, distributionModeFor } from './form-utils';
 import { getMarketTypeLabel, type MarketTypeId } from './market-types';
@@ -239,6 +240,8 @@ export interface ParlayTerms {
   units: number;
   trackOnly: boolean | undefined;
   capper?: string | undefined;
+  breakdownWhy?: string | undefined;
+  breakdownRisk?: string | undefined;
   /** The combined price the sportsbook shows, as typed. Blank means work it out from the legs. */
   sportsbookOdds?: number | string | undefined;
 }
@@ -286,6 +289,7 @@ export function buildParlayPayload(legs: readonly SlipLeg[], terms: ParlayTerms)
   const books = new Set(legs.map((leg) => leg.values.sportsbook?.trim() ?? ''));
   const { sportsbook, sportsbookId } = legs[0]?.payload.metadata ?? {};
   const typed = terms.sportsbookOdds;
+  const breakdown = resolveBreakdown(terms);
   return {
     source: 'smart-form',
     submittedBy: terms.capper,
@@ -297,6 +301,7 @@ export function buildParlayPayload(legs: readonly SlipLeg[], terms: ParlayTerms)
       ticketType: 'parlay',
       distributionMode: distributionModeFor(terms.trackOnly),
       capper: terms.capper,
+      ...(breakdown ? { breakdown } : {}),
       ...(books.size === 1 ? { sportsbook, sportsbookId } : {}),
     },
     legs: legs.map((leg) => leg.payload),

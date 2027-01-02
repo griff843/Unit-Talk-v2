@@ -5,6 +5,7 @@ import {
   isTrackOnlyPickMetadata,
   PARLAY_MARKET_KEY,
   priceParlay,
+  readPickBreakdown,
   validateParlayTicket,
   type ParlayLegDisplay,
   type SubmissionLeg,
@@ -238,6 +239,7 @@ function buildTicket(
   const given = payload.metadata ?? {};
   const sports = [...new Set(legs.map((leg) => leg.sport.toUpperCase()))];
   const starts = legs.flatMap((leg) => (leg.startsAt ? [leg.startsAt] : []));
+  const breakdown = readPickBreakdown(given);
   const first = starts.sort((left, right) => Date.parse(left) - Date.parse(right))[0];
   return {
     source: payload.source,
@@ -259,6 +261,7 @@ function buildTicket(
       ...(sports.length === 1 && legs[0] ? { sport: legs[0].sport } : {}),
       legSports: sports,
       legs: legs.map((leg) => leg.display),
+      ...(breakdown ? { breakdown } : {}),
       sameGame,
       oddsSource: payload.odds === undefined ? 'legs' : 'sportsbook',
       // When the first leg starts, the ticket is closed.

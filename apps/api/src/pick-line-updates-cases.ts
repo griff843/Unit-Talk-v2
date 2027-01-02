@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createInMemoryRepositoryBundle, DatabaseEventRepository, DatabaseProviderOfferRepository, type PickRecord } from '@unit-talk/db';
-import { LINE_UPDATE_BOOKS } from '@unit-talk/domain';
+import { gameTimeLabel, LINE_UPDATE_BOOKS } from '@unit-talk/domain';
 import { newPickLineMemory, runPickLineUpdates, type PickLineMemory } from './pick-line-updates.js';
 
 const NOW = new Date('2026-12-17T23:00:00.000Z');
@@ -23,7 +23,7 @@ export async function game(startsAt: string | null = STARTS) {
 
   const picks: PickRecord[] = [];
   const sent = new Set<string>();
-  const saved = new Map<string, { title: string; text: string; expiresAt: string }>();
+  const saved = new Map<string, { title: string; text: string; expiresAt: string; details?: Record<string, unknown> }>();
   const pick = (team: typeof knicks | null, overrides: Partial<PickRecord>, delivered = true, metadata: object = {}): string => {
     const id = `pick-${picks.length + 1}`;
     picks.push({
@@ -54,7 +54,7 @@ export async function game(startsAt: string | null = STARTS) {
       return picks.slice(offset, offset + limit);
     } },
     outbox: { listByPickId: async (id: string) => [{ status: sent.has(id) ? 'sent' : 'pending' }] },
-    pickNotices: { recordUpdate: async (input: { key: string; title: string; text: string; expiresAt: string }) => {
+    pickNotices: { recordUpdate: async (input: { key: string; title: string; text: string; expiresAt: string; details?: Record<string, unknown> }) => {
       if (saved.has(input.key)) return false;
       saved.set(input.key, input);
       return true;
@@ -75,10 +75,10 @@ test('each side of a spread, a moneyline and a total is read from its own side',
   await g.offers('points-all-game-ou', 224.5);
   assert.deepEqual(await g.run(), { open: 4, compared: 4, saved: 4, failed: 0 });
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.text.split('\n')[0]]), [
-    [`${away}:line:worse`, 'Posted at -7.5 at -110. All 3 books now offer an easier bet, such as -4.5 at -110 (FanDuel).'],
-    [`${home}:line:better`, 'Posted at +7.5 at -110. The best of 3 books is now +4.5 at -110 (Pinnacle).'],
-    [`${money}:line:better`, 'Posted at +230. The best of 3 books is now +160 (Pinnacle).'],
-    [`${total}:line:better`, 'Posted at Over 220.5 at -110. The best of 3 books is now Over 224.5 at -110 (Pinnacle).'],
+    [`${away}:line:worse`, 'Posted: -7.5 at -110. All 3 books we checked are easier now, such as -4.5 at -110 (FanDuel). No book we checked still has our number.'],
+    [`${home}:line:better`, 'Posted: +7.5 at -110. Best of 3 books now: +4.5 at -110 (Pinnacle).'],
+    [`${money}:line:better`, 'Posted: +230. Best of 3 books now: +160 (Pinnacle).'],
+    [`${total}:line:better`, 'Posted: Over 220.5 at -110. Best of 3 books now: Over 224.5 at -110 (Pinnacle).'],
   ]);
   assert.equal(g.saved.get(`${away}:line:worse`)!.expiresAt, '2026-12-17T23:15:00.000Z');
   assert.equal((await g.run()).saved, 0, 'once for each direction');
@@ -95,21 +95,42 @@ test('a player over/under uses only that player\'s prices', async () => {
   assert.equal((await g.run()).saved, 0, 'the price pays for the point');
   await g.offers('points-all-game-ou', 25.5, -110, -110, 'JALEN BRUNSON', '2026-12-17T22:59:00.000Z');
   assert.equal((await g.run()).saved, 1);
-  assert.match(g.saved.get(`${id}:line:better`)!.text, /^Posted at Under 28\.5 at -110\. The best of 3 books is now Under 25\.5/);
+  assert.match(g.saved.get(`${id}:line:better`)!.text, /^Posted: Under 28\.5 at -110\. Best of 3 books now: Under 25\.5/);
 });
 
 test('the capper\'s "Good down to" decides when it is too late, and the default is for picks without one', async () => {
   const g = await game();
   const past = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -4.5, odds: -115 } });
-  g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -6.5, odds: -120 } });
+  const within = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 }, true, { goodDownTo: { line: -6.5, odds: -120 } });
   const none = g.pick(g.knicks, { market: 'spread', selection: 'Knicks -3.5', line: -3.5 });
   await g.offers('points-all-game-sp', 5.5, -104, -116);
-  assert.equal((await g.run()).saved, 2, 'the one still within its limit is silent');
+  assert.equal((await g.run()).saved, 3);
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [
-    [`${past}:line:past-limit`, "Past the capper's limit · Knicks -3.5"],
+    [`${past}:line:past-limit`, 'Too late to bet · Knicks -3.5'],
+    [`${within}:line:moved-harder`, 'Line moved · Knicks -3.5'],
     [`${none}:line:better`, 'Too late to bet · Knicks -3.5'],
   ]);
+  assert.match(g.saved.get(`${within}:line:moved-harder`)!.text, /Haven't bet it\? The line is harder to beat now, but still inside the capper's limit of -6\.5 at -120\./);
   assert.equal((await g.run()).saved, 0, 'said once');
+});
+
+test('a line that moved is said plainly, once each way, only when no other update fits', async () => {
+  const { offers, pick, knicks, repositories, saved } = await game();
+  // The line is 3 harder and the price pays for it, so it is not called too late.
+  const id = pick(knicks, { market: 'game_total_ou', selection: 'Over 220.5', line: 220.5 }, true, { marketType: 'total', overUnder: 'over' });
+  const memory = newPickLineMemory();
+  const pass = async (at: string) => (await runPickLineUpdates(repositories, { now: new Date(at), memory })).saved;
+  await offers('points-all-game-ou', 223.5, 120, -150);
+  assert.equal(await pass('2026-12-17T23:00:00.000Z'), 0, 'one reading');
+  await offers('points-all-game-ou', 223.5, 120, -150, null, '2026-12-17T23:03:00.000Z');
+  assert.equal(await pass('2026-12-17T23:04:00.000Z'), 1);
+  assert.deepEqual([...saved.keys()], [`${id}:line:moved-harder`]);
+  const update = [...saved.values()][0]!;
+  assert.match(update.text, /^Posted: Over 220\.5 at -110\. Closest of 3 books now: Over 223\.5 at \+120/);
+  assert.deepEqual([update.details?.['alert'], update.details?.['pickId']], ['moved', id]);
+  assert.ok(gameTimeLabel(update.details?.['startsAt']), 'members are told when the game starts');
+  await offers('points-all-game-ou', 224.5, 125, -155, null, '2026-12-17T23:06:00.000Z');
+  assert.equal(await pass('2026-12-17T23:07:00.000Z'), 0, 'said once');
 });
 
 test('an update waits for a second, newer price that says the same', async () => {
@@ -133,6 +154,31 @@ test('an update waits for a second, newer price that says the same', async () =>
   assert.match(g.saved.get(`${id}:line:better`)!.text, /\nSeveral books moved together\. That can mean respected money or news\. We can't tell which\.$/);
 });
 
+test('with prices every minute, the second price must be at least as much newer as asked', async () => {
+  const g = await game();
+  g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  const saved: number[] = [];
+  for (const minute of ['50', '51', '52']) {
+    await g.offers('points-all-game-ou', 224.5, -110, -110, null, `2026-12-17T22:${minute}:00.000Z`);
+    saved.push((await runPickLineUpdates(g.repositories, { now: NOW, memory, confirmAfterMs: 90_000 })).saved);
+  }
+  assert.deepEqual(saved, [0, 0, 1]);
+});
+
+test('a plain line move waits just as long for its second reading when prices are checked often', async () => {
+  const g = await game();
+  const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  const saved: number[] = [];
+  for (const minute of ['50', '51', '52']) {
+    await g.offers('points-all-game-ou', 223.5, 120, -150, null, `2026-12-17T22:${minute}:00.000Z`);
+    saved.push((await runPickLineUpdates(g.repositories, { now: NOW, memory, confirmAfterMs: 90_000 })).saved);
+  }
+  assert.deepEqual(saved, [0, 0, 1]);
+  assert.deepEqual([...g.saved.keys()], [`${id}:line:moved-harder`]);
+});
+
 test('no reason is given when the readings are too far apart to show books moving together', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
@@ -142,19 +188,30 @@ test('no reason is given when the readings are too far apart to show books movin
     await g.offers('points-all-game-ou', line, -110, -110, null, at);
     await g.run(new Date(Date.parse(at) + 30_000), false, memory);
   }
-  assert.match(g.saved.get(`${id}:line:worse`)!.text, /We don't know why it moved, so check the latest news/);
+  assert.match(g.saved.get(`${id}:line:worse`)!.text, /Check the news first\. We don't know why it moved\./);
 });
 
-test('a hedge is silent unless switched on, and then is said once in place of the line update', async () => {
+test('a hedge is silent unless switched on, and takes the line update\'s place only once members are shown hedges', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'player_points_ou', selection: 'Jalen Brunson Over 13.5', line: 13.5, participant_id: g.brunson.id }, true, { player: 'Jalen Brunson' });
   await g.offers('points-all-game-ou', 16.5, -110, -110, 'JALEN BRUNSON');
   assert.equal((await g.run()).saved, 1);
   assert.deepEqual([...g.saved.keys()], [`${id}:line:better`]);
   g.saved.clear();
+  assert.equal((await g.run(NOW, true)).saved, 2);
+  assert.deepEqual([...g.saved.keys()], [`${id}:line:hedge`, `${id}:line:better`], 'while hedges are closed the line update is still saved');
+  g.saved.clear();
+  g.repositories.killSwitch = { isKilled: async () => { throw new Error('unreadable'); } } as unknown as NonNullable<typeof g.repositories.killSwitch>;
+  assert.equal((await g.run(NOW, true)).saved, 2, 'an unreadable switch counts as closed');
+  g.saved.clear();
+  g.repositories.killSwitch = { isKilled: async (key: string) => key !== 'hedge-updates' } as unknown as NonNullable<typeof g.repositories.killSwitch>;
   assert.equal((await g.run(NOW, true)).saved, 1);
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [[`${id}:line:hedge`, 'Both can win · Jalen Brunson Over 13.5']]);
-  assert.match(g.saved.get(`${id}:line:hedge`)!.text, /too late to bet the posted side now\.$/);
+  assert.match(g.saved.get(`${id}:line:hedge`)!.text, /too late for that side now\.$/);
+  const details = g.saved.get(`${id}:line:hedge`)!.details as { alert: string; late: boolean; position: { line: number }; quotes: { line: number }[]; otherQuotes: { line: number; odds: number }[]; hedge: { state: string } };
+  assert.deepEqual([details.alert, details.late, details.position.line, details.hedge.state], ['hedge', true, 13.5, 'both']);
+  assert.equal((details as unknown as { pickId: string }).pickId, id, 'the card needs the pick it is about');
+  assert.deepEqual([details.quotes[0]!.line, details.otherQuotes[0]!.line, details.otherQuotes[0]!.odds], [16.5, 16.5, -110], 'both sides are kept as they were');
   assert.equal((await g.run(NOW, true)).saved, 0, 'said once, and the line update stays quiet');
 });
 

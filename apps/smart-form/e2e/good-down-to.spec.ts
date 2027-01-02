@@ -96,6 +96,28 @@ test('a limit better than the pick blocks the submission and says why', async ({
   expect(submitted).toHaveLength(0);
 });
 
+test('an official 3 unit pick sends without a breakdown, and one typed for another pick is not carried over', async ({ page }) => {
+  const submitted = await openSpread(page);
+  await price(page, 'Fixture Away').click();
+  await openTicket(page);
+  await page.getByRole('button', { name: '8', exact: true }).click();
+  await page.getByRole('button', { name: '3u', exact: true }).click();
+  const why = page.getByLabel('Why we like it', { exact: true });
+  await page.getByRole('radio', { name: /^Official pick/ }).check();
+  const send = page.locator('[data-testid="smart-form-submit-button"]:visible');
+  await expect(send).toHaveText('Post Official Pick');
+  await expect(why).toBeHidden();
+  await page.getByText('Breakdown (optional)').click();
+  await why.fill('The away line starts two new guards this week.');
+  await leaveTicket(page);
+  await price(page, 'Fixture Home').click();
+  await openTicket(page);
+  await expect(why).toHaveValue('');
+  await send.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]!.metadata).not.toHaveProperty('breakdown');
+});
+
 test('choosing the other team clears the limit', async ({ page }) => {
   await openSpread(page);
   await price(page, 'Fixture Away').click();
@@ -157,4 +179,16 @@ test('the ruler steps the odds, and scrolling past it never changes them', async
   await track.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true });
   await page.mouse.up();
   await expect(odds).toHaveValue('');
+});
+
+test('a first half spread with no listed price is typed in, and is not sent as the full game', async ({ page }) => {
+  const submitted = await openSpread(page);
+  await page.getByRole('button', { name: '1H - 1st Half Spread', exact: true }).click();
+  await page.getByRole('button', { name: /^Fixture Home/ }).click();
+  await page.getByLabel('1H - 1st Half Spread', { exact: true }).pressSequentially('+3');
+  await openTicket(page);
+  await page.getByLabel('Odds', { exact: true }).fill('-115');
+  await submit(page);
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]).toMatchObject({ market: '1h_spread', selection: 'Fixture Home +3', line: 3, odds: -115, metadata: { marketType: '1h_spread', submissionMode: 'manual' } });
 });

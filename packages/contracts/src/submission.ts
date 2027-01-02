@@ -32,6 +32,32 @@ export function isValidPickUnits(value: unknown): value is number {
   );
 }
 
+/**
+ * A written breakdown is optional on every pick and parlay, whatever its size: none is ever
+ * refused or held for lacking one (owner decision, 2027-01-01). From BEST_BET_UNITS, a
+ * breakdown that is written says Best Bet.
+ */
+export const BEST_BET_UNITS = 4;
+export const BREAKDOWN_WHY_MAX = 600;
+export const BREAKDOWN_RISK_MAX = 300;
+
+/** Saved as `metadata.breakdown`. Not `thesis`: grading reads a game's name out of that one. */
+export interface PickBreakdown {
+  why: string;
+  /** What would change the capper's mind. */
+  risk?: string;
+}
+
+/** The breakdown saved with a pick, trimmed, or null when there is none that members could read. */
+export function readPickBreakdown(metadata: unknown): PickBreakdown | null {
+  const saved = isRecord(metadata) ? metadata['breakdown'] : undefined;
+  if (!isRecord(saved)) return null;
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const why = text(saved['why']);
+  const risk = text(saved['risk']);
+  return why ? { why, ...(risk ? { risk } : {}) } : null;
+}
+
 /** One leg of a parlay as submitted. It carries what a single pick would, except a stake. */
 export interface SubmissionLeg {
   market: string;

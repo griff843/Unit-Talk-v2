@@ -5,6 +5,7 @@ import { formatTimeInEST } from './betting-utils';
 import { exactPlayerStat } from './offer-market';
 import { editedQuoteFields, type OfferQuote } from './offer-quote';
 import type { BetFormValues } from './form-schema';
+import { resolveBreakdown } from './breakdown';
 import { resolveGoodDownTo } from './good-down-to';
 import type { SubmitPickPayload } from './api-client';
 import type {
@@ -363,6 +364,7 @@ export function buildSubmissionPayload(
     ]),
   ];
   const goodDownTo = resolveGoodDownTo(values);
+  const breakdown = resolveBreakdown(values);
   const playerId = (context.pickedSideIsPlayer ? context.teamId : context.playerId) ?? null;
   return {
     source: 'smart-form',
@@ -412,6 +414,7 @@ export function buildSubmissionPayload(
       manualOverrideFields,
       selectedOffer: context.selectedOffer ? { ...context.selectedOffer } : null,
       ...(goodDownTo ? { goodDownTo } : {}),
+      ...(breakdown ? { breakdown } : {}),
       capperConviction: values.capperConviction,
       // UTV2-1379: explicit provenance — this confidence value is a linear
       // mapping of the capper's self-reported conviction (1-10), not a
@@ -1150,6 +1153,8 @@ const FIELD_LABELS: ReadonlyArray<readonly [keyof BetFormValues, string]> = [
   ['capperConviction', 'Conviction'],
   ['capper', 'Capper'],
   ['trackOnly', 'Official pick or Track Only'],
+  ['breakdownWhy', 'Breakdown'],
+  ['breakdownRisk', 'What would change your mind'],
 ];
 
 /** What a capper is told when the form itself stops a pick, so nothing was sent. */

@@ -1,4 +1,4 @@
-import { loadEnvironment } from '@unit-talk/config';
+import { loadEnvironment, openPickCheckMs } from '@unit-talk/config';
 import { createServiceRoleDatabaseConnectionConfig, DatabaseStoredPriceReader } from '@unit-talk/db';
 import { createApiServer, createApiRuntimeDependencies } from './server.js';
 import { startRecapScheduler } from './recap-scheduler.js';
@@ -28,6 +28,8 @@ const CLOSING_LINE_RECOVERY_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — runs b
 const MARKET_UNIVERSE_MATERIALIZER_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const LINE_MOVEMENT_DETECTOR_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const PICK_LINE_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
+/** With prices read every minute, the second reading must still be a later one, not the same move. */
+const FAST_CONFIRM_AFTER_MS = 90 * 1000;
 const PICK_AVAILABILITY_UPDATES_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes — the collector's own pace
 const BOARD_SCAN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const CANDIDATE_SCORING_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -170,12 +172,14 @@ server.listen(port, () => {
     }
     let running = false;
     const memory = newPickLineMemory();
+    const fastMs = openPickCheckMs(environment);
     pickLineUpdatesTimer = setInterval(() => {
       if (running) return;
       running = true;
       runPickLineUpdates(runtime.repositories, {
         logger: console,
         memory,
+        ...(fastMs ? { confirmAfterMs: FAST_CONFIRM_AFTER_MS } : {}),
         hedges: environment.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED === 'true',
       })
         .catch((error: unknown) => {
@@ -185,7 +189,7 @@ server.listen(port, () => {
           }));
         })
         .finally(() => { running = false; });
-    }, PICK_LINE_UPDATES_INTERVAL_MS);
+    }, fastMs ?? PICK_LINE_UPDATES_INTERVAL_MS);
     return { started: true };
   });
 
