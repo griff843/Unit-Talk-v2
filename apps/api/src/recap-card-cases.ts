@@ -35,8 +35,10 @@ import { handleKillSwitchSet } from './routes/kill-switch.js';
 import {
   drawRecapCards,
   recapCardDate,
+  recapWindowDays,
   resetRecapCardsForTests,
 } from './recap-card-step.js';
+import { drawResultTicket, type ResultTicketInput } from './result-ticket-card.js';
 import { handleRecapPost } from './routes/recap.js';
 import type { ApiRuntimeDependencies } from './server.js';
 
@@ -185,6 +187,8 @@ function world(
       listRecent: async () =>
         [...settlements].sort((left, right) => right.created_at.localeCompare(left.created_at)),
       listByPick: async (pickId: string) => settlements.filter((row) => row.pick_id === pickId),
+      listByPickIds: async (ids: readonly string[]) =>
+        new Map(ids.map((id) => [id, settlements.filter((row) => row.pick_id === id)])),
     },
     picks: {
       ...repositories.picks,
@@ -398,14 +402,101 @@ test('recap cards: several cappers get a summary, then one card each, best units
   assert.deepEqual(cards[0]!.files.map((f) => f.name), ['recap-1.png', 'recap-2.png', 'recap-3.png']);
 });
 
-test('recap cards: weekly and monthly get the summary card only, also for one capper', async () => {
+test('recap cards: weekly and monthly get one card, named for the capper when there is one', async () => {
   for (const period of ['weekly', 'monthly'] as const) {
     const { cards } = await post(world(december16(), { settledAt: inWindow(period) }), period);
     assert.equal(cards.length, 1, period);
     const alts = (cards[0]!.payload['attachments'] as { description: string }[]).map((a) => a.description);
     assert.equal(alts.length, 1, period);
-    assert.match(alts[0]!, new RegExp(`^${period.toUpperCase()} RECAP, .*All cappers: 1-4`, 'u'), period);
+    assert.match(alts[0]!, new RegExp(`^${period.toUpperCase()} RECAP, .*griff843: 1-4`, 'u'), period);
+    const two = world([...december16(), { sample: DECEMBER_16[3]!, result: 'win', capperId: 'b' }], {
+      cappers: { [GRIFF]: 'griff843', b: 'Capper B' },
+      settledAt: inWindow(period),
+    });
+    const several = (await post(two, period)).cards[0]!.payload['attachments'] as { description: string }[];
+    assert.equal(several.length, 1, period);
+    assert.match(several[0]!.description, /All cappers: 2-4.*Capper B: 1-0.*griff843: 1-4/su, period);
   }
+});
+
+test('recap cards: the monthly goes out moving, and still when the motion fails, is slow or is too large', async () => {
+  const monthly = () => post(world(december16(), { settledAt: inWindow('monthly') }), 'monthly');
+  const moved = await monthly();
+  assert.deepEqual(moved.cards[0]!.files.map((f) => f.name), ['recap-1.webp']);
+  assert.equal((moved.cards[0]!.payload['attachments'] as { filename: string }[])[0]!.filename, 'recap-1.webp');
+  assert.ok(moved.cards[0]!.files[0]!.bytes > 10_000);
+  const weekly = await post(world(december16(), { settledAt: inWindow('weekly') }), 'weekly');
+  assert.deepEqual(weekly.cards[0]!.files.map((f) => f.name), ['recap-1.png']);
+  const cards = await import('@unit-talk/presentation-cards');
+  const broken: (() => Promise<Buffer | null>)[] = [
+    async () => null,
+    async () => Buffer.alloc(800 * 1024 + 1),
+    async () => {
+      throw new Error('no memory');
+    },
+    () => new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+  ];
+  try {
+    for (const movingTriangles of broken) {
+      recapCardsTestHooks.loadCards = async () => ({ ...cards, movingTriangles });
+      recapCardsTestHooks.limits = { movingMs: 200 };
+      const still = await monthly();
+      assert.deepEqual(still.cards[0]!.files.map((f) => f.name), ['recap-1.png']);
+      assert.ok(still.lines.some((line) => line['event'] === 'recap-cards.still'));
+    }
+  } finally {
+    delete recapCardsTestHooks.loadCards;
+    delete recapCardsTestHooks.limits;
+  }
+});
+
+test('recap cards: weekly and monthly count voids and corrections in a note, and keep their card', async () => {
+  for (const period of ['weekly', 'monthly'] as const) {
+    const [first, ...rest] = december16();
+    const inputs: PickInput[] = [{ ...first!, lateCorrection: true }, ...rest, { sample: DECEMBER_16[0]!, result: 'void' }];
+    const { cards, result } = await post(world(inputs, { settledAt: inWindow(period) }), period);
+    assert.ok(result.ok);
+    assert.equal(cards.length, 1, period);
+    const alt = (cards[0]!.payload['attachments'] as { description: string }[])[0]!.description;
+    // The corrected pick counts once, with its newest result. The void is in no record.
+    assert.match(alt, new RegExp(`griff843: ${first!.result === 'win' ? '0-5' : '2-3'}`, 'u'), period);
+    assert.match(alt, /1 pick void, not counted\. 1 result corrected\./u, period);
+  }
+});
+
+test('recap cards: a weekly recap stays text when only voids are left, or its results cannot be read or have changed', async () => {
+  const settledAt = inWindow('weekly');
+  const voids = await post(world([{ sample: DECEMBER_16[0]!, result: 'void' }], { settledAt }), 'weekly');
+  assert.equal(skipped(voids.lines), 'only-voids');
+  const unreadable = world(december16(), { settledAt });
+  unreadable.settlements.listByPickIds = async () => {
+    throw new Error('read failed');
+  };
+  assert.equal(skipped((await post(unreadable, 'weekly')).lines), 'settlement-read-failed');
+  const changed = world(december16(), { settledAt });
+  const read = changed.settlements.listByPickIds.bind(changed.settlements);
+  changed.settlements.listByPickIds = async (ids) =>
+    new Map(
+      [...(await read(ids))].map(([id, rows]) => [
+        id,
+        [...rows, { ...rows[0]!, result: rows[0]!.result === 'win' ? 'loss' : 'win', corrects_id: rows[0]!.id, created_at: AFTER_WINDOW }],
+      ]),
+    );
+  const late = await post(changed, 'weekly');
+  assert.equal(skipped(late.lines), 'correction');
+  assert.ok(late.sent.length > 0 && late.sent.every((s) => s.kind === 'text'));
+});
+
+test('recap cards: a weekly card labels the days of its window, also over a clock change', () => {
+  assert.deepEqual(recapWindowDays('2026-12-28T16:00:00.000Z', '2027-01-04T16:00:00.000Z'), [
+    'MON 28', 'TUE 29', 'WED 30', 'THU 31', 'FRI 1', 'SAT 2', 'SUN 3',
+  ]);
+  assert.deepEqual(recapWindowDays('2027-03-08T16:00:00.000Z', '2027-03-15T15:00:00.000Z'), [
+    'MON 8', 'TUE 9', 'WED 10', 'THU 11', 'FRI 12', 'SAT 13', 'SUN 14',
+  ]);
+  assert.deepEqual(recapWindowDays('2026-10-26T15:00:00.000Z', '2026-11-02T16:00:00.000Z'), [
+    'MON 26', 'TUE 27', 'WED 28', 'THU 29', 'FRI 30', 'SAT 31', 'SUN 1',
+  ]);
 });
 
 test('recap cards: the card date is the window label, with the weekday for one day', () => {
@@ -1009,13 +1100,15 @@ test('recap cards: a summary has the best play of all cappers behind it, and eac
   );
   assert.ok(daily.svgs[1]!.includes('x="1096" y="28"'), "with the league's logo");
   const weekly = await withPhotos([...december16(), wonProp()], { period: 'weekly' });
-  assert.deepEqual(weekly.svgs.map(playerBehind), [true]);
+  // One capper's weekly names the best play on a line of its own, with the player's head.
+  assert.deepEqual(weekly.svgs.map(heads), [1]);
+  assert.deepEqual(weekly.svgs.map(playerBehind), [false]);
 });
 
 test('recap cards: a weekly summary still draws when its best play cannot be read', async () => {
   const out = await withPhotos([...december16(), wonProp({ ticketType: 'parlay' })], { period: 'weekly' });
   assert.equal(out.cards.length, 1);
-  assert.equal(playerBehind(out.svgs[0]!), false);
+  assert.doesNotMatch(out.svgs[0]!, /BEST PLAY/u);
 });
 
 test('recap cards: a photo that is unconfirmed, missing or slow gives the logo card, never no card', async () => {
@@ -1042,7 +1135,7 @@ test('recap cards: a pick saved without a photo shows the one its player has now
   assert.equal(playerBehind(found.svgs[0]!), true);
   assert.equal(found.confirming.length, 1, 'one player is confirmed once');
   const weekly = await withPhotos([...december16(), unsaved], { period: 'weekly', onFile: PHOTO_URL });
-  assert.equal(playerBehind(weekly.svgs[0]!), true);
+  assert.equal(heads(weekly.svgs[0]!), 1);
   const refused = await withPhotos([...december16(), unsaved], { onFile: PHOTO_URL, confirmed: null });
   assert.equal(refused.cards.length, 1);
   assert.equal(heads(refused.svgs[0]!), 0);
@@ -1077,4 +1170,115 @@ test('recap text names the market in words, and keeps part-of-game bets apart', 
     ['player_1q_points_ou', 'player 1q points'],
   ] as const)
     assert.equal(recapMarketLabel(saved), shown);
+});
+
+// ---------------------------------------------------------------------------
+// The result ticket of one pick
+// ---------------------------------------------------------------------------
+
+async function ticketOf(input: PickInput, change: Partial<ResultTicketInput> = {}, options: Parameters<typeof drawResultTicket>[2] = {}) {
+  const repositories = world([input]);
+  const pick = (await repositories.picks.findPicksByIds(['pick-1'])).get('pick-1')!;
+  const lines: Record<string, unknown>[] = [];
+  const svgs: string[] = [];
+  const cards = await import('@unit-talk/presentation-cards');
+  const bytes = await readFile(
+    new URL('../../../packages/presentation-cards/assets/fixtures/nba-1628369.png', import.meta.url),
+  );
+  const photoCacheDir = await mkdtemp(join(tmpdir(), 'ticket-photos-'));
+  try {
+    const art = await drawResultTicket(
+      {
+        pick,
+        result: 'win',
+        stakeUnits: pick.stake_units!,
+        odds: pick.odds,
+        profitLossUnits: 1.5,
+        legs: [],
+        ...change,
+      },
+      repositories,
+      {
+        photoCacheDir,
+        photoFetchImpl: (async () =>
+          new Response(new Uint8Array(bytes), { headers: { 'content-type': 'image/png' } })) as typeof fetch,
+        loadCards: async () => ({
+          ...cards,
+          resultTicketCard: (...args) => {
+            const card = cards.resultTicketCard(...args);
+            if (card) svgs.push(card.svg);
+            return card;
+          },
+        }),
+        log: (line) => lines.push(line),
+        ...options,
+      },
+    );
+    return { art, svg: svgs[0] ?? '', reason: lines[0]?.['reason'] };
+  } finally {
+    await rm(photoCacheDir, { recursive: true, force: true });
+  }
+}
+
+test('result ticket: a saved prop shows its player, its result and the saved capper name', async () => {
+  resetRecapCardsForTests();
+  const { art, svg } = await ticketOf(wonProp({ eventTime: '2026-12-17T01:00:00.000Z' }));
+  assert.ok(art);
+  assert.ok(art.png.length > 10_000 && art.png.length <= 800 * 1024);
+  assert.match(art.altText, /^WON: Jayson Tatum Over 27\.5 Points\. NYK @ BOS\. .*Wed, Dec 16\. griff843\.$/u);
+  assert.match(svg, /preserveAspectRatio="xMidYMax/u, 'the player');
+  const plain = await ticketOf(wonProp({ thumbnailVerified: false }));
+  assert.ok(plain.art);
+  assert.doesNotMatch(plain.svg, /preserveAspectRatio="xMidYMax/u);
+});
+
+test('result ticket: shows the settled odds, a correction and the legs of a parlay', async () => {
+  const mavericks: PickInput = { sample: DECEMBER_16.find((sample) => sample.id === 'mavericks-ml')!, result: 'win' };
+  const corrected = await ticketOf(mavericks, { odds: 125, correction: { was: 'loss' } });
+  assert.match(corrected.art!.altText, /Odds \+125.*Correction, first posted as lost\.$/u);
+  const legs = [
+    { selection: 'Kings Moneyline', eventName: 'Nets @ Kings', odds: -140, outcome: 'loss' },
+    { selection: 'Nets @ Kings Over 225', eventName: null, odds: -110, outcome: 'pending' },
+  ];
+  const parlay = await ticketOf(mavericks, { legs, result: 'loss', profitLossUnits: -1, odds: 227 });
+  assert.match(parlay.art!.altText, /^LOST: 2-leg parlay \(Kings Moneyline, loss; Nets @ Kings Over 225, not needed\)/u);
+});
+
+test('result ticket: anything unclear gives no ticket and says why', async () => {
+  const pick = december16()[0]!;
+  const cases: [string, Awaited<ReturnType<typeof ticketOf>>][] = [
+    ['stake-or-odds-missing', await ticketOf(pick, { odds: null })],
+    ['does-not-fit', await ticketOf(pick, { profitLossUnits: -1 })],
+    ['capper-missing', await ticketOf({ ...pick, capperId: 'nobody' })],
+    ['leg-unclear', await ticketOf(pick, { legs: [{ selection: 'a', odds: null }, { selection: 'b', odds: -110 }] })],
+    ['unexpected-error', await ticketOf(pick, {}, { loadCards: async () => { throw new Error('secret'); } })],
+  ];
+  for (const [reason, out] of cases) assert.deepEqual([out.reason, out.art], [reason, null]);
+});
+
+test('result ticket: waits for a recap that is drawing, and a recap waits for a ticket', async () => {
+  resetRecapCardsForTests();
+  const cards = await import('@unit-talk/presentation-cards');
+  const order: string[] = [];
+  const slow = (name: string) => async () => {
+    order.push(`${name} starts`);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    order.push(`${name} ready`);
+    return cards;
+  };
+  const pick = december16()[0]!;
+  const [recap, ticket, again] = await Promise.all([
+    drawDirect({ loadCards: slow('recap') }),
+    ticketOf(pick, {}, { loadCards: slow('ticket') }),
+    new Promise<Awaited<ReturnType<typeof drawDirect>>>((resolve) =>
+      setTimeout(() => resolve(drawDirect({ loadCards: slow('second recap') })), 30),
+    ),
+  ]);
+  assert.ok(recap.art && ticket.art && again.art);
+  assert.equal(order.length, 6);
+  for (let i = 0; i < 6; i += 2) assert.equal(order[i]!.replace('starts', 'ready'), order[i + 1]);
+  resetRecapCardsForTests();
+  const late = await ticketOf(pick, {}, { limitMs: 50, loadCards: () => new Promise(() => undefined) });
+  assert.deepEqual([late.reason, late.art], ['too-slow', null]);
+  resetRecapCardsForTests();
 });

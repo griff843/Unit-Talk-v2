@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import sharp from 'sharp';
 import { loadLeagueLogos, validatedArt } from './asset.js';
 import { officialPickCard } from './official-pick.js';
 import { DECEMBER_16, LAYOUT_SAMPLES, buildSample, queuedSample } from './official-pick-samples.js';
+import { movingTriangles } from './moving.js';
 import { NoCard, readPickFacts } from './pick-facts.js';
 import {
   byBestUnits,
   recapCapperCard,
+  recapClimbCard,
+  recapPosterCard,
   recapSummaryCard,
   prepareRecapPhoto,
   recapTotals,
@@ -141,6 +145,106 @@ test('a player photo is on its own row, a team bet keeps its logo, and nothing o
   assert.ok(card.boxes.some((b) => b.id === 'logo1'));
   assert.equal(card.svg.split(photo.head).length - 1, 1);
   assert.equal(card.svg.split(photo.full).length - 1, 1, 'the best play is behind the figures');
+});
+
+const WEEK_START = Date.parse('2026-12-28T16:00:00.000Z');
+const DAY = 24 * 60 * 60 * 1000;
+const week = {
+  startsAt: WEEK_START,
+  endsAt: WEEK_START + 7 * DAY,
+  days: ['MON 28', 'TUE 29', 'WED 30', 'THU 31', 'FRI 1', 'SAT 2', 'SUN 3'],
+};
+/** `count` cappers with `picks` results each, spread over the week. */
+const crowd = (count: number, picks: number) =>
+  Array.from({ length: count }, (_, c) => ({
+    name: `Long Capper Name ${c + 1}`,
+    results: Array.from({ length: picks }, (_, i) => {
+      const won = (i * 7 + c * 3) % 5 < 2 + (c % 3) / 2;
+      return {
+        result: won ? ('win' as const) : ('loss' as const),
+        units: won ? 2.7272727 : -3,
+        stakeUnits: 3,
+        settledAt: WEEK_START + ((i + 0.5) / picks) * 7 * DAY,
+      };
+    }),
+  }));
+const notes = { voids: 3, corrected: 1 };
+const noNotes = { voids: 0, corrected: 0 };
+const weekly = { period: 'weekly' as const, date: 'Dec 28-Jan 3' };
+const monthly = { period: 'monthly' as const, date: 'Dec 2026' };
+const accepted = { rightsPolicy: 'owner-accepted' as const };
+
+test('the weekly climb and the monthly poster hold 1 to 12 cappers with 50 picks each, and nothing overlaps', () => {
+  for (const count of [1, 2, 5, 6, 7, 11, 12]) {
+    const cappers = crowd(count, 50);
+    const totals = recapTotals(cappers.flatMap((capper) => capper.results));
+    for (const [name, card] of [
+      ['climb', recapClimbCard(cappers, weekly, accepted, week, undefined, notes)],
+      ['poster', recapPosterCard(cappers, monthly, accepted, [], notes)],
+    ] as const) {
+      assert.ok(card, `${name} ${count}`);
+      checkBoxes(card, `${name} ${count}`);
+      assert.ok(card.altText.includes(`: ${totals.record}`), `${name} ${count}`);
+      assert.match(card.altText, /3 picks void, not counted\. 1 result corrected\./u);
+      if (name === 'poster') {
+        assert.ok(!card.svg.includes('cappers<'), 'no capper count');
+        // Every units figure has its triangle: the total, and with several cappers each row.
+        const nets = [totals, ...(count > 1 ? cappers.map((capper) => recapTotals(capper.results)) : [])];
+        const pointing = (way: string): number => card.svg.split(`class="${way}"`).length - 1;
+        assert.equal(pointing('up'), nets.filter((net) => net.netUnits > 0).length, `poster ${count}`);
+        assert.equal(pointing('down'), nets.filter((net) => net.netUnits < 0).length, `poster ${count}`);
+      }
+      if (count > 1)
+        for (const capper of cappers)
+          assert.ok(card.svg.includes(`>${capper.name}<`), `${name} ${count} ${capper.name}`);
+    }
+  }
+  for (const count of [0, 13]) {
+    assert.equal(recapClimbCard(crowd(count, 3), weekly, accepted, week, undefined, noNotes), null);
+    assert.equal(recapPosterCard(crowd(count, 3), monthly, accepted, [], noNotes), null);
+  }
+});
+
+test('one capper has their best plays named, with photo or logo, and no note without voids or corrections', async () => {
+  const photo = await fixturePhoto();
+  const prop = { ...(await row('prop-photo', { result: 'win', units: 3.81, stakeUnits: 4 })), photo };
+  const team = await row('mavericks-ml', { result: 'win', units: 2, stakeUnits: 1 });
+  const marked = (picks: number, at: number) =>
+    crowd(1, picks).map((capper) => ({ ...capper, results: capper.results.map((result, i) => ({ ...result, best: i === at })) }));
+  const climb = recapClimbCard(marked(12, 5), weekly, accepted, week, prop, noNotes);
+  const poster = recapPosterCard(crowd(1, 12), monthly, accepted, [prop, team, prop], noNotes);
+  assert.ok(climb && poster);
+  for (const [name, card] of [['climb', climb], ['poster', poster]] as const) {
+    checkBoxes(card, name);
+    assert.ok(card.svg.includes(photo.head), name);
+    assert.doesNotMatch(card.altText, /void|corrected/u, name);
+    assert.match(card.altText, /Best play/u, name);
+  }
+  assert.ok(poster.svg.includes(team.view.team!.logo!));
+  // On the weekly graph the label finds free room at any point, in a quiet and a busy week.
+  for (const picks of [1, 2, 9, 30, 60])
+    for (const at of new Set([0, Math.floor(picks / 2), picks - 1])) {
+      const card = recapClimbCard(marked(picks, at), weekly, accepted, week, prop, notes);
+      assert.ok(card, `${picks} ${at}`);
+      checkBoxes({ ...card, boxes: card.boxes.filter((box) => !box.id.startsWith('tick')) }, `${picks} ${at}`);
+      assert.ok(card.boxes.some((box) => box.id === 'best'), `${picks} ${at}`);
+    }
+});
+
+test('the poster moves its triangles in an animated WebP that starts with the still picture', async () => {
+  const poster = recapPosterCard(crowd(12, 50), monthly, accepted, [], notes)!;
+  const moving = await movingTriangles(Buffer.from(poster.svg));
+  assert.ok(moving);
+  assert.ok(moving.length < 800 * 1024, `${moving.length} bytes`);
+  const { pages, width, pageHeight, loop, delay } = await sharp(moving, { animated: true }).metadata();
+  assert.deepEqual([pages, width, pageHeight, loop], [23, poster.width, poster.height, 0]);
+  assert.deepEqual([...new Set(delay)], [80, 40], 'the strip of the total and the strip of the rows take turns');
+  const frame = async (page: number): Promise<Buffer> => sharp(moving, { page }).removeAlpha().raw().toBuffer();
+  const [first, third] = [await frame(0), await frame(6)];
+  let changed = 0;
+  for (let i = 0; i < first.length; i += 3) if (Math.abs(first[i]! - third[i]!) > 40) changed += 1;
+  assert.ok(changed > 300 && changed < 30_000, `only the triangles move: ${changed} pixels`);
+  assert.equal(await movingTriangles(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')), null);
 });
 
 test('the background is the player, else the team logo, else the plain mark', async () => {

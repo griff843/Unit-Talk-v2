@@ -5,7 +5,8 @@
 **Updated:** 2026-12-31 (player photos on recap cards, market names in words); 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
 > **Owner decision, 2026-12-16** (GitHub issue #1747): daily at 11:00 AM, weekly on Monday at 6:00 PM, monthly on
-> the 1st at 8:00 PM ET. Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
+> the 1st at 8:00 PM ET. **Owner decision, 2027-01-01:** the monthly moves to the first Monday of the month, same hour.
+> Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
 
 ---
 
@@ -31,10 +32,10 @@ The scheduler ticks every minute. Each period posts at its own slot, as its own 
 |-------|---------------|----------|
 | `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
 | `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
-| `monthly` | 20:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
+| `monthly` | 20:00 on the first Monday of the month | `RECAP_MONTHLY_POST_HOUR_ET`, `isMonthlyPostDay` (confirmed by Griff 2026-12-16 and 2027-01-01) |
 
 - A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
-- The 1st of a month has the daily at 11:00 and the monthly at 20:00. When it is a Monday, the weekly posts between them.
+- The first Monday of a month has three: the monthly posts at 20:00, after the daily and the weekly. The 1st has no monthly unless it is that Monday.
 - Outside these minutes nothing fires.
 - On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
 
@@ -66,7 +67,7 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 ### Monthly
 
 - `startsAt`: the 1st of the previous ET month at 11:00 ET
-- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 the same day.
+- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 on the first Monday, up to six days later. Results from those days belong to the next monthly.
 - The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
 
@@ -224,8 +225,9 @@ No separate dev channel routing is implemented in the runtime. Dev isolation is 
 
 ## 12. Recap Cards
 
-WORK-2026121592. Picture cards added to a recap that has already posted, in the look Griff approved on
-2026-12-16.
+WORK-2026121592. Picture cards posted in place of a recap's text, in one post that is never edited (#2151).
+The daily keeps the look Griff approved on 2026-12-16. The weekly and the monthly each have a look of their own
+(Griff, 2027-01-01).
 
 **Switch.** A row named `recap-cards` in the live switch table (`delivery_kill_switch`), read through
 `isKilled`. Cards run only when that row exists and says not killed. A missing row, a failed read or no
@@ -241,17 +243,32 @@ check, to stay within 80% of 512 MB.
 |-------|-------|
 | Daily, one capper | One card: name, record, units, ROI and each pick |
 | Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
-| Weekly and monthly | The summary card only, also for one capper |
+| Weekly | One card, the climb: each capper's units through the week, as a line |
+| Monthly | One card, the gold poster: the record, units and ROI large on gold |
 
 Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
 a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
 and results as the text.
 
+**Weekly and monthly.** Both hold up to 12 cappers with 50 or more picks each.
+
+- **The climb** moves a line at each pick's first settled result, by what the pick's newest result is worth. One
+  capper gets a dot per pick, and the best play is named on the graph at its own dot. With several, the five with the best units have a
+  color and a number, the others are thin gray lines, and all are listed below in order of units.
+- **The gold poster** lists one capper's three best plays, or every capper in order of units.
+  A green triangle points up at units won, a red one down at units lost (Griff, 2027-01-02).
+  They move: the card posts as an animated WebP whose first frame is the whole still picture. When the motion fails,
+  takes over 15 seconds or is over 800 KB, the still picture posts instead.
+- **Voids and corrections** don't send these two back to text, since a busy period nearly always has one. A void is in
+  no record, units or ROI. A corrected pick counts once, with its newest result. A note on the card gives both counts.
+- **Best plays** are wins in the Top Play order (§5), with the player's photo or the team's logo. When one of them
+  can't be read with certainty, the card leaves the whole section out.
+
 **Player photos** (asked for by Griff, 2026-12-31; the look approved on 2026-12-16 had team logos only).
 
 - **On a row:** a player prop shows the player's photo with the team's logo beside it. A team bet shows the logo.
 - **Behind the figures:** the highest winning play of the card, in the Top Play order (§5). A capper card uses that
-  capper's best win, and a summary the best win of the whole recap. A prop shows the player, a team bet the team's
+  capper's best win, and a daily summary the best win of the whole recap. A prop shows the player, a team bet the team's
   logo. A game total, or a card without a win, keeps the Unit Talk mark. It is decoration, so the alt text doesn't name it.
 - **The standard** is the live pick card (Griff, 2026-12-31): recaps keep its look, with only small changes. So the best
   win is at full brightness on its team's color, and the figures have a soft shadow to stay readable over it.
@@ -268,21 +285,18 @@ and results as the text.
 
 **Order, all or nothing.**
 
-1. The text posts and is recorded as sent exactly as without cards, page by page.
-2. Only when this run posted every page: the switch and both stops (`official-picks`,
-   `human-capper-recaps`) are read, then every settlement row of every pick in the recap.
-3. The cards are drawn one at a time. In one API process, card steps run one after another.
-4. The switch and stops are read again, then one edit adds every image to the recap's first message.
-   The text embed keeps its words; the first image goes in it, and each further image gets its own
-   embed, so there are at most 10.
-5. One try. A failure, a refusal or a timeout leaves the text as it is and is never retried. A later
-   run finds the recap already sent and posts and edits nothing.
+1. Before anything posts, the switch and both stops (`official-picks`, `human-capper-recaps`) are read, then every
+   settlement row of every pick in the recap.
+2. The cards are drawn one at a time, within 45 seconds. In one API process, card steps run one after another.
+3. The switch and stops are read again. The recap is worked out again too, and a changed one drops the cards.
+4. One message holds every image and no text. Without cards, the text posts as it did before cards existed.
 
 **Text only** when any of these holds, logged with a fixed word and no names or pick contents:
 
-- a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
+- for a daily, a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
   isn't a win, loss or push. All rows count, whenever saved, also after the window closed
-- a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- for a daily, a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- for a weekly or monthly, only voids are left, or a pick's newest result is no longer the one in the recap
 - a pick without a saved stake, odds or capper, or a capper without a saved name, or two cappers with
   the same shown name
 - the 5,000 settlement read limit was reached
@@ -290,13 +304,9 @@ and results as the text.
   (parlays among them)
 - more than 12 cappers on a summary, or more than 10 images
 - a name or bet that doesn't fit, or an image over 800 KB
-- part of the recap was posted by an earlier run
 - the switch is off or unreadable, or a stop is on
-- more than 45 seconds for the reads and drawing, or more than 20 seconds for the last checks and
-  the edit
-
-If image work is still running 90 seconds after a card step started, cards stay off until the API
-restarts.
+- more than 45 seconds for the wait for a turn, the reads and the drawing together
+- image work of an earlier recap is still running
 
 **Fonts.** The API image sets `FONTCONFIG_FILE` to the card package's `fonts.conf` before the process
 starts, as the worker image does.
