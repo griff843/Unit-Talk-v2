@@ -243,6 +243,43 @@ test('the collector runs the checks between rounds, and only when they are on', 
   }
 });
 
+test('the checks stop while the collector is paused by its budget check, and go on after a good one', async () => {
+  let checked = 0;
+  let cycle = 0;
+  const during: number[] = [];
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const budget = {
+    startCycle: () => void (cycle += 1), endCycle: async () => {}, renew: async () => {},
+    gate: async () => ({ action: 'run' }),
+    // One unreadable size pauses the second round.
+    checkStorage: async () => (cycle === 2 ? { action: 'pause', reason: 'the database size could not be read' } : { action: 'run' }),
+    recordAccountUsage: async () => ({ action: 'run' }),
+    hasSpare: () => true, reserve: async () => ({ at: 0, objects: 0 }), settle: () => {}, accessConfirmed: () => {},
+  } as unknown as SgoUsageBudget;
+  await runIngestorCycles({
+    repositories: createInMemoryIngestorRepositoryBundle(),
+    leagues: ['NBA'], apiKey: 'test-key', maxCycles: 4, skipResults: true, sgoBudget: budget,
+    sleep: async () => {
+      // A check already running when the round ended may still finish.
+      await wait(30);
+      const before = checked;
+      await wait(120);
+      during.push(checked - before);
+    },
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get('eventIDs') === 'a') checked += 1;
+      return url.searchParams.has('eventIDs') ? reply(url) : Response.json({ data: [] });
+    },
+    logger: { info: () => {}, warn: () => {} },
+    openPickChecks: {
+      intervalMs: 20,
+      readOpenPicks: async () => [game('a', { gameLines: true, startsAt: new Date(Date.now() + HOUR).toISOString() })],
+    },
+  });
+  assert.deepEqual(during.map((count) => count > 0), [true, false, true]);
+});
+
 test('open picks are read by game, without Track Only ones, and a broken read throws', async () => {
   const originalFetch = globalThis.fetch;
   const requests: URL[] = [];

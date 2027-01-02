@@ -1,3 +1,4 @@
+import { SELF_SETTLING_SPORTS } from '@unit-talk/contracts';
 import Link from '@/components/OperatorLink';
 import { StatCard, InternalLabelBadge, Table, TableHead, TableBody, Th, Td, EmptyState, SeverityBadge } from '@/components/ui';
 import { getResultsOpsSnapshot, type ResultsOpsSnapshot, type SettlementOpsRow, type DeliveredAwaitingSettlementRow, type TrackOnlyAwaitingSettlementRow, type SettlementPage } from '@/lib/data/results-ops';
@@ -357,6 +358,8 @@ export default async function SettlementPage({
               Human-capper picks that carry a server delivery authorization, reached members, and have no
               settlement record yet. No age threshold applies — a pick delivered today appears here as soon
               as it is delivered, because the per-pick recap is part of the same transaction.
+              Only {SELF_SETTLING_SPORTS.join(', ')} picks settle by themselves. In every other sport, check
+              the official score and enter the result here. It is posted and counted once you do.
             </p>
             {snapshot.deliveredAwaitingSettlement.length > 0 && (() => {
               // `hasSentDelivery: true` is sound for this list specifically: the query

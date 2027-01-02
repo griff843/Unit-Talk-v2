@@ -10,6 +10,7 @@ import {
   resolveStakeUnits,
   settledProfitLossUnits,
 } from '@unit-talk/domain';
+import { findHandSettledSport } from './official-pick-sports.js';
 import { normalizePickMarketKey } from './pick-market-key.js';
 import { readReplacedResult } from './settlement-correction.js';
 import type { SettledPickResult, StakeUnitsResolution } from '@unit-talk/domain';
@@ -176,6 +177,12 @@ export const MANUAL_PLAYER_UNVERIFIED_IDENTITY_SKIP_REASON =
 // the reason above, and in neither set below for the same reason.
 export const MANUAL_EVENT_IDENTITY_UNVERIFIED_SKIP_REASON =
   'manual_event_identity_unverified';
+
+/**
+ * An official pick in a sport whose automatic results are not proven yet. Nothing is recorded,
+ * counted or posted until a person enters the result. Permanent policy like the reasons above.
+ */
+export const SPORT_SETTLED_BY_HAND_SKIP_REASON = 'sport_settled_by_hand';
 
 const IDENTITY_SKIP_REASONS = new Set([
   'event_id_mismatch',
@@ -856,6 +863,21 @@ async function executeGradingPass(
           pickId: pick.id,
           outcome: 'skipped',
           reason: 'settlement_already_exists',
+        });
+        continue;
+      }
+
+      // Before any result is read, so a cancelled game is not voided here either. Track Only
+      // picks go on: theirs are the results that prove a sport.
+      if (
+        isHumanCapperDeliveryAuthorized(asRecord(pick.metadata)) &&
+        !isEvidencePlanePick(pick) &&
+        findHandSettledSport(pick.metadata) !== null
+      ) {
+        details.push({
+          pickId: pick.id,
+          outcome: 'skipped',
+          reason: SPORT_SETTLED_BY_HAND_SKIP_REASON,
         });
         continue;
       }
