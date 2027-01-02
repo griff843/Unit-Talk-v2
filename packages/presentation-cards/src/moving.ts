@@ -72,10 +72,12 @@ export async function movingTriangles(svg: Buffer): Promise<Buffer | null> {
     // Drawn over the picture so far, which stays.
     return chunk('ANMF', Buffer.concat([head, pictureChunks(webp)]));
   };
+  // No triangle stands on a picture, so the strips leave the pictures out and never decode them again.
+  const plain = still.replace(/<image [^>]*\/>/gu, '');
   const body = [await frameOf(still, { left: 0, top: 0, width, height }, STEP_MS)];
   for (let step = 1; step < STEPS; step += 1) {
     const swing = Math.sin((step / STEPS) * 2 * Math.PI);
-    const moved = still.replace(TRIANGLE, (path, way: string, _x, _from, side: string) =>
+    const moved = plain.replace(TRIANGLE, (path, way: string, _x, _from, side: string) =>
       path.replace('<path', `<path transform="translate(0 ${((way === 'up' ? -1 : 1) * swing * Number(side) * REACH).toFixed(2)})"`),
     );
     for (const strip of strips)

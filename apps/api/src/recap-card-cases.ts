@@ -416,6 +416,8 @@ test('recap cards: weekly and monthly get one card, named for the capper when th
     const several = (await post(two, period)).cards[0]!.payload['attachments'] as { description: string }[];
     assert.equal(several.length, 1, period);
     assert.match(several[0]!.description, /All cappers: 2-4.*Capper B: 1-0.*griff843: 1-4/su, period);
+    // The poster shows the month's best play, so it says which one that is.
+    assert.equal(/Best play: .+, \+/u.test(several[0]!.description), period === 'monthly', period);
   }
 });
 
@@ -444,6 +446,16 @@ test('recap cards: the monthly goes out moving, and still when the motion fails,
       assert.deepEqual(still.cards[0]!.files.map((f) => f.name), ['recap-1.png']);
       assert.ok(still.lines.some((line) => line['event'] === 'recap-cards.still'));
     }
+    // A still picture over the limit doesn't matter while the moving one, which goes out, is within it.
+    delete recapCardsTestHooks.limits;
+    const heavy: typeof cards.renderCard = async (...args) => {
+      const card = await cards.renderCard(...args);
+      return card && { ...card, png: Buffer.concat([card.png, Buffer.alloc(800 * 1024)]) };
+    };
+    recapCardsTestHooks.loadCards = async () => ({ ...cards, renderCard: heavy });
+    assert.deepEqual((await monthly()).cards[0]!.files.map((f) => f.name), ['recap-1.webp']);
+    recapCardsTestHooks.loadCards = async () => ({ ...cards, renderCard: heavy, movingTriangles: async () => null });
+    assert.equal((await monthly()).cards.length, 0, 'neither fits, so the text goes out');
   } finally {
     delete recapCardsTestHooks.loadCards;
     delete recapCardsTestHooks.limits;

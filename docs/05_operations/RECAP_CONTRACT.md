@@ -244,7 +244,7 @@ check, to stay within 80% of 512 MB.
 | Daily, one capper | One card: name, record, units, ROI and each pick |
 | Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
 | Weekly | One card, the climb: each capper's units through the week, as a line |
-| Monthly | One card, the gold poster: the record, units and ROI large on gold |
+| Monthly | One card, the gold poster: the record beside the month's best play, with units and ROI below |
 
 Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
 a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
@@ -256,9 +256,12 @@ and results as the text.
   capper gets a dot per pick, and the best play is named on the graph at its own dot. With several, the five with the best units have a
   color and a number, the others are thin gray lines, and all are listed below in order of units.
 - **The gold poster** lists one capper's three best plays, or every capper in order of units.
+  Beside the record stands the month's best play, melting into the gold (Griff, 2027-01-02): the player with the team's
+  logo faint behind, or for a team bet or a missing photo the team's logo. A game total shows both logos, and a month
+  without a win the Unit Talk mark. With several cappers a line names the play.
   A green triangle points up at units won, a red one down at units lost (Griff, 2027-01-02).
   They move: the card posts as an animated WebP whose first frame is the whole still picture. When the motion fails,
-  takes over 15 seconds or is over 800 KB, the still picture posts instead.
+  takes over 15 seconds or is over 800 KB, the still picture posts instead. A still over 800 KB loses its player photo.
 - **Voids and corrections** don't send these two back to text, since a busy period nearly always has one. A void is in
   no record, units or ROI. A corrected pick counts once, with its newest result. A note on the card gives both counts.
 - **Best plays** are wins in the Top Play order (§5), with the player's photo or the team's logo. When one of them

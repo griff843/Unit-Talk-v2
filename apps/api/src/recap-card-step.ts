@@ -630,13 +630,14 @@ export async function drawRecapCards(options: RecapCardOptions): Promise<RecapAr
           corrected: counted.filter(({ pick }) => histories.get(pick.id)!.some((row) => row.corrects_id !== null)).length,
         };
         const weekly = detail.summary.period === 'weekly';
-        // Only one capper's card names plays. All of them or none: "best plays" without the best would be wrong.
+        // All the plays or none: "best plays" without the best would be wrong. With several cappers
+        // only the monthly names one, the best of them all.
         const [bestPlay] = topWins(groups[0]!.picks, 1);
         let plays: RecapCardRow[] = [];
-        if (groups.length === 1)
+        if (groups.length === 1 || !weekly)
           try {
-            for (const entry of topWins(groups[0]!.picks, weekly ? 1 : 3))
-              plays.push(await drawnRow(entry, groups[0]!.name));
+            for (const entry of topWins(groups.flatMap((group) => group.picks), weekly || groups.length > 1 ? 1 : 3))
+              plays.push(await drawnRow(entry, groups.find((group) => group.picks.includes(entry))!.name));
           } catch {
             inTime();
             plays = [];
@@ -726,14 +727,17 @@ export async function drawRecapCards(options: RecapCardOptions): Promise<RecapAr
             { rightsPolicy: RIGHTS, deadlineMs: Math.min(10_000, left()), cache: new cards.RenderCache(0), onWork: trackImage },
           );
         };
+        const monthly = detail.summary.period === 'monthly';
         let card = await render(false);
-        if (drawing.photos && (!card || card.png.length > MAX_RECAP_PNG_BYTES)) {
+        // The moving picture is far smaller than the still one, so only the one that goes out must fit.
+        let moving = monthly && card ? await movingOf(card) : undefined;
+        if (drawing.photos && (!card || (!moving && card.png.length > MAX_RECAP_PNG_BYTES))) {
           await Promise.all(images);
           card = await render(true);
+          moving = monthly && card ? await movingOf(card) : undefined;
         }
         if (!card) throw new TextOnly('not-drawn');
-        if (card.png.length > MAX_RECAP_PNG_BYTES) throw new TextOnly('image-too-large');
-        const moving = detail.summary.period === 'monthly' ? await movingOf(card) : undefined;
+        if (!moving && card.png.length > MAX_RECAP_PNG_BYTES) throw new TextOnly('image-too-large');
         drawn.push(moving ? { ...card, moving } : card);
       }
       // Again, since drawing takes a while.

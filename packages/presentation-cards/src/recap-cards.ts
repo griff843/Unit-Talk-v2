@@ -14,7 +14,7 @@ import {
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.4.0';
+export const RECAP_CARD_VERSION = '1.5.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -593,9 +593,40 @@ function card(
   };
 }
 
+const POSTER_BAR = 742;
+/** Light rays from behind the player, as on a printed poster. */
+const RAYS = Array.from({ length: 28 }, (_, i) => {
+  const at = (angle: number): string => `${Math.round(760 + 1700 * Math.cos(angle))} ${Math.round(470 + 1700 * Math.sin(angle))}`;
+  return `M760 470 L${at((i * Math.PI) / 14)} L${at(((i + 0.5) * Math.PI) / 14)} Z`;
+}).join(' ');
+const posterDefs = (height: number): string =>
+  '<linearGradient id="poster" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE9A9"/><stop offset=".3" stop-color="#E2BC5C"/><stop offset=".62" stop-color="#C6963A"/><stop offset="1" stop-color="#9A6C1E"/></linearGradient>' +
+  '<radialGradient id="shine" gradientUnits="userSpaceOnUse" cx="760" cy="450" r="520"><stop offset="0" stop-color="#FFF6D2" stop-opacity=".95"/><stop offset=".5" stop-color="#FFE9A8" stop-opacity=".35"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
+  '<radialGradient id="rays" gradientUnits="userSpaceOnUse" cx="760" cy="470" r="900"><stop offset="0" stop-color="#6B4708" stop-opacity=".13"/><stop offset="1" stop-color="#6B4708" stop-opacity=".03"/></radialGradient>' +
+  `<linearGradient id="melt" gradientUnits="userSpaceOnUse" x1="0" y1="200" x2="0" y2="${POSTER_BAR}"><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>` +
+  `<mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="${height}"><rect y="200" width="1080" height="${POSTER_BAR - 200}" fill="url(#melt)"/></mask>`;
 /**
- * The monthly recap: a gold poster with the record, then the cappers in order of units. With one
- * capper the list would repeat the figures, so it shows that capper's best plays instead.
+ * The best play beside the record, melting into the gold: the player with the team's logo faint
+ * behind, else the team's logo, else both teams' logos, else our own mark. Decoration, not a layout box.
+ */
+function posterArt(best?: RecapCardRow): string {
+  const { team, away, home } = best?.view ?? {};
+  const photo = best?.photo && !best.photo.framed ? best.photo : undefined;
+  if (photo)
+    return (
+      (team?.logo ? picture(team.logo, 560, 250, 480, 0.2) : '') +
+      `<g mask="url(#fade)"><image href="${photo.full}" x="392" y="222" width="712" height="520" preserveAspectRatio="xMidYMax meet"/></g>`
+    );
+  if (team?.logo) return picture(team.logo, 610, 335, 400, 0.55);
+  if (best && !team && away?.logo && home?.logo)
+    return picture(away.logo, 540, 410, 250, 0.55) + picture(home.logo, 790, 410, 250, 0.55);
+  return `<g opacity=".1">${emblem(600, 400, 270).replaceAll('#FFFFFF', BLACK)}</g>`;
+}
+
+/**
+ * The monthly recap: a gold poster with the record beside the month's best play, then the cappers in
+ * order of units. With one capper the list would repeat the figures, so it shows that capper's best
+ * plays instead. `plays` starts with the best one. With several cappers only that one is used.
  */
 export function recapPosterCard(
   cappers: readonly RecapCapperTotals[],
@@ -609,76 +640,91 @@ export function recapPosterCard(
   const d = new Drawing(),
     one = cappers.length === 1,
     totals = recapTotals(cappers.flatMap((c) => c.results)),
-    note = noteText(notes);
+    note = noteText(notes),
+    best = plays[0],
+    bestText = best && playText(best);
   const [short = '', year = ''] = head.date.split(' ');
   const month = MONTHS.find((name) => name.startsWith(short) && short.length === 3);
-  const top = one ? 752 : 592,
-    step = one ? 100 : 84,
+  const top = POSTER_BAR,
     list = one ? plays.length : cappers.length,
-    from = top + 120 + (one && list ? 74 : 14),
-    height = from + list * step + (note ? 76 : 44);
+    step = list > 6 ? 76 : 88,
+    from = top + 132 + (bestText ? 64 : 8),
+    height = from + list * step + (note ? 72 : 40);
   const ink = { fill: BLACK } as const;
   let b =
     `<rect width="1080" height="${height}" fill="url(#poster)"/>` +
-    `<g opacity=".07">${emblem(250, top - 280, 620).replaceAll('#FFFFFF', BLACK)}</g>` +
-    emblem(64, 56, 34).replaceAll('#FFFFFF', BLACK) +
-    d.text('brand', 130, 80, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19, ...ink }).svg +
-    (one ? d.text('who', 1016, 80, cappers[0]!.name, { size: 32, width: 560, floor: 20, anchor: 'end', ...ink }).svg : '') +
-    d.text('month', 58, 262, (month ?? head.date).toUpperCase(), { size: 190, width: 958, floor: 80, ...ink }).svg +
-    d.text('title', 64, 312, `${title(head.period)}${month ? ` ${year}` : ''}`, { size: 32, tracking: 0.14, ...ink }).svg +
-    d.text('record', 52, one ? 712 : 560, totals.record, { size: one ? 500 : 280, width: 964, floor: 120, ...ink }).svg +
-    `<rect x="64" y="${top}" width="952" height="120" fill="${BLACK}"/>` +
-    trend(totals.netUnits, 92, top + 90, 60) +
-    d.text('units', round(totals.netUnits) ? 170 : 92, top + 94, columnUnits(totals.netUnits), {
-      size: 92,
-      width: 370,
+    `<path d="${RAYS}" fill="url(#rays)"/>` +
+    `<rect width="1080" height="${top}" fill="url(#shine)"/>` +
+    emblem(56, 46, 36).replaceAll('#FFFFFF', BLACK) +
+    d.text('brand', 126, 72, 'UNIT TALK', { size: 20, weight: 600, tracking: 0.19, ...ink }).svg +
+    (one ? d.text('who', 1024, 74, cappers[0]!.name, { size: 34, width: 560, floor: 20, anchor: 'end', ...ink }).svg : '') +
+    d.text('month', 52, 318, (month ?? head.date).toUpperCase(), { size: 268, width: 982, floor: 80, ...ink }).svg +
+    // In front of the month. Without words for the play, nothing would say who this is.
+    posterArt(bestText ? best : undefined) +
+    d.text('title', 56, 372, `${title(head.period)}${month ? ` ${year}` : ''}`, { size: 32, tracking: 0.13, ...ink }).svg +
+    // Narrow enough to stay clear of the player.
+    d.text('record', 52, 656, totals.record, { size: 330, width: 442, floor: 90, ...ink }).svg +
+    `<rect y="${top}" width="1080" height="124" fill="${BLACK}"/><rect y="${top}" width="1080" height="5" fill="url(#gold)"/>` +
+    trend(totals.netUnits, 56, top + 94, 62) +
+    d.text('units', round(totals.netUnits) ? 136 : 56, top + 98, columnUnits(totals.netUnits), {
+      size: 98,
+      width: 400,
       floor: 50,
       fill: unitsColor(totals.netUnits),
     }).svg +
-    d.text('roi', 988, top + 94, `${roiText(totals.roiPercent)} ROI`, {
-      size: 62,
-      width: 420,
+    d.text('roi', 1024, top + 96, `${roiText(totals.roiPercent)} ROI`, {
+      size: 66,
+      width: 440,
       floor: 36,
       anchor: 'end',
       fill: 'url(#gold)',
     }).svg;
   const said: string[] = [];
-  const rule = (y: number): string => `<rect x="64" y="${y}" width="952" height="3" fill="${BLACK}"/>`;
-  if (one) {
-    if (list)
-      b += d.text('plays', 64, top + 176, list === 1 ? 'BEST PLAY' : 'BEST PLAYS', { size: 30, tracking: 0.14, ...ink }).svg;
+  const rule = (y: number): string => `<rect x="56" y="${y}" width="968" height="3" fill="${BLACK}"/>`;
+  if (bestText)
+    b += d.text('plays', 56, top + 176, one ? (list === 1 ? 'BEST PLAY' : 'BEST PLAYS') : `BEST PLAY: ${bestText.toUpperCase()}, ${shortUnits(best.units)}`, {
+      size: 30,
+      width: 968,
+      floor: 18,
+      tracking: one ? 0.14 : 0.08,
+      ...ink,
+    }).svg;
+  if (one)
     for (const [i, row] of plays.entries()) {
       const y = from + i * step,
         text = playText(row);
       if (!text) return null;
       b +=
         rule(y) +
-        playArt(row, 106, y + 51, 42) +
-        d.text(`play${i}`, 172, y + 68, text, { size: 46, width: 640, floor: 24, ...ink }).svg +
-        trend(row.units, 986, y + 66, 30, ON_GOLD) +
-        d.text(`units${i}`, 972, y + 68, columnUnits(row.units), { size: 50, width: 150, floor: 30, anchor: 'end', ...ink }).svg;
+        playArt(row, 94, y + 45, 36) +
+        d.text(`play${i}`, 154, y + 60, text, { size: 46, width: 640, floor: 24, ...ink }).svg +
+        trend(row.units, 992, y + 58, 32, ON_GOLD) +
+        d.text(`units${i}`, 978, y + 60, columnUnits(row.units), { size: 50, width: 150, floor: 30, anchor: 'end', ...ink }).svg;
       said.push(`Best play: ${text}, ${shortUnits(row.units)}.`);
     }
-  } else
+  else {
     for (const [i, capper] of byBestUnits(cappers).entries()) {
       const t = recapTotals(capper.results),
-        y = from + i * step;
+        y = from + i * step,
+        line = y + Math.round(step * 0.68);
       b +=
-        (i ? rule(y) : '') +
-        d.text(`rank${i}`, 64, y + 60, String(i + 1), { size: 50, ...ink }).svg +
-        d.text(`capper${i}`, 128, y + 60, capper.name, { size: 50, width: 340, floor: 22, ...ink }).svg +
-        d.text(`record${i}`, 550, y + 60, t.record, { size: 46, width: 150, floor: 26, anchor: 'middle', ...ink }).svg +
-        d.text(`roi${i}`, 714, y + 58, roiText(t.roiPercent), { size: 36, width: 150, floor: 22, weight: 600, anchor: 'middle', ...ink }).svg +
-        trend(t.netUnits, 986, y + 58, 30, ON_GOLD) +
-        d.text(`units${i}`, 972, y + 60, columnUnits(t.netUnits), { size: 52, width: 158, floor: 30, anchor: 'end', ...ink }).svg;
+        (i || bestText ? rule(y) : '') +
+        d.text(`rank${i}`, 56, line, String(i + 1), { size: 48, ...ink }).svg +
+        d.text(`capper${i}`, 118, line, capper.name, { size: 46, width: 340, floor: 22, ...ink }).svg +
+        d.text(`record${i}`, 550, line, t.record, { size: 44, width: 150, floor: 26, anchor: 'middle', ...ink }).svg +
+        d.text(`roi${i}`, 716, line - 2, roiText(t.roiPercent), { size: 34, width: 150, floor: 22, weight: 600, anchor: 'middle', ...ink }).svg +
+        trend(t.netUnits, 992, line - 2, 32, ON_GOLD) +
+        d.text(`units${i}`, 978, line, columnUnits(t.netUnits), { size: 50, width: 158, floor: 30, anchor: 'end', ...ink }).svg;
       said.push(`${capper.name}: ${spoken(t)}.`);
     }
-  if (note) b += d.text('note', 64, height - 34, note, { size: 24, width: 952, weight: 600, ...ink }).svg;
+    if (bestText) said.push(`Best play: ${bestText}, ${shortUnits(best.units)}.`);
+  }
+  if (note) b += d.text('note', 56, height - 30, note, { size: 24, width: 968, weight: 600, ...ink }).svg;
   return card(
     d,
     1080,
     height,
-    '<linearGradient id="poster" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset=".55" stop-color="#D2A94C"/><stop offset="1" stop-color="#B58630"/></linearGradient>',
+    posterDefs(height),
     b,
     altText(`${title(head.period)}, ${head.date}. ${one ? cappers[0]!.name : 'All cappers'}: ${spoken(totals)}.${note ? ` ${note}` : ''}`, said),
     context,

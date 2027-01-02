@@ -231,6 +231,30 @@ test('one capper has their best plays named, with photo or logo, and no note wit
     }
 });
 
+test('the poster shows the best play beside the record, and the record stays clear of it', async () => {
+  const photo = await fixturePhoto();
+  const prop = { ...(await row('prop-photo', { result: 'win', units: 3.81, stakeUnits: 4 })), photo };
+  const team = await row('mavericks-ml', { result: 'win', units: 2, stakeUnits: 1 });
+  const draw = (count: number, plays: Parameters<typeof recapPosterCard>[3]) => {
+    const card = recapPosterCard(crowd(count, 50), monthly, accepted, plays, notes);
+    assert.ok(card, `${count}`);
+    checkBoxes(card, `${count}`);
+    const record = card.boxes.find((box) => box.id === 'record')!;
+    assert.ok(record.x + record.width <= 500, 'the record ends before the player');
+    return card;
+  };
+  for (const count of [1, 5, 12]) {
+    const player = draw(count, [prop]);
+    assert.equal(player.svg.split(photo.full).length - 1, 1, 'the player, once');
+    assert.match(player.altText, /Best play/u);
+    assert.ok(!draw(count, [{ ...prop, photo: { ...photo, framed: true } }]).svg.includes(photo.full), 'a boxed photo cannot melt into the gold');
+    assert.ok(draw(count, [team]).svg.includes(team.view.team!.logo!));
+    assert.doesNotMatch(draw(count, []).svg, /BEST PLAY/u, 'a month without a win has our own mark');
+  }
+  // With several cappers a line says who the player is.
+  assert.match(draw(5, [prop]).svg, /BEST PLAY: /u);
+});
+
 test('the poster moves its triangles in an animated WebP that starts with the still picture', async () => {
   const poster = recapPosterCard(crowd(12, 50), monthly, accepted, [], notes)!;
   const moving = await movingTriangles(Buffer.from(poster.svg));
