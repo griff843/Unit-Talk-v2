@@ -214,6 +214,7 @@ test('a parlay is one pick, one delivery and a row for each leg', async (t) => {
     { selection: 'Aces ML', eventName: a.eventName, odds: 150, startsAt: START },
     { selection: 'Over 210.5', eventName: b.eventName, odds: -110, startsAt: START },
   ]);
+  assert.equal(metadata['eventTime'], START, 'the ticket shows when its first game starts');
   const legs = (await w.repos.pickLegs!.listByPickIds([pick.id])).get(pick.id)!;
   assert.deepEqual(legs.map((leg) => [leg.position, leg.market, leg.odds]), [
     [1, 'moneyline', 150], [2, 'game_total_ou', -110],

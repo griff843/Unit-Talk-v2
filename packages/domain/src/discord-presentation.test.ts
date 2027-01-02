@@ -208,6 +208,11 @@ test('an open parlay gives each leg its own start when the games differ, and a s
   assert.equal(differ.fields.find((field) => field.name === 'First Game')?.value, '<t:1798936200:F>');
   assert.doesNotMatch(shown(buildPickPresentation('official-pick', ticket(first, first)))!, /<t:/u);
   assert.match(shown(buildPickPresentation('official-pick', ticket(first, undefined)))!, /<t:1798936200:f>\n2\. Leg 1 \(\+100\) · A @ B$/u);
+  const long = ticket(...Array.from({ length: 12 }, (_, index) => (index % 2 ? second : first)));
+  for (const leg of long.legs) Object.assign(leg, { selection: 'S'.repeat(180), eventName: 'G'.repeat(100) });
+  const crowded = buildPickPresentation('official-pick', long).fields.filter((field) => field.name.startsWith('Legs')).map((field) => field.value).join('\n');
+  assert.equal(crowded.split('G'.repeat(100)).length - 1, 12, 'a long ticket keeps its games');
+  assert.doesNotMatch(crowded, /<t:/u);
   assert.doesNotMatch(shown(buildResultPresentation({ ...ticket(first, second), result: 'win' }))!, /<t:/u);
 });
 

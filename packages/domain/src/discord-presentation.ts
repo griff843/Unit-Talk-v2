@@ -213,14 +213,14 @@ function legFields(legs: readonly PresentationLeg[], open = false): Presentation
   const starts = legs.map((leg) => (open ? discordGameTime(leg.startsAt) : null));
   const startsDiffer = new Set(starts).size > 1;
   const share = Math.min(FIELD_MAX, Math.floor(LEGS_MAX / Math.max(legs.length, 1)) - 1);
-  const write = (withGame: boolean) =>
+  const write = (withGame: boolean, withStart: boolean) =>
     legs.map((leg, index) => {
       const odds = oddsLabel(leg.odds);
       const outcome = leg.outcome ? LEG_OUTCOMES[leg.outcome] : undefined;
       const start = `${index + 1}. `;
       const end = [
         odds ? ` (${odds})` : '',
-        ...[withGame ? knownText(leg.eventName) : undefined, startsDiffer ? starts[index] : undefined, outcome].map((text) =>
+        ...[withGame ? knownText(leg.eventName) : undefined, withStart ? starts[index] : undefined, outcome].map((text) =>
           text ? ` · ${text}` : '',
         ),
       ].join('');
@@ -231,12 +231,11 @@ function legFields(legs: readonly PresentationLeg[], open = false): Presentation
           : `${leg.selection.slice(0, room - 1)}…`;
       return `${start}${selection}${end}`;
     });
-  const full = write(true);
-  // The games go first when the ticket is too long to show everything.
+  const fits = (lines: readonly string[]) =>
+    lines.join('\n').length <= LEGS_MAX && lines.every((line) => line.length <= FIELD_MAX);
+  // A ticket too long to show everything loses the starts first, then the games.
   const lines =
-    full.join('\n').length <= LEGS_MAX && full.every((line) => line.length <= FIELD_MAX)
-      ? full
-      : write(false);
+    [write(true, startsDiffer), write(true, false)].find(fits) ?? write(false, false);
   const values: string[] = [];
   for (const line of lines) {
     const last = values.at(-1);
