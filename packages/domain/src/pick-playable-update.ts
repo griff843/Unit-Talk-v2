@@ -25,11 +25,13 @@ export type PickPlayableUpdate =
       gain?: 'number' | 'price';
       /** The estimate also rests on how NBA players' past results spread around a line, not on prices alone. */
       pastResults: boolean;
-      /** `turned`: what betting the other side at that book would do for someone who has the posted bet. */
-      otherSide?: OtherSide }
+      /** `turned`: what betting the other side would do for someone who has the posted bet. Null when no book we checked has a price on it. */
+      otherSide?: OtherSide | null }
   | { state: 'none'; reason: string };
 
 export interface OtherSide {
+  /** The book that has it, when it isn't the one named for our side. */
+  book: string | null;
   /** Over or Under. Null for spreads and moneylines. */
   side: 'Over' | 'Under' | null;
   /** Its line, from that side. Null for moneylines. */
@@ -62,23 +64,32 @@ function harderBy(position: PublishedPickPosition, line: number): number {
   return position.side === 'over' ? line - position.line! : position.line! - line;
 }
 
-/** Results are whole numbers. Each bet loses only past its own line, and on the line it is returned. */
+/**
+ * The bet that gets off the pick, from a price a book really has: the same book's, or else the one
+ * that is easiest to win. Results are whole numbers. Each bet loses only past its own line, and on
+ * the line it is returned.
+ */
 function otherSideOf(
   position: PublishedPickPosition,
-  line: number | null,
+  named: BookQuote,
   offers: readonly CurrentBookOffer[],
   now: Date,
   market?: PickMarket,
-): OtherSide {
+): OtherSide | null {
   const { marketType } = position;
   const against: PublishedPickPosition = { ...position, side: position.side === 'over' ? 'under' : 'over' };
   const quotes = currentQuotes(against, offers, now);
+  const found = quotes.find((quote) => quote.bookmakerKey === named.bookmakerKey) ?? [...quotes].sort((left, right) =>
+    easierGap(position, right.line) - easierGap(position, left.line) || chanceOf(left.odds) - chanceOf(right.odds))[0];
+  if (!found) return null;
+  // The same line, seen from our side.
+  const line = found.line !== null && marketType === 'spread' ? 0 - found.line : found.line;
   const shared = {
+    book: found.bookmakerKey === named.bookmakerKey ? null : bookName(found.bookmakerKey),
     side: marketType === 'spread' || marketType === 'moneyline' ? null : position.side === 'over' ? 'Under' as const : 'Over' as const,
-    line: line === null ? null : marketType === 'spread' ? 0 - line : line,
+    line: found.line,
     draw: marketType === 'moneyline' && !TWO_WAY_SPORTS.has(market?.sport ?? ''),
-    noSplitWins: quotes.length > 0
-      && quotes.every((quote) => easierGap(position, quote.line) <= 0 && chanceOf(quote.odds) + chanceOf(position.odds) >= 1),
+    noSplitWins: quotes.every((quote) => easierGap(position, quote.line) <= 0 && chanceOf(quote.odds) + chanceOf(position.odds) >= 1),
   };
   const posted = position.line;
   if (line === null || posted === null || harderBy(position, line) >= 0) return { ...shared, bothLose: null };
@@ -115,7 +126,7 @@ export function evaluatePickPlayable(
     books: current.length, change, fair, needed,
     breakEven: quote.line === position.line ? chanceOf(quote.odds) : null,
     pastResults: change !== null && (state === 'late' ? [quote] : current).some((one) => one.line !== position.line),
-    ...(state === 'turned' ? { gain: quote.line !== null && harderBy(position, quote.line) < 0 ? 'number' as const : 'price' as const, otherSide: otherSideOf(position, quote.line, offers, now, market) } : {}),
+    ...(state === 'turned' ? { gain: quote.line !== null && harderBy(position, quote.line) < 0 ? 'number' as const : 'price' as const, otherSide: otherSideOf(position, quote, offers, now, market) } : {}),
   });
   const measured = current.flatMap((quote) => {
     const line = lineCost(position, quote.line, market);
@@ -210,15 +221,16 @@ export const resultRange = ([first, last]: readonly [number, number]) =>
   first === last ? `${first}` : `${first} ${last === first + 1 ? 'or' : 'to'} ${last}`;
 
 /** For someone who has the posted bet. Every sentence holds for any stake on either side. */
-function alreadyHave(other: OtherSide | undefined): string {
-  const line = other?.line ?? null;
-  const side = other?.side ? `${other.side} ${line}`
+function alreadyHave(other: OtherSide | null | undefined): string {
+  if (!other) return 'No book we checked has a price on the other side now.';
+  const { line } = other;
+  const side = other.side ? `${other.side} ${line}`
     : line === null ? 'the other side' : `the other side at ${line === 0 ? 'PK' : line > 0 ? `+${line}` : line}`;
-  const lose = other?.bothLose ? other.side ? ` If it lands on ${resultRange(other.bothLose)}, you lose both.`
+  const lose = other.bothLose ? other.side ? ` If it lands on ${resultRange(other.bothLose)}, you lose both.`
     : ' If the margin lands between the two numbers, you lose both.'
-    : other?.draw ? ' A draw can lose both.' : '';
-  return `Ride it out, or get off it by betting ${side} too. That makes a loss smaller if the other side wins, and takes away from a win if ours does.${lose}${
-    other?.noSplitWins ? " At the prices we found, no split comes out ahead whichever side wins." : ''}`;
+    : other.draw ? ' A draw can lose both.' : '';
+  return `Ride it out, or get off it by betting ${side}${other.book ? ` at ${other.book}` : ''} too. That makes a loss smaller if the other side wins, and takes away from a win if ours does.${lose}${
+    other.noSplitWins ? " At the prices we found, no split comes out ahead whichever side wins." : ''}`;
 }
 
 /** What members read. It gives the numbers behind the warning and claims no result. */
