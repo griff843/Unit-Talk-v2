@@ -1,4 +1,4 @@
-﻿import { Client, GatewayIntentBits } from 'discord.js';
+﻿import { Client, GatewayIntentBits, Partials } from 'discord.js';
 
 /**
  * Creates and returns a configured Discord.js Client with the intents required
@@ -9,6 +9,8 @@
  *   Guilds        — guild metadata, channel info
  *   GuildMembers  — member role cache (required for role guard)
  *   GuildMessages — message events in guild channels
+ *   DirectMessages — a member's typed reply to the bot (not a privileged intent). Discord sends
+ *                   these only with the Channel partial.
  */
 export function createDiscordClient(): Client {
   return new Client({
@@ -16,7 +18,9 @@ export function createDiscordClient(): Client {
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.DirectMessages,
     ],
+    partials: [Partials.Channel],
   });
 }
 

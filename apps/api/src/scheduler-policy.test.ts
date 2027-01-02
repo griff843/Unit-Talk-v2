@@ -40,6 +40,7 @@ test('production scheduler inventory explicitly classifies every current schedul
   assert.deepEqual(PRODUCTION_SCHEDULER_IDS, [
     'recap',
     'trial-expiry',
+    'first-weeks',
     'participant-enrichment',
     'system-pick-scanner',
     'closing-line-recovery',

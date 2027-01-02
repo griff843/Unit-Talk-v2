@@ -17,6 +17,7 @@ const packageSource = readFileSync(PACKAGE_PATH, 'utf8');
 const SCHEDULED_WORK: Readonly<Record<string, ProductionSchedulerId>> = {
   startRecapScheduler: 'recap',
   startTrialExpiryScheduler: 'trial-expiry',
+  startFirstWeeks: 'first-weeks',
   runPlayerEnrichmentPass: 'participant-enrichment',
   runTeamLogoEnrichmentPass: 'participant-enrichment',
   runSystemPickScan: 'system-pick-scanner',

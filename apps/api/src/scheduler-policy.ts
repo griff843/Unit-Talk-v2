@@ -10,6 +10,7 @@ export type ParkedModeClassification = 'parked-enabled' | 'parked-disabled';
 export const SCHEDULER_CLASSIFICATIONS = {
   recap: 'parked-enabled',
   'trial-expiry': 'parked-enabled',
+  'first-weeks': 'parked-enabled',
   'participant-enrichment': 'parked-enabled',
   'system-pick-scanner': 'parked-enabled',
   'closing-line-recovery': 'parked-enabled',

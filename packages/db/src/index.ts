@@ -48,6 +48,7 @@ export * from './closing-price.js';
 export * from './database.types.js';
 export * from './lifecycle.js';
 export * from './pick-notice-repository.js';
+export * from './member-weeks-repository.js';
 export * from './privileged-client-boundary.js';
 export * from './repositories.js';
 export * from './runtime-repositories.js';

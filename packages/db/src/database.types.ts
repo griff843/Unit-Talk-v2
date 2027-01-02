@@ -1396,6 +1396,128 @@ export type Database = {
         }
         Relationships: []
       }
+      member_weeks_messages: {
+        Row: {
+          attempts: number
+          changed_at: string
+          day: number
+          discord_id: string
+          due_at: string
+          error: string | null
+          id: number
+          lease_until: string | null
+          message_id: string | null
+          next_attempt_at: string | null
+          reminded: number
+          status: string
+          worker: string | null
+        }
+        Insert: {
+          attempts?: number
+          changed_at?: string
+          day: number
+          discord_id: string
+          due_at: string
+          error?: string | null
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          reminded?: number
+          status?: string
+          worker?: string | null
+        }
+        Update: {
+          attempts?: number
+          changed_at?: string
+          day?: number
+          discord_id?: string
+          due_at?: string
+          error?: string | null
+          id?: never
+          lease_until?: string | null
+          message_id?: string | null
+          next_attempt_at?: string | null
+          reminded?: number
+          status?: string
+          worker?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_weeks_messages_discord_id_fkey"
+            columns: ["discord_id"]
+            isOneToOne: false
+            referencedRelation: "member_weeks_people"
+            referencedColumns: ["discord_id"]
+          },
+        ]
+      }
+      member_weeks_people: {
+        Row: {
+          discord_id: string
+          is_staff: boolean
+          joined_at: string | null
+          last_seen_at: string | null
+          name: string
+          plan: string | null
+          private_channel_id: string | null
+          said_yes_at: string | null
+          stopped_at: string | null
+          was_here: boolean
+        }
+        Insert: {
+          discord_id: string
+          is_staff?: boolean
+          joined_at?: string | null
+          last_seen_at?: string | null
+          name: string
+          plan?: string | null
+          private_channel_id?: string | null
+          said_yes_at?: string | null
+          stopped_at?: string | null
+          was_here?: boolean
+        }
+        Update: {
+          discord_id?: string
+          is_staff?: boolean
+          joined_at?: string | null
+          last_seen_at?: string | null
+          name?: string
+          plan?: string | null
+          private_channel_id?: string | null
+          said_yes_at?: string | null
+          stopped_at?: string | null
+          was_here?: boolean
+        }
+        Relationships: []
+      }
+      member_weeks_settings: {
+        Row: {
+          cappers_channel_id: string | null
+          help_channel_id: string | null
+          id: boolean
+          last_read_at: string | null
+          owner_channel_id: string | null
+          recaps_channel_id: string | null
+        }
+        Insert: {
+          cappers_channel_id?: string | null
+          help_channel_id?: string | null
+          id?: boolean
+          last_read_at?: string | null
+          owner_channel_id?: string | null
+          recaps_channel_id?: string | null
+        }
+        Update: {
+          cappers_channel_id?: string | null
+          help_channel_id?: string | null
+          id?: boolean
+          last_read_at?: string | null
+          owner_channel_id?: string | null
+          recaps_channel_id?: string | null
+        }
+        Relationships: []
+      }
       model_health_snapshots: {
         Row: {
           alert_level: string
@@ -4237,6 +4359,59 @@ export type Database = {
           under_odds: number
         }[]
       }
+      member_weeks_answer: {
+        Args: {
+          p_answer: string
+          p_id: number
+        }
+        Returns: boolean
+      }
+      member_weeks_claim: {
+        Args: {
+          p_lease_seconds: number
+          p_worker: string
+        }
+        Returns: {
+          attempt: number
+          channel_id: string
+          day: number
+          discord_id: string
+          id: number
+          joined_at: string
+          name: string
+          plan: string
+          reminded: number
+        }[]
+      }
+      member_weeks_finish: {
+        Args: {
+          p_attempt: number
+          p_error: string
+          p_id: number
+          p_message_id: string
+          p_outcome: string
+          p_retry_seconds: number
+          p_worker: string
+        }
+        Returns: string
+      }
+      member_weeks_one_pm: {
+        Args: {
+          p_days: number
+          p_from: string
+        }
+        Returns: string
+      }
+      member_weeks_open: { Args: { p_switch: string }; Returns: boolean }
+      member_weeks_permission: {
+        Args: {
+          p_discord_id: string
+          p_name: string
+          p_private_channel_id: string
+        }
+        Returns: undefined
+      }
+      member_weeks_read: { Args: { p_members: Json }; Returns: number }
       merge_provider_offer_staging_cycle: {
         Args: {
           p_identity_strategy: string

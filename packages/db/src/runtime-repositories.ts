@@ -1,4 +1,5 @@
 import { DatabasePickNoticeRepository } from './pick-notice-repository.js';
+import { DatabaseMemberWeeksRepository } from './member-weeks-repository.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   chunkForUrl,
@@ -11850,6 +11851,7 @@ export function createDatabaseRepositoryBundle(
     pickOfferSnapshots: new DatabasePickOfferSnapshotRepository(connection),
     killSwitch: new DatabaseDeliveryKillSwitchRepository(connection),
     pickNotices: DatabasePickNoticeRepository.fromConnection(connection),
+    memberWeeks: DatabaseMemberWeeksRepository.fromConnection(connection),
     cappers: new DatabaseCapperRepository(connection),
   };
 }

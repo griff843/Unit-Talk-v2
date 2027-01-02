@@ -14,3 +14,4 @@ export * from './official-pick.js';
 export * from './official-pick-samples.js';
 export * from './pick-facts.js';
 export * from './recap-cards.js';
+export * from './gold-banner.js';

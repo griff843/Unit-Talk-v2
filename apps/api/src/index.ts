@@ -20,6 +20,7 @@ import { runBoardPickWriter } from './board-pick-writer.js';
 import { runCandidatePickScan } from './candidate-pick-scanner.js';
 import { toRuntimeVersionLogFields } from './runtime-version.js';
 import { createSchedulerRegistrationPolicy } from './scheduler-policy.js';
+import { createFirstWeeksOptions, startFirstWeeks } from './first-weeks.js';
 
 const SYSTEM_PICK_SCANNER_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const CANDIDATE_PICK_SCANNER_INTERVAL_MS = 60 * 1000; // 60 seconds
@@ -43,6 +44,7 @@ const runtime = createApiRuntimeDependencies({ environment });
 const server = createApiServer({ runtime });
 let stopRecapScheduler: (() => void) | null = null;
 let stopTrialExpiryScheduler: (() => void) | null = null;
+let stopFirstWeeks: (() => void) | null = null;
 let enrichmentTimer: ReturnType<typeof setInterval> | null = null;
 let systemPickScannerTimer: ReturnType<typeof setInterval> | null = null;
 let closingLineRecoveryTimer: ReturnType<typeof setInterval> | null = null;
@@ -70,6 +72,14 @@ server.listen(port, () => {
       runtime.repositories.tiers,
       runtime.repositories.audit,
     );
+    return { started: true };
+  });
+
+  schedulerPolicy.register('first-weeks', () => {
+    // Sends nothing until its database switches are opened.
+    const options = createFirstWeeksOptions(environment, runtime.repositories);
+    if (!options) return { started: false, reason: 'needs a database and the Discord roles' };
+    stopFirstWeeks = startFirstWeeks(options);
     return { started: true };
   });
 
@@ -432,6 +442,8 @@ function shutdown(signal: 'SIGINT' | 'SIGTERM') {
   stopRecapScheduler = null;
   stopTrialExpiryScheduler?.();
   stopTrialExpiryScheduler = null;
+  stopFirstWeeks?.();
+  stopFirstWeeks = null;
   if (enrichmentTimer) { clearInterval(enrichmentTimer); enrichmentTimer = null; }
   if (systemPickScannerTimer) { clearInterval(systemPickScannerTimer); systemPickScannerTimer = null; }
   if (closingLineRecoveryTimer) { clearInterval(closingLineRecoveryTimer); closingLineRecoveryTimer = null; }

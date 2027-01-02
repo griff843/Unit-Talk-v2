@@ -1,4 +1,4 @@
-﻿import type { Interaction, ChatInputCommandInteraction } from 'discord.js';
+﻿import type { ButtonInteraction, Interaction, ChatInputCommandInteraction, ModalSubmitInteraction } from 'discord.js';
 import type { CommandRegistry } from './command-registry.js';
 import { checkRoles } from './role-guard.js';
 import { buildPrivatePresentation } from '@unit-talk/domain';
@@ -37,9 +37,15 @@ export { UNAVAILABLE_REPLY };
 export function createInteractionHandler(
   registry: CommandRegistry,
   logger: { error(msg: string, err?: unknown): void } = console,
+  /** Answers the buttons and the form on first-weeks messages. Each returns false for any other. */
+  firstWeeks?: {
+    button(interaction: ButtonInteraction): Promise<boolean>;
+    form(interaction: ModalSubmitInteraction): Promise<boolean>;
+  },
 ) {
   return async (interaction: Interaction): Promise<void> => {
     if (typeof interaction.isButton === 'function' && interaction.isButton()) {
+      if (await firstWeeks?.button(interaction)) return;
       const isCurrentBotMessage =
         RETIRED_ONBOARDING_BUTTON_IDS.has(interaction.customId) &&
         typeof interaction.message?.author?.id === 'string' &&
@@ -60,6 +66,11 @@ export function createInteractionHandler(
       } catch {
         logger.error('[router] Retired onboarding button reply failed');
       }
+      return;
+    }
+
+    if (firstWeeks && typeof interaction.isModalSubmit === 'function' && interaction.isModalSubmit()) {
+      await firstWeeks.form(interaction);
       return;
     }
 

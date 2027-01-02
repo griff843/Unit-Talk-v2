@@ -72,6 +72,7 @@ import {
   handlePicksQuery,
   handleMemberPicksQuery,
   canReadMemberPicks,
+  handleFirstWeeks,
   handleSettlementsRecent,
   handleShadowModelSummaries,
   handleShadowComparison,
@@ -637,6 +638,8 @@ export async function routeRequest(
     (url.pathname === '/api/member/picks' ||
       url.pathname === '/api/picks' ||
       url.pathname === '/api/settlements/recent');
+  // Taps and notes on first-weeks messages, passed on by the bot. Same callers as the member pick list.
+  const firstWeeksRoute = method === 'POST' && url.pathname === '/api/member/first-weeks';
   const memberPerformanceRoute =
     method === 'GET' &&
     (url.pathname === '/api/operator/stats' ||
@@ -698,7 +701,7 @@ export async function routeRequest(
       ? auth.role === 'operator'
       : memberPerformanceRoute
         ? canReadMemberPerformance(auth)
-        : memberPicksRoute
+        : memberPicksRoute || firstWeeksRoute
           ? canReadMemberPicks(auth)
           : memberTiersRoute
             ? canSyncMemberTiers(auth)
@@ -745,6 +748,10 @@ export async function routeRequest(
 
   if (memberPicksRoute && url.pathname === '/api/settlements/recent') {
     return handleSettlementsRecent(request, response, runtime);
+  }
+
+  if (firstWeeksRoute) {
+    return handleFirstWeeks(request, response, runtime);
   }
 
   if (memberPicksRoute) {
