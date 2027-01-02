@@ -35,7 +35,7 @@ export function betLabel(p: OfficialPickView): string {
   if (p.market === 'spread') return `${p.line! > 0 ? '+' : ''}${p.line}`;
   return `${p.side === 'over' ? 'Over' : 'Under'} ${p.line}${p.market === 'player-prop' ? ` ${p.stat}` : ''}`;
 }
-const marketLabel = (p: OfficialPickView): string =>
+export const marketLabel = (p: OfficialPickView): string =>
   p.period
     ? `${p.league} ${p.period} ${p.market === 'game-total' ? 'total' : MARKET_LABELS[p.market].toLowerCase()}`
     : `${p.league} ${MARKET_LABELS[p.market]}`;

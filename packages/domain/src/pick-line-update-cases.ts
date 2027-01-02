@@ -142,9 +142,10 @@ test('good down to is only what the capper saved: missing, malformed or easier t
   assert.equal(readGoodDownTo(pick('moneyline', 'over', null), { goodDownTo: { line: null, odds: 105 } }), null);
 });
 
-test('the good down to text names the limit and a price, and gives no advice', () => {
-  assert.deepEqual(pastGoodDownToText('Knicks -3.5', { limit: '-4.5 at -115', best: '-5 at -110', book: 'FanDuel', books: 3 }), {
-    title: "Past the capper's limit · Knicks -3.5",
-    text: 'Good down to -4.5 at -115. The best of 3 books we checked is now -5 at -110 (FanDuel).',
+test('the good down to text names the posted price, the best one and the limit', () => {
+  assert.deepEqual(pastGoodDownToText('Knicks -3.5', { limit: '-4.5 at -115', best: '-5 at -110', book: 'FanDuel', books: 3 }, '-3.5 at -110'), {
+    title: 'Too late to bet · Knicks -3.5',
+    text: "Posted: -3.5 at -110. Best of 3 books now: -5 at -110 (FanDuel).\nHaven't bet it? Skip it. No book we checked still has the posted bet. The capper's limit was -4.5 at -115.\n"
+      + 'Already bet it? If you got the posted bet, your number is better than any we found now.',
   });
 });

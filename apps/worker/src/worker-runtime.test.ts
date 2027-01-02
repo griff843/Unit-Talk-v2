@@ -1,5 +1,6 @@
 import './official-picks-embed.test.js';
 import './pick-card-cases.js';
+import './alert-card-cases.js';
 import './pick-notices-cases.js';
 import './pick-notices-database-cases.js';
 import assert from 'node:assert/strict';

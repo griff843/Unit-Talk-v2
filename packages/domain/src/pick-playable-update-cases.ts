@@ -89,16 +89,24 @@ test('the texts say what it costs and never promise a result', () => {
   };
   assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(15.5)), {
     title: 'Too late to bet · Payton Pritchard Over 13.5',
-    text: 'Posted at Over 13.5 at -110. The best of 2 books is now Over 15.5 at -110 (DraftKings).\n'
-      + 'That costs about 12 wins in 100, too much for this pick. If you already have the posted number, you have the better bet.',
+    text: "Posted: Over 13.5 at -110. Best of 2 books now: Over 15.5 at -110 (DraftKings).\nHaven't bet it? Skip it. No book we checked still has the posted bet. "
+      + "From the books' odds and past NBA results, we estimate betting it now costs 12 wins in 100.\n"
+      + 'Already bet it? If you got the posted bet, we estimate it is better than any we found now.',
   });
+  assert.match(said(pick('player_prop', 'over', 13.5), two(13.5, -150, 120)).text, /It now has to win 60 in 100 to break even, up from 52\.\nAlready bet it\? If you got the posted bet, your number is better/);
   assert.deepEqual(said(pick('player_prop', 'over', 13.5), two(11.5)), {
     title: 'Market turned · Payton Pritchard Over 13.5',
-    text: 'Posted at Over 13.5 at -110. All 2 books now offer an easier bet, such as Over 11.5 at -110 (FanDuel).\n'
-      + "The market now gives the posted bet about 38 wins in 100. It needs 52. We don't know why it moved, so check the latest news before betting it. If you already have it, betting the other side now usually just locks in a loss.",
+    text: 'Posted: Over 13.5 at -110. Both books we checked are easier now, such as Over 11.5 at -110 (FanDuel). '
+      + "From the books' odds and past NBA results, we estimate the posted bet wins 38 in 100. At the posted price it needs 52 to break even.\n"
+      + "Haven't bet it? Over 11.5 at -110 is an easier number than ours, but that alone isn't a reason to bet. Check the news first. We don't know why it moved.\n"
+      + 'Already bet it? Ride it out, or get off it by betting Under 11.5 too. That makes a loss smaller if the other side wins, and takes away from a win if ours does. '
+      + 'If it lands on 12 or 13, you lose both. At the prices we found, no split comes out ahead whichever side wins.',
   });
+  const spread = said(pick('spread', 'over', -2.5), two(1.5)).text;
+  assert.match(spread, /by betting the other side at -1\.5 too\..* If the margin lands between the two numbers, you lose both\./);
+  assert.match(said(pick('moneyline', 'over', null, -110), two(null, 105, -125)).text, /From the books' odds, we estimate the posted bet wins 47 in 100\..*\n.*\nAlready bet it\? Ride it out, or get off it by betting the other side too\./);
   const tackles = { sport: 'NFL', providerMarketKey: 'defense_combinedTackles-all-game-ou' };
-  assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nThe number this pick was made for is gone\./);
+  assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nHaven't bet it\? Skip it\. No book we checked still has the posted bet\.\n/);
 });
 
 test('books moved together only when three or more made the same real move', () => {
