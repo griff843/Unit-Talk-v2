@@ -46,6 +46,8 @@ export async function runPickLineUpdates(
      * come back before the game.
      */
     memory?: PickLineMemory;
+    /** How much newer the second price must be. 0 when not set: any newer price. */
+    confirmAfterMs?: number;
     /** Also looks for a hedge worth its fees on the other side. Off unless true. */
     hedges?: boolean;
   } = {},
@@ -120,7 +122,7 @@ export async function runPickLineUpdates(
         };
         next.waiting.set(key, waiting);
         // The same price read twice is still one reading.
-        if (options.memory && !(newest > waiting.at)) continue;
+        if (options.memory && !(newest > waiting.at && Date.parse(newest) - Date.parse(waiting.at) >= (options.confirmAfterMs ?? 0))) continue;
         const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1])
           : pickPlayableText(pick.selection, playable as Parameters<typeof pickPlayableText>[1], waiting.together);
         const saved = await pickNotices.recordUpdate({
