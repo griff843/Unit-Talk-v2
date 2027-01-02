@@ -34,6 +34,7 @@ There are two recap-related delivery flows in the system. They are different:
 | Flow | Delivery target | Trigger | Content |
 |------|-----------------|---------|---------|
 | Per-pick settlement recap | Pick's original delivery channel | Each graded pick | The bot's mark (reaction) on the pick's own post; one line of text only for a correction or a pick that can't be marked |
+| Result ticket (starts off) | Results channel | Each finished official pick, and each correction | One picture, or one line of text when it can't be drawn; posted once, never edited |
 | Aggregated recap | `discord:recaps` | RecapAgent scheduler | Daily/weekly digest embed |
 
 `discord:recaps` only receives the **aggregated** flow. The per-pick flow posts to the channel where the pick was originally delivered (e.g., best-bets or trader-insights). These flows do not overlap.

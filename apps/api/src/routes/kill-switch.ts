@@ -9,6 +9,7 @@ import {
   type DeliveryControlKey,
 } from '@unit-talk/contracts';
 import { RECAP_CARDS_CONTROL } from '../recap-service.js';
+import { RESULT_TICKETS_CONTROL } from '../result-ticket.js';
 
 /**
  * UTV2-1427: staff-authorized, auditable, reversible live kill switch for
@@ -31,13 +32,14 @@ interface KillSwitchRequestBody {
 // WORK-2026092901: plus the human-capper recap control, which stops settlement
 // and daily/weekly/monthly recap posts independently of `official-picks`.
 //
-// WORK-2026121592: plus the recap cards switch, kept in the API so the
+// WORK-2026121592: plus the recap cards and result ticket switches, kept in the API so the
 // contracts list of delivery controls doesn't change.
-const controlNames: readonly string[] = [...deliveryControlKeys, RECAP_CARDS_CONTROL];
+const apiControls = [RECAP_CARDS_CONTROL, RESULT_TICKETS_CONTROL] as const;
+const controlNames: readonly string[] = [...deliveryControlKeys, ...apiControls];
 function isValidTarget(
   value: unknown,
-): value is DeliveryControlKey | typeof RECAP_CARDS_CONTROL {
-  return isDeliveryControlKey(value) || value === RECAP_CARDS_CONTROL;
+): value is DeliveryControlKey | (typeof apiControls)[number] {
+  return isDeliveryControlKey(value) || apiControls.some((name) => name === value);
 }
 
 export async function handleKillSwitchSet(

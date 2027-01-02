@@ -2942,6 +2942,13 @@ export class InMemorySystemRunRepository implements SystemRunRepository {
   private readonly runs = new Map<string, SystemRunRecord>();
 
   async startRun(input: SystemRunStartInput): Promise<SystemRunRecord> {
+    // The database has a unique index on this key.
+    if (
+      input.idempotencyKey &&
+      [...this.runs.values()].some((run) => run.idempotency_key === input.idempotencyKey)
+    ) {
+      throw new Error('Failed to start system run: duplicate idempotency key');
+    }
     const now = new Date().toISOString();
     const record: SystemRunRecord = {
       id: `run_${this.runs.size + 1}`,

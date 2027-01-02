@@ -625,6 +625,7 @@ test('recap cards: the switch route accepts recap-cards and still refuses an unk
   const released = await call({ target: RECAP_CARDS_CONTROL, killed: false, reason: 'turn on recap cards' });
   assert.equal(released.status, 200);
   assert.equal(await repositories.killSwitch!.isKilled(RECAP_CARDS_CONTROL), false);
+  assert.equal((await call({ target: 'result-tickets', killed: true })).status, 200);
   const unknown = await call({ target: 'recap-card', killed: true });
   assert.equal(unknown.status, 400);
   assert.match(String((unknown.body['error'] as { message: string }).message), /recap-cards/u);

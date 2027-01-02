@@ -27,6 +27,7 @@ import type {
   RepositoryBundle,
   SettlementRecord,
 } from '@unit-talk/db';
+import { queueResultTicket } from './result-ticket.js';
 import {
   observeSettlementRecap,
   type SettlementRecapOutcome,
@@ -274,7 +275,12 @@ export async function runGradingPass(
     | 'receipts'
     | 'runs'
   > &
-    Partial<Pick<RepositoryBundle, 'killSwitch' | 'pickNotices' | 'pickLegs'>>,
+    Partial<
+      Pick<
+        RepositoryBundle,
+        'killSwitch' | 'pickNotices' | 'pickLegs' | 'cappers' | 'referenceData'
+      >
+    >,
   options: RunGradingPassOptions = {},
 ): Promise<GradingPassResult> {
   const thresholdMs =
@@ -430,7 +436,12 @@ async function executeGradingPass(
     | 'receipts'
     | 'runs'
   > &
-    Partial<Pick<RepositoryBundle, 'killSwitch' | 'pickNotices' | 'pickLegs'>>,
+    Partial<
+      Pick<
+        RepositoryBundle,
+        'killSwitch' | 'pickNotices' | 'pickLegs' | 'cappers' | 'referenceData'
+      >
+    >,
   options: RunGradingPassOptions,
 ): Promise<GradingPassExecution> {
   let population: PickRecord[];
@@ -969,6 +980,10 @@ async function settlePick(
       // WORK-2026092901: the recap gate needs the live kill switch.
       ...(repositories.killSwitch ? { killSwitch: repositories.killSwitch } : {}),
       ...(repositories.pickNotices ? { pickNotices: repositories.pickNotices } : {}),
+      // The ticket's picture shows the teams, the player and the capper.
+      participants: repositories.participants,
+      ...(repositories.cappers ? { cappers: repositories.cappers } : {}),
+      ...(repositories.referenceData ? { referenceData: repositories.referenceData } : {}),
     },
     options,
   );
@@ -1707,10 +1722,15 @@ export async function postSettlementRecapIfPossible(
   pick: PickRecord,
   settlementRecord: SettlementRecord,
   repositories: Pick<RepositoryBundle, 'outbox' | 'receipts' | 'runs'> &
-    Partial<Pick<RepositoryBundle, 'killSwitch' | 'settlements' | 'pickNotices'>>,
+    Partial<
+      Pick<
+        RepositoryBundle,
+        'killSwitch' | 'settlements' | 'pickNotices' | 'cappers' | 'participants' | 'referenceData'
+      >
+    >,
   options: RunGradingPassOptions,
 ): Promise<SettlementRecapOutcome> {
-  return observeSettlementRecap(
+  const outcome = await observeSettlementRecap(
     pick.id,
     settlementRecord.id,
     repositories.runs,
@@ -1889,6 +1909,15 @@ export async function postSettlementRecapIfPossible(
     },
     (message) => options.logger?.warn?.(message),
   );
+  // Whoever posts the result on the pick, its ticket in the results channel comes from here.
+  queueResultTicket(
+    pick,
+    settlementRecord,
+    repositories,
+    readSettledLegs(pick, settlementRecord),
+    (message) => options.logger?.warn?.(message),
+  );
+  return outcome;
 }
 
 const MARK_TRIES = 3;
