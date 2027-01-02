@@ -61,7 +61,7 @@ import {
   TrackOnlyDistributionError,
 } from './distribution-service.js';
 import { handleSubmitPick } from './handlers/submit-pick.js';
-import { findUntestedOfficialSport } from './official-pick-sports.js';
+import { findHandSettledSport, findUntestedOfficialSport } from './official-pick-sports.js';
 import { evaluateCapperDeliveryAuthorization } from './capper-delivery-authorization.js';
 import { settlePickController } from './controllers/settle-pick-controller.js';
 
@@ -1775,7 +1775,7 @@ test('mutation control: restoring the pre-fix widening turns the production requ
 });
 
 // ---------------------------------------------------------------------------
-// Official picks are limited to tested sports (`official-pick-sports.ts`)
+// Which sports official picks are open in (`official-pick-sports.ts`)
 // ---------------------------------------------------------------------------
 
 /** No canonical event: the capper typed the matchup by hand. */
@@ -1787,40 +1787,22 @@ function pickInSport(sportId: string, distributionMode: string, seed: string) {
   return body;
 }
 
-test('an official pick is refused, and nothing is saved, in every sport that is not open', async () => {
-  for (const sport of ['NHL', 'MLB', 'MMA', 'NCAAF', 'NCAAB']) {
-    const repositories = seedCapperRouting(createInMemoryRepositoryBundle());
-    const submit = (mode: string) =>
-      withEnv({ ...AUTHORIZED_ENV, ...RELEASED_ENV }, () =>
-        handleSubmitPick({ body: pickInSport(sport, mode, `untested-${sport}`), auth: CAPPER_AUTH }, repositories),
+test('every sport in the catalog is open: an official pick is sent, and a Track Only pick never is', async () => {
+  const { sports } = await createInMemoryRepositoryBundle().referenceData.getCatalog();
+  assert.equal(sports.length, 10);
+  for (const { id: sport } of sports) {
+    for (const mode of ['delivery-eligible', 'track-only']) {
+      const repositories = seedCapperRouting(createInMemoryRepositoryBundle());
+      const response = await withEnv({ ...AUTHORIZED_ENV, ...RELEASED_ENV }, () =>
+        handleSubmitPick({ body: pickInSport(sport, mode, `open-${sport}`), auth: CAPPER_AUTH }, repositories),
       );
-
-    const official = await submit('delivery-eligible');
-    assert.equal(official.status, 403, `${sport}: ${JSON.stringify(official.body)}`);
-    if (!official.body.ok) {
-      assert.equal(official.body.error.code, 'OFFICIAL_PICK_SPORT_NOT_TESTED');
-      assert.match(official.body.error.message, new RegExp(`\\(${sport}\\)\\. Choose Track Only`));
+      assert.ok(response.body.ok, `${sport}: ${JSON.stringify(response.body)}`);
+      if (!response.body.ok) return;
+      const official = mode === 'delivery-eligible';
+      assert.equal(response.body.data.deliveryPosture, official ? 'delivered' : 'track-only', sport);
+      const sent = await repositories.outbox.listByPickId(response.body.data.pickId);
+      assert.equal(sent.length, official ? 1 : 0, `${sport} ${mode}`);
     }
-    assert.deepEqual(await repositories.picks.listBySource('smart-form'), [], `${sport}: nothing is saved`);
-
-    // The same pick, resubmitted the way the message says, is saved and is not sent.
-    const tracked = await submit('track-only');
-    assert.equal(tracked.status, 201, `${sport}: ${JSON.stringify(tracked.body)}`);
-    assert.ok(tracked.body.ok);
-    if (!tracked.body.ok) return;
-    assert.equal(tracked.body.data.deliveryPosture, 'track-only');
-    assert.equal((await repositories.outbox.listByPickId(tracked.body.data.pickId)).length, 0);
-  }
-});
-
-test('an official pick in each open sport is still sent', async () => {
-  for (const sport of ['NBA', 'NFL']) {
-    const repositories = seedCapperRouting(createInMemoryRepositoryBundle());
-    const response = await withEnv({ ...AUTHORIZED_ENV, ...RELEASED_ENV }, () =>
-      handleSubmitPick({ body: pickInSport(sport, 'delivery-eligible', `open-${sport}`), auth: CAPPER_AUTH }, repositories),
-    );
-    assert.ok(response.body.ok, `${sport}: ${JSON.stringify(response.body)}`);
-    if (response.body.ok) assert.equal(response.body.data.deliveryPosture, 'delivered', sport);
   }
 });
 
@@ -1835,8 +1817,8 @@ test('approving an official pick saved earlier in a sport that is not open sends
   assert.ok(saved);
   // The row an earlier release could have written, before the limit existed.
   const metadata = saved.metadata as ReturnType<typeof smartFormMetadata>;
-  metadata.sport = 'NHL';
-  metadata.participantResolution.sportId = 'NHL';
+  metadata.sport = 'CURLING';
+  metadata.participantResolution.sportId = 'CURLING';
   await repositories.picks.updatePickLifecycleState(data.pickId, 'awaiting_approval');
 
   const review = await withEnv(RELEASED_ENV, () =>
@@ -1849,7 +1831,7 @@ test('approving an official pick saved earlier in a sport that is not open sends
   assert.ok(review.body.ok);
   if (!review.body.ok) return;
   assert.equal(review.body.data.humanDelivery?.enqueued, false);
-  assert.equal(review.body.data.humanDelivery?.reason, 'sport-not-tested:NHL');
+  assert.equal(review.body.data.humanDelivery?.reason, 'sport-not-tested:CURLING');
   assert.equal((await repositories.outbox.listByPickId(data.pickId)).length, 0);
 });
 
@@ -1858,9 +1840,12 @@ test('a sport is open only when every place the pick names it says so', () => {
   for (const open of [pick('NBA', 'NBA'), pick(' nfl ', 'NFL'), { sport: 'NBA' }, pick(undefined, 'NFL')]) {
     assert.equal(findUntestedOfficialSport(open), null, JSON.stringify(open));
   }
-  assert.equal(findUntestedOfficialSport(pick('NBA', 'NHL')), 'NHL');
-  assert.equal(findUntestedOfficialSport(pick('NHL', 'NBA')), 'NHL');
+  assert.equal(findUntestedOfficialSport(pick('NBA', 'CURLING')), 'CURLING');
+  assert.equal(findUntestedOfficialSport(pick('CURLING', 'NBA')), 'CURLING');
+  assert.equal(findHandSettledSport(pick('NHL', 'NHL')), null);
+  assert.equal(findHandSettledSport(pick('Soccer', 'Soccer')), 'SOCCER');
   for (const unnamed of [null, undefined, {}, [], 'NBA', pick('', ''), pick(7, 'NBA'), pick(null, null)]) {
     assert.equal(findUntestedOfficialSport(unnamed), 'unknown', JSON.stringify(unnamed));
+    assert.equal(findHandSettledSport(unnamed), 'unknown', JSON.stringify(unnamed));
   }
 });
