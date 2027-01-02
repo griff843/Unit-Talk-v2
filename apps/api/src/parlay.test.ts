@@ -385,6 +385,8 @@ test('a parlay that could not be settled correctly is refused before saving', as
   const other = w.moneyline(b, 120);
   other.metadata.participantResolution.team = bare(a.away);
   await assert.rejects(w.submit([w.moneyline(a, 150), other]), /Leg 2 /);
+  // Legs are checked together, and the first with a problem is still the one named.
+  await assert.rejects(w.submit([other, w.leg(b, 'first_basket', 'Colts', 400, undefined, b.away)]), /Leg 1 /);
   await assert.rejects(w.submit('no legs' as never), refused('INVALID_SUBMISSION'));
   assert.equal((await w.repos.picks.listByLifecycleState('validated')).length, 0);
 });

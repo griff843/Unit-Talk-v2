@@ -95,6 +95,7 @@ import {
 import { handlePublicResults, publicResultsEnabled } from './routes/public-results.js';
 import { handleTracePickRoute } from './routes/picks.js';
 import { handleScoreDisputes } from './routes/score-disputes.js';
+import { cacheReferenceData } from './reference-data-cache.js';
 import { handleParticipantMediaRoute } from './routes/participant-media.js';
 import {
   handleModelHealthAlerts,
@@ -286,8 +287,12 @@ export function createApiRuntimeDependencies(
   try {
     const connection = createServiceRoleDatabaseConnectionConfig(environment);
 
+    const repositories = createDatabaseRepositoryBundle(connection);
     return withRuntimeTruthStartupLog({
-      repositories: createDatabaseRepositoryBundle(connection),
+      repositories: {
+        ...repositories,
+        referenceData: cacheReferenceData(repositories.referenceData),
+      },
       persistenceMode: 'database',
       runtimeMode,
       environment,

@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { isQaAuthBypassEnabled } from '@/lib/auth-config';
 import { getStoredCapperClaims } from '@/lib/auth-token';
+import { askForOpeningScreen } from '@/lib/api-client';
+import { easternDateIso } from '@/lib/form-utils';
+import { LAST_SPORT_KEY, recall } from '@/lib/remembered';
 import { BetForm } from './components/BetForm';
 
 const qaAuthBypassEnabled = isQaAuthBypassEnabled();
@@ -13,6 +16,9 @@ export default function SubmitPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
   const [ready, setReady] = useState(false);
+
+  // Lists anyone may read, so they need not wait for the sign-in check below.
+  useEffect(() => askForOpeningScreen(recall(LAST_SPORT_KEY), easternDateIso(new Date())), []);
 
   useEffect(() => {
     if (qaAuthBypassEnabled) {

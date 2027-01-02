@@ -9,10 +9,8 @@ export interface ParticipantMedia {
 }
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:4000';
-const MEDIA_HOSTS = new Set([
-  'cdn.nba.com', 'img.mlbstatic.com', 'a.espncdn.com',
-  'cms.nhl.bamgrid.com', 'assets.nhle.com',
-]);
+// The hosts the pick card may use. cms.nhl.bamgrid.com is left out: it no longer answers.
+const MEDIA_HOSTS = new Set(['cdn.nba.com', 'img.mlbstatic.com', 'a.espncdn.com', 'assets.nhle.com']);
 
 export function approvedMediaUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -23,6 +21,27 @@ export function approvedMediaUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/** The same picture at the size it is shown, where the host offers one: a stored NBA headshot is about 1 MB. */
+export function smallImageUrl(value: unknown, width: number, height: number): string | null {
+  const approved = approvedMediaUrl(value);
+  if (!approved) return null;
+  const url = new URL(approved);
+  if (url.hostname === 'cdn.nba.com') return approved.replace('/1040x760/', '/260x190/');
+  if (url.hostname !== 'a.espncdn.com') return approved;
+  const img = url.pathname === '/combiner/i' ? url.searchParams.get('img') : url.pathname;
+  return img?.startsWith('/i/')
+    ? `https://a.espncdn.com/combiner/i?${new URLSearchParams({ img, w: String(width), h: String(height) }).toString()}`
+    : approved;
+}
+
+/** When the small size does not answer, show the picture as stored. False when that is what failed. */
+export function showStoredImage(image: HTMLImageElement, stored: unknown): boolean {
+  const url = approvedMediaUrl(stored);
+  if (!url || image.src === url) return false;
+  image.src = url;
+  return true;
 }
 
 /** Reject mismatched identities even if a proxy or cache returns a valid shape. */
@@ -39,10 +58,9 @@ export function parseParticipantMedia(
       typeof data.displayName !== 'string') return null;
   return {
     participantId, participantType, displayName: data.displayName, sport: data.sport,
-    // The current endpoint returns legacy stored URLs with no matcher evidence.
-    // An approved host and participant envelope cannot verify the person pictured.
-    // Keep all such player images on the emblem until a verified read contract exists.
-    headshotUrl: null,
+    // The stored headshot, for the capper only. What members see still goes through the
+    // pick card's own check of the person pictured (apps/api/src/pick-asset-resolver.ts).
+    headshotUrl: participantType === 'player' ? approvedMediaUrl(data.headshotUrl) : null,
     logoUrl: participantType === 'team' ? approvedMediaUrl(data.logoUrl) : null,
   };
 }

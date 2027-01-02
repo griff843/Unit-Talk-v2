@@ -829,6 +829,11 @@ export interface ProviderOfferRepository {
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null>;
   /**
+   * Every offer `findLatestScopedOffer` chooses from, newest first. Lets a caller that asks
+   * for one provider after another read the scope once.
+   */
+  listScopedOffers?(criteria: ScopedProviderOfferLookup): Promise<ProviderOfferRecord[]>;
+  /**
    * The named books' rows for one market of one game, from the current table. The caller judges age.
    * Books are named because the table is only indexed by its whole identity: provider, game, market,
    * player and book. Any other lookup reads all of it.
@@ -1333,6 +1338,8 @@ export interface MatchupBrowseTeam {
   teamId: string | null;
   displayName: string;
   role: 'home' | 'away';
+  /** The stored logo, as it was saved. Whoever shows it checks the host first. */
+  imageUrl?: string | null;
 }
 
 export interface MatchupBrowseResult {
@@ -1356,6 +1363,8 @@ export interface EventParticipantBrowseResult {
   role: string;
   teamId: string | null;
   teamName: string | null;
+  /** The stored headshot or logo, as it was saved. Whoever shows it checks the host first. */
+  imageUrl?: string | null;
 }
 
 export interface EventOfferBrowseResult {
@@ -1405,11 +1414,16 @@ export interface EventBrowseResult {
   offersState?: EventOffersState;
 }
 
+export interface EventBrowseOptions {
+  /** False leaves `offers` empty, for a caller that only needs the game and who is in it. */
+  prices?: boolean;
+}
+
 export interface ReferenceDataRepository {
   getCatalog(): Promise<ReferenceDataCatalog>;
   listLeagues(sportId: string): Promise<LeagueBrowseResult[]>;
   listMatchups(sportId: string, date: string): Promise<MatchupBrowseResult[]>;
-  getEventBrowse(eventId: string): Promise<EventBrowseResult | null>;
+  getEventBrowse(eventId: string, options?: EventBrowseOptions): Promise<EventBrowseResult | null>;
   searchTeams(sportId: string, query: string, limit?: number): Promise<TeamSearchResult[]>;
   searchPlayers(sportId: string, query: string, limit?: number): Promise<PlayerSearchResult[]>;
   listEvents(sportId: string, date: string): Promise<EventSearchResult[]>;

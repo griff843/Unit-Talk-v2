@@ -1763,6 +1763,8 @@ function stubClvRepositories(
     } as unknown as SettlementRepository,
     picks: {
       findPickById: async (pickId: string) => byId.get(pickId) ?? null,
+      findPicksByIds: async (pickIds: string[]) =>
+        new Map(pickIds.flatMap((id) => (byId.has(id) ? [[id, byId.get(id)!] as const] : []))),
     } as unknown as PickRepository,
   };
 }
@@ -1890,6 +1892,7 @@ test('UTV2-1907: the unattributed sentinel is refused before any read, not aggre
   } as unknown as SettlementRepository;
   const pickRepository = {
     findPickById: async () => null,
+    findPicksByIds: async () => new Map(),
   } as unknown as PickRepository;
 
   assert.equal(

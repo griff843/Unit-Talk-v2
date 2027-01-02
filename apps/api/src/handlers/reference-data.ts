@@ -70,7 +70,7 @@ export async function handleSearchTeams(
   try {
     const [found, event] = await Promise.all([
       repository.searchTeams(params.sport, params.q),
-      params.eventId ? repository.getEventBrowse(params.eventId) : null,
+      params.eventId ? repository.getEventBrowse(params.eventId, { prices: false }) : null,
     ]);
     let results = found;
     if (params.eventId) {
@@ -107,7 +107,7 @@ export async function handleSearchPlayers(
   try {
     const [found, event] = await Promise.all([
       repository.searchPlayers(params.sport, params.q),
-      params.eventId ? repository.getEventBrowse(params.eventId) : null,
+      params.eventId ? repository.getEventBrowse(params.eventId, { prices: false }) : null,
     ]);
     let results = found;
     if (params.teamId) {

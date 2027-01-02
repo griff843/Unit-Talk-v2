@@ -457,9 +457,10 @@ test('WORK-2026121522 rule 6: the event reader returns named team offers', async
     sportsbooks: [{ id: 'draftkings', display_name: 'DraftKings' }],
   });
   const reader = Object.assign(Object.create(DatabaseReferenceDataRepository.prototype), { client }) as {
-    loadEventOffers(id: string, participants: unknown[], sport: string, since: string): Promise<{ offers: Array<Record<string, unknown>> }>;
+    describeEventOffers(current: unknown, participants: unknown[], sport: string, players: Map<string, string>): Promise<{ offers: Array<Record<string, unknown>> }>;
   };
-  const { offers } = await reader.loadEventOffers('evt', [KNICKS, SPURS], 'NBA', FRESH_SINCE);
+  const current = await fetchCurrentEventOffers(client, 'evt', FRESH_SINCE);
+  const { offers } = await reader.describeEventOffers(current, [KNICKS, SPURS], 'NBA', new Map());
   const seen = offers
     .map((offer) => [offer['marketTypeId'], offer['participantId'], offer['participantName'], offer['line'], offer['overOdds'], offer['sportsbookName']])
     .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
@@ -696,4 +697,31 @@ test('WORK-2026122842: a finished game shows no current prices in any sport, and
     assert.equal((await browse(sport, 'scheduled', 160, [340, 350])).shown, 2, `${sport}: started, not yet marked`);
     assert.equal((await browse(sport, 'scheduled', -60, [0, 10, 350])).shown, 2, `${sport}: before the start`);
   }
+});
+
+test('one market of a game is found through the primary key, and only its two-sided prices count', async () => {
+  const scope = {
+    sportKey: 'MLB',
+    providerEventId: EVENT,
+    providerMarketKey: 'batting_basesOnBalls-all-game-ou',
+    providerParticipantId: 'COLE_YOUNG_1_MLB',
+    line: 0.5,
+  };
+  const other = { ...CURRENT_ROWS[1]!, provider_key: 'pinnacle', identity_key: CURRENT_ROWS[1]!.identity_key.replace('sgo', 'pinnacle') };
+  const { client, requests } = fakeClient({ provider_offer_current: [...CURRENT_ROWS, other] });
+  const repository = offerRepoOver(client);
+
+  const all = await repository.listScopedOffers(scope);
+  // Cole Young only, newest first, without DraftKings, which quotes one side.
+  assert.deepEqual([all[0]?.provider_key, all[0]?.bookmaker_key], ['sgo', null]);
+  assert.deepEqual(
+    all.map((offer) => `${offer.provider_key}:${offer.bookmaker_key}`).sort(),
+    ['pinnacle:bet365', 'sgo:bet365', 'sgo:fanatics', 'sgo:null'],
+  );
+  // No read is left without an indexed column: the key range, or the provider.
+  for (const filters of requests) {
+    assert.ok(filters.some(({ op, column }) => column === 'identity_key' ? op === 'gte' : column === 'provider_key' && op !== 'eq'));
+  }
+  assert.equal((await repository.findLatestScopedOffer({ ...scope, providerKey: 'pinnacle' }))?.provider_key, 'pinnacle');
+  assert.equal(await repository.findLatestScopedOffer({ ...scope, line: 1.5 }), null);
 });

@@ -89,6 +89,7 @@ import type {
   ModelRegistryRepository,
   ConfirmDeliveryAtomicInput,
   ConfirmDeliveryAtomicResult,
+  EventBrowseOptions,
   EventBrowseResult,
   EventOffersState,
   EventOfferBrowseResult,
@@ -435,29 +436,19 @@ async function resolvePickForeignKeys(
   playerId: string | null;
 }> {
   const candidates = derivePickForeignKeyCandidates(pick);
-  const playerId = await resolveCanonicalPlayerId(client, pick);
+  const [playerId, capper] = await Promise.all([
+    resolveCanonicalPlayerId(client, pick),
+    candidates.capperCandidate
+      ? client.from('cappers').select('id').eq('id', candidates.capperCandidate).maybeSingle()
+      : null,
+  ]);
 
-  if (!candidates.capperCandidate) {
-    return {
-      capperId: null,
-      sportId: candidates.sportId,
-      marketTypeId: candidates.marketTypeId,
-      playerId,
-    };
-  }
-
-  const { data, error } = await client
-    .from('cappers')
-    .select('id')
-    .eq('id', candidates.capperCandidate)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(`Failed to resolve capper foreign key: ${error.message}`);
+  if (capper?.error) {
+    throw new Error(`Failed to resolve capper foreign key: ${capper.error.message}`);
   }
 
   return {
-    capperId: data?.id ?? null,
+    capperId: capper?.data?.id ?? null,
     sportId: candidates.sportId,
     marketTypeId: candidates.marketTypeId,
     playerId,
@@ -2318,7 +2309,13 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
-    const matches = Array.from(this.currentOffers.values())
+    return (await this.listScopedOffers(criteria))[0] ?? null;
+  }
+
+  async listScopedOffers(
+    criteria: ScopedProviderOfferLookup,
+  ): Promise<ProviderOfferRecord[]> {
+    return Array.from(this.currentOffers.values())
       .filter(
         (o) =>
           o.provider_market_key === criteria.providerMarketKey &&
@@ -2333,7 +2330,6 @@ export class InMemoryProviderOfferRepository implements ProviderOfferRepository 
       .sort((left, right) =>
         compareProviderOfferRecordsDescending(left, right),
       );
-    return matches[0] ?? null;
   }
 
   async listAll(): Promise<ProviderOfferRecord[]> {
@@ -6844,47 +6840,68 @@ export class DatabaseProviderOfferRepository implements ProviderOfferRepository 
   async findLatestScopedOffer(
     criteria: ScopedProviderOfferLookup,
   ): Promise<ProviderOfferRecord | null> {
+    return (await this.listScopedOffers(criteria))[0] ?? null;
+  }
+
+  async listScopedOffers(
+    criteria: ScopedProviderOfferLookup,
+  ): Promise<ProviderOfferRecord[]> {
     // UTV2-1898: every discriminating predicate is unconditional. There is no
     // branch that can drop one, because a dropped predicate widens the match
     // set instead of emptying it.
-    let query = fromUntyped(this.client, 'provider_offer_current')
-      .select('*')
-      .eq('provider_market_key', criteria.providerMarketKey)
-      .eq('sport_key', criteria.sportKey)
-      .eq('provider_event_id', criteria.providerEventId)
-      // A collection stores every book at one instant, and some quote one side
-      // only. Without both sides there is no fair price to work out.
-      .not('over_odds', 'is', null)
-      .not('under_odds', 'is', null)
-      .order('snapshot_at', { ascending: false })
-      .limit(1);
+    const scope = () => {
+      const query = fromUntyped(this.client, 'provider_offer_current')
+        .select('*')
+        .eq('provider_market_key', criteria.providerMarketKey)
+        .eq('sport_key', criteria.sportKey)
+        .eq('provider_event_id', criteria.providerEventId)
+        // A collection stores every book at one instant, and some quote one side
+        // only. Without both sides there is no fair price to work out.
+        .not('over_odds', 'is', null)
+        .not('under_odds', 'is', null);
+      const side =
+        criteria.providerParticipantId === null
+          ? query.is('provider_participant_id', null)
+          : query.eq('provider_participant_id', criteria.providerParticipantId);
+      return criteria.line === null ? side.is('line', null) : side.eq('line', criteria.line);
+    };
+    // None of these columns is indexed except as part of the identity key, and nearly every
+    // row is SGO's, so without the key each lookup reads the whole table. The key only narrows:
+    // every predicate above still applies. Other providers are found by provider.
+    const sgo = () => {
+      const prefix = buildProviderOfferCurrentIdentityKey({
+        providerKey: 'sgo',
+        providerEventId: criteria.providerEventId,
+        providerMarketKey: criteria.providerMarketKey,
+        providerParticipantId: criteria.providerParticipantId,
+        bookmakerKey: null,
+      });
+      return scope()
+        .eq('provider_key', 'sgo')
+        .gte('identity_key', prefix)
+        .lt('identity_key', `${prefix}zzz`);
+    };
+    const reads =
+      criteria.providerKey === 'sgo'
+        ? [sgo()]
+        : criteria.providerKey
+          ? [scope().eq('provider_key', criteria.providerKey)]
+          : [sgo(), scope().lt('provider_key', 'sgo'), scope().gt('provider_key', 'sgo')];
 
-    query =
-      criteria.providerParticipantId === null
-        ? query.is('provider_participant_id', null)
-        : query.eq('provider_participant_id', criteria.providerParticipantId);
-
-    query =
-      criteria.line === null
-        ? query.is('line', null)
-        : query.eq('line', criteria.line);
-
-    if (criteria.providerKey) {
-      query = query.eq('provider_key', criteria.providerKey);
-    }
-
-    const { data, error } = await (query.maybeSingle() as unknown as Promise<{
-      data: ProviderOfferRecord | null;
+    const results = (await Promise.all(reads)) as unknown as Array<{
+      data: ProviderOfferRecord[] | null;
       error: { message: string } | null;
-    }>);
-
-    if (error) {
-      throw new Error(
-        `Failed to find latest scoped provider offer: ${error.message}`,
-      );
-    }
-
-    return data;
+    }>;
+    return results
+      .flatMap(({ data, error }) => {
+        if (error) {
+          throw new Error(
+            `Failed to find latest scoped provider offer: ${error.message}`,
+          );
+        }
+        return data ?? [];
+      })
+      .sort(compareProviderOfferRecordsDescending);
   }
 
   async listAll(): Promise<ProviderOfferRecord[]> {
@@ -7714,6 +7731,14 @@ function applyTransferJerseyRule(
   if (teamChanged && !('jersey_number' in incomingMeta) && mergedMeta['jersey_number'] != null) {
     mergedMeta['jersey_number'] = null;
   }
+}
+
+/** The logo of a team or the headshot of a player, when one is stored. */
+function storedImageUrl(participant: ParticipantRow | undefined): string | null {
+  const metadata = participant?.metadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const url = metadata[participant.participant_type === 'team' ? 'logo_url' : 'headshot_url'];
+  return typeof url === 'string' && url.trim() ? url : null;
 }
 
 // Preserve enrichment-only fields (headshot_url, logo_url) managed by the enrichment
@@ -8579,9 +8604,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const participantIds = Array.from(
       new Set(eventParticipantRows.map((row) => row.participant_id)),
     );
-    const participantMap = await this.loadParticipantsMap(participantIds);
-    const teamMap =
-      await this.loadCanonicalTeamsByParticipantIds(participantIds);
+    const [participantMap, teamMap] = await Promise.all([
+      this.loadParticipantsMap(participantIds),
+      this.loadCanonicalTeamsByParticipantIds(participantIds),
+    ]);
 
     // Detect doubleheaders: group events by event_name to find duplicates
     const eventsByName = new Map<string, typeof events>();
@@ -8621,6 +8647,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
             teamId: team?.id ?? null,
             displayName: participant?.display_name ?? 'Unknown Team',
             role: row.role as 'home' | 'away',
+            imageUrl: storedImageUrl(participant),
           };
         })
         .sort(
@@ -8650,7 +8677,10 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     });
   }
 
-  async getEventBrowse(eventId: string): Promise<EventBrowseResult | null> {
+  async getEventBrowse(
+    eventId: string,
+    options: EventBrowseOptions = {},
+  ): Promise<EventBrowseResult | null> {
     const [
       { data: event, error: eventError },
       { data: eventParticipants, error: eventParticipantsError },
@@ -8682,10 +8712,17 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     const participantIds = Array.from(
       new Set(eventParticipantRows.map((row) => row.participant_id as string)),
     );
-    const [participantMap, teamMap, currentAssignments] = await Promise.all([
+    const startTime = extractStartsAt(event.metadata);
+    const providerEventId = (event.external_id as string | null) ?? null;
+    const withPrices = options.prices !== false;
+    const recentSince = buildEventOfferRecentSince(startTime, event.status as string);
+    const [participantMap, teamMap, currentAssignments, currentOffers] = await Promise.all([
       this.loadParticipantsMap(participantIds),
       this.loadCanonicalTeamsByParticipantIds(participantIds),
       this.loadCurrentAssignments(participantIds),
+      withPrices && providerEventId
+        ? fetchCurrentEventOffers(this.client, providerEventId, recentSince)
+        : null,
     ]);
     const teamNameMap = new Map<string, string>(
       Array.from(teamMap.values()).map((team) => [team.id, team.display_name]),
@@ -8751,6 +8788,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           role: row.role as string,
           teamId: team?.id ?? null,
           teamName: team?.display_name ?? null,
+          imageUrl: storedImageUrl(participant),
         });
         continue;
       }
@@ -8772,6 +8810,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         teamName: assignment?.teamId
           ? (teamNameMap.get(assignment.teamId) ?? null)
           : (participantsEdgeTeam?.display_name ?? null),
+        imageUrl: storedImageUrl(participant),
       });
     }
 
@@ -8782,14 +8821,22 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       if (participantType === 'player' && feedId) playerIdsByFeedId.set(feedId, participantId);
     }
 
-    const startTime = extractStartsAt(event.metadata);
-    const current = await this.loadEventOffers(
-      (event.external_id as string | null) ?? null,
-      participants,
-      event.sport_id as string,
-      buildEventOfferRecentSince(startTime, event.status as string),
-      playerIdsByFeedId,
-    );
+    const current = currentOffers
+      ? await this.describeEventOffers(
+          currentOffers,
+          participants,
+          event.sport_id as string,
+          playerIdsByFeedId,
+        )
+      : {
+          offers: [],
+          state: {
+            status: 'empty' as const,
+            newestObservedAt: null,
+            freshSince: recentSince,
+            truncated: false,
+          },
+        };
     // A finished game has no current price, however new its last one is (WORK-2026122842).
     const finished = event.status === 'completed';
     const offers = finished ? [] : current.offers;
@@ -9321,6 +9368,7 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       }
       return (data ?? []) as PlayerTeamAssignmentRow[];
     });
+    if (assignmentRows.length === 0) return new Map();
     const leagueIds = Array.from(
       new Set(assignmentRows.map((row) => row.league_id as string)),
     );
@@ -9374,29 +9422,16 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
     return entityAliasRows;
   }
 
-  private async loadEventOffers(
-    providerEventId: string | null,
+  private async describeEventOffers(
+    current: Awaited<ReturnType<typeof fetchCurrentEventOffers>>,
     participants: EventParticipantBrowseResult[],
     sportId: string,
-    recentSince: string = buildEventOfferRecentSince(null, 'scheduled'),
-    playerIdsByFeedId: ReadonlyMap<string, string> = new Map(),
+    playerIdsByFeedId: ReadonlyMap<string, string>,
   ): Promise<{ offers: EventOfferBrowseResult[]; state: EventOffersState }> {
-    if (!providerEventId) {
-      return {
-        offers: [],
-        state: { status: 'empty', newestObservedAt: null, freshSince: recentSince, truncated: false },
-      };
-    }
-
     // CURRENT-offer semantics: read the canonical current projection
     // (provider_offer_current), never the frozen quarantine view. A missing or
     // stale projection is reported through `state`, not presented as current
     // offers and not silently replaced by quarantine data (WORK-2026110705).
-    const current = await fetchCurrentEventOffers(
-      this.client,
-      providerEventId,
-      recentSince,
-    );
     const state = current.state;
     const offers = expandTeamSideOffers(current.rows, participants);
 
@@ -9432,10 +9467,13 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
           ),
       ),
     );
-    // Each of these reads depends only on the prices, so none waits for another.
+    // Each of these reads depends only on the prices, so none waits for another. Market types
+    // and sportsbooks are short lists, read whole so that they don't wait for the aliases.
     const [
       { data: marketAliases, error: marketAliasesError },
       { data: bookAliases, error: bookAliasesError },
+      { data: marketTypes, error: marketTypesError },
+      { data: sportsbooks, error: sportsbooksError },
       entityAliasRows,
     ] = await Promise.all([
       this.fromUntyped('provider_market_aliases')
@@ -9446,6 +9484,8 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
       this.fromUntyped('provider_book_aliases')
         .select('provider,provider_book_key,sportsbook_id')
         .in('provider_book_key', bookAliasKeys),
+      this.fromUntyped('market_types').select('id,display_name'),
+      this.client.from('sportsbooks').select('id,display_name'),
       this.loadEntityAliases(providerParticipantIds),
     ]);
     if (marketAliasesError) {
@@ -9453,58 +9493,24 @@ export class DatabaseReferenceDataRepository implements ReferenceDataRepository 
         `Failed to load market aliases: ${marketAliasesError.message}`,
       );
     }
-
-    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
-    const marketTypeIds = Array.from(
-      new Set(
-        marketAliasRows
-          .map((row) => row.market_type_id)
-          .filter(
-            (value): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-      ),
-    );
     if (bookAliasesError) {
       throw new Error(
         `Failed to load book aliases: ${bookAliasesError.message}`,
       );
     }
-    const bookAliasRows = (bookAliases ?? []) as ProviderBookAliasRow[];
-
-    const sportsbookIds = Array.from(
-      new Set(
-        bookAliasRows
-          .map((row) => row.sportsbook_id)
-          .filter(
-            (value): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-      ),
-    );
-    const [
-      { data: marketTypes, error: marketTypesError },
-      { data: sportsbooks, error: sportsbooksError },
-    ] = await Promise.all([
-      this.fromUntyped('market_types')
-        .select('id,display_name')
-        .in('id', marketTypeIds),
-      this.client
-        .from('sportsbooks')
-        .select('id,display_name')
-        .in('id', sportsbookIds),
-    ]);
     if (marketTypesError) {
       throw new Error(
         `Failed to load market types: ${marketTypesError.message}`,
       );
     }
-    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
     if (sportsbooksError) {
       throw new Error(
         `Failed to load sportsbooks: ${sportsbooksError.message}`,
       );
     }
+    const marketAliasRows = (marketAliases ?? []) as ProviderMarketAliasRow[];
+    const bookAliasRows = (bookAliases ?? []) as ProviderBookAliasRow[];
+    const marketTypeRows = (marketTypes ?? []) as MarketTypeRow[];
 
     const participantNameMap = new Map(
       participants.flatMap((participant) => {
@@ -9780,12 +9786,15 @@ async function readCurrentEventOfferPages(
 ): Promise<{ rows: CurrentOfferRow[]; truncated: boolean }> {
   const rows: CurrentOfferRow[] = [];
   let after: string | null = null;
+  // Counting a keyed read is cheap and saves asking for one more, empty page. Without the key
+  // it would read the whole table again.
+  const counted = keyPrefix !== null;
   for (let page = 0; ; page += 1) {
     // Past the last page, one more key tells a full read from a cut one.
     const pastCeiling = page === CURRENT_OFFER_MAX_PAGES;
     let query = client
       .from('provider_offer_current')
-      .select('*')
+      .select('*', counted && page === 0 ? { count: 'exact' } : undefined)
       .eq('provider_event_id', providerEventId);
     if (keyPrefix !== null) query = query.lt('identity_key', `${keyPrefix}zzz`);
     if (after !== null) query = query.gt('identity_key', after);
@@ -9794,7 +9803,7 @@ async function readCurrentEventOfferPages(
       kind === 'game-level'
         ? query.is('provider_participant_id', null)
         : query.not('provider_participant_id', 'is', null);
-    const { data, error } = await query
+    const { data, error, count } = await query
       .order('identity_key', { ascending: true })
       .limit(pastCeiling ? 1 : CURRENT_OFFER_PAGE_LIMIT);
     if (error) {
@@ -9806,6 +9815,9 @@ async function readCurrentEventOfferPages(
     if (!last) return { rows, truncated: false };
     if (pastCeiling) return { rows, truncated: true };
     rows.push(...received);
+    if (page === 0 && typeof count === 'number' && rows.length >= count) {
+      return { rows, truncated: false };
+    }
     after = last.identity_key;
   }
 }

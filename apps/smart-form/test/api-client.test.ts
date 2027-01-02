@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  askForEvent,
+  askForOpeningScreen,
   getCatalog,
   getEventBrowse,
   getMatchups,
@@ -881,4 +883,47 @@ test('a repeated pick says it was already in, whatever it was saved as', () => {
 
 test('a repeated pick that was posted this time is reported as queued', () => {
   assert.equal(resolveDeliveryDisposition({ duplicate: true, outboxEnqueued: true }).kind, 'queued');
+});
+
+test('what the opening screen needs is asked for at once and used once', async () => {
+  const asked: string[] = [];
+  const restore = installFetchMock(async (url) => {
+    asked.push(new URL(url).pathname);
+    return Response.json({ data: [] });
+  });
+  try {
+    askForOpeningScreen('NBA', '2027-01-02');
+    askForOpeningScreen('NBA', '2027-01-02');
+    assert.equal(asked.length, 3);
+    await getCatalog();
+    await getMatchups('NBA', '2027-01-02');
+    await getReferenceDataAvailability('NBA');
+    assert.equal(asked.length, 3);
+    // Another day, or the same one again, is read new.
+    await getMatchups('NBA', '2027-01-03');
+    await getMatchups('NBA', '2027-01-02');
+    assert.equal(asked.length, 5);
+  } finally { restore(); }
+});
+
+test('an early read that failed is asked again, and a game asked for early is read once', async () => {
+  let failing = true;
+  let asked = 0;
+  const restore = installFetchMock(async () => {
+    asked += 1;
+    if (failing) throw new Error('offline');
+    return Response.json({ data: { eventId: 'e' } });
+  });
+  try {
+    askForEvent('e');
+    failing = false;
+    assert.equal((await getEventBrowse('e')).eventId, 'e');
+    assert.equal(asked, 2);
+    // A live game's address holds the time of asking, so the game is the key.
+    askForEvent('e', { recentSince: '2027-01-02T01:00:00Z' });
+    await getEventBrowse('e', { recentSince: '2027-01-02T01:00:01Z' });
+    assert.equal(asked, 3);
+    await getEventBrowse('e');
+    assert.equal(asked, 4);
+  } finally { restore(); }
 });

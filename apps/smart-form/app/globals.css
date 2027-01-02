@@ -813,3 +813,32 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 
   .step-bar button { font-size: 16px; }
 }
+
+/* Logos and faces. The picture's place is kept from the start, so nothing moves when it arrives. */
+.name-logo { flex: none; object-fit: contain; filter: drop-shadow(0 1px 5px rgb(0 0 0 / .5)); }
+.row-text { flex: 1; min-width: 0; }
+.game-side .name-logo { display: inline-block; vertical-align: middle; margin-right: 8px; }
+.name-face { position: relative; flex: none; width: 58px; height: 57px; align-self: end; overflow: hidden; }
+.name-face:not([data-loaded]) { background: rgb(255 255 255 / .2); -webkit-mask: radial-gradient(circle at 50% 36%, #000 24%, transparent 25%), radial-gradient(ellipse 46% 38% at 50% 106%, #000 98%, transparent); mask: radial-gradient(circle at 50% 36%, #000 24%, transparent 25%), radial-gradient(ellipse 46% 38% at 50% 106%, #000 98%, transparent); }
+.name-face img { position: absolute; bottom: 0; left: 50%; width: 78px; max-width: none; height: 57px; object-fit: contain; object-position: bottom; transform: translateX(-50%); }
+.price-row[data-faces] { overflow: hidden; }
+.price-row[data-faces] .name-face { margin-bottom: -14px; }
+/* A player's card wears the face, with the club behind it. */
+.pick-card .participant-artwork:has(.participant-headshot) { opacity: 1; height: 158px; }
+.pick-card .participant-artwork:has(.participant-headshot) .participant-artwork-stage { height: 158px; }
+.pick-card .participant-headshot { z-index: 1; left: auto; right: -12px; transform: none; width: 200px; height: 146px; object-position: bottom; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
+.pick-card .participant-headshot ~ .participant-team-crest { inset: 12px 18px auto auto; width: 138px; height: 138px; opacity: .3; }
+@media (max-width: 1023px) {
+  .side-nick { display: block; }
+  .game-side .name-logo { vertical-align: bottom; margin: 0 7px 3px 0; }
+  .game-side .name-logo + small { display: inline-block; max-width: calc(100% - 52px); min-height: 47px; vertical-align: bottom; align-content: end; padding-bottom: 5px; }
+  /* Face, then the name over its number. */
+  .smart-form-shell .price-row[data-faces] { padding-left: 6px; gap: 8px; }
+  .price-row[data-faces] > div:first-child { display: grid; grid-template-columns: 58px auto minmax(0, 1fr); gap: 0 7px; align-items: center; }
+  .price-row[data-faces] .row-text { display: contents; }
+  .price-row[data-faces] .name-face { grid-row: 1 / 4; margin-bottom: -8px; }
+  .price-row[data-faces] .row-text > :first-child { grid-column: 2 / -1; }
+  .price-row[data-faces] .row-text > :nth-child(n + 2) { grid-column: 3; align-self: end; line-height: 1.15; }
+  .price-row[data-faces] .row-text > :last-child { align-self: start; }
+  .price-row[data-faces] .price-number { grid-area: 2 / 2 / 4 / 3; font-size: 27px; line-height: 1; }
+}
