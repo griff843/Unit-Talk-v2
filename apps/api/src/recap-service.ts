@@ -367,15 +367,33 @@ function hasRecapResult(row: SettlementRecord): boolean {
   return toRecapResult(row.result) !== null;
 }
 
+/** Post times, US Eastern. `recap-scheduler.ts` posts by these. */
+export const RECAP_DAILY_POST_HOUR_ET = 11;
+export const RECAP_WEEKLY_POST_HOUR_ET = 18;
+export const RECAP_MONTHLY_POST_HOUR_ET = 20;
+
+/** The monthly posts on the first Monday of the month (owner, 2027-01-01). */
+export function isMonthlyPostDay(date: { day: number; weekday: number }): boolean {
+  return date.weekday === 1 && date.day <= 7;
+}
+
+/** Monthly recaps of windows that closed before this posted on the 1st. */
+const FIRST_MONDAY_SINCE = Date.parse('2027-02-01T00:00:00.000Z');
+
 /**
- * How long after its window closes a recap of this period posts: 11:00, 18:00 and 20:00 ET
- * (`recap-scheduler.ts`). A score change in between holds a pick out of that recap.
+ * When the recap whose window closed at `cutoff` posted: 11:00, 18:00 and 20:00 ET. A score
+ * change between the two holds a pick out of that recap.
  */
-const POST_DELAY_MS: Record<RecapPeriod, number> = {
-  daily: 0,
-  weekly: 7 * 60 * 60 * 1000,
-  monthly: 9 * 60 * 60 * 1000,
-};
+export function recapPostedAt(period: RecapPeriod, cutoff: number): number {
+  if (period === 'daily') return cutoff;
+  const et = getEasternParts(new Date(cutoff));
+  let date: EasternCalendarDate = { year: et.year, month: et.month, day: et.day };
+  if (period === 'weekly') {
+    return easternWallTimeToUtc(date, RECAP_WEEKLY_POST_HOUR_ET).getTime();
+  }
+  if (cutoff >= FIRST_MONDAY_SINCE) date = addEasternDays(date, (8 - et.weekday) % 7);
+  return easternWallTimeToUtc(date, RECAP_MONTHLY_POST_HOUR_ET).getTime();
+}
 
 /**
  * Whether a recap of this period that ended before this window covered the pick: at that
@@ -402,7 +420,7 @@ function shownInEarlierRecap(
     if (
       newest &&
       hasRecapResult(newest.row) &&
-      !disputeAt(cutoff + POST_DELAY_MS[period])
+      !disputeAt(recapPostedAt(period, cutoff))
     ) {
       return true;
     }

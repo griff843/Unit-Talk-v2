@@ -1,6 +1,9 @@
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
   DEFAULT_RECAP_CHANNEL,
+  RECAP_DAILY_POST_HOUR_ET,
+  RECAP_MONTHLY_POST_HOUR_ET,
+  RECAP_WEEKLY_POST_HOUR_ET,
   RECAP_WINDOW_BOUNDARY_HOUR_ET,
   addEasternDays,
   buildRecapIdempotencyKey,
@@ -8,6 +11,7 @@ import {
   easternWallTimeToUtc,
   getEasternParts,
   getRecapWindow,
+  isMonthlyPostDay,
   postRecapSummary,
   readRecapDryRun,
   type EasternCalendarDate,
@@ -24,15 +28,14 @@ const RECAP_INTERVAL_MS = 60_000;
  * Post times, US Eastern (America/New_York, DST-aware). WORK-2026121254, owner
  * intent 2026-12-12. Each period posts at its own slot and none replaces
  * another: a Monday carries the daily at 11:00 and the weekly at 18:00; the
- * 1st of a month carries the daily at 11:00 and the monthly at 20:00.
+ * first Monday of a month carries the monthly at 20:00 as well.
  *
- * The weekly and monthly hours were confirmed by the owner on 2026-12-16.
+ * The weekly and monthly hours were confirmed by the owner on 2026-12-16, and
+ * the first Monday on 2027-01-01.
  * Window boundaries are fixed separately (RECAP_WINDOW_BOUNDARY_HOUR_ET, 11:00
  * ET), so moving a post time never moves which settlements a recap counts.
  */
-export const RECAP_DAILY_POST_HOUR_ET = 11;
-export const RECAP_WEEKLY_POST_HOUR_ET = 18;
-export const RECAP_MONTHLY_POST_HOUR_ET = 20;
+export { RECAP_DAILY_POST_HOUR_ET, RECAP_MONTHLY_POST_HOUR_ET, RECAP_WEEKLY_POST_HOUR_ET };
 
 const RECAP_PERIODS: readonly RecapPeriod[] = ['daily', 'weekly', 'monthly'];
 
@@ -62,9 +65,7 @@ type RecapRepositories = Pick<
 
 /**
  * The recap periods whose post slot is the minute `now` falls in (ET), minus
- * any this process has already posted for the current window. Several periods
- * can share a minute (the daily and the monthly on the 1st); each is posted
- * separately.
+ * any this process has already posted for the current window.
  */
 export function shouldPostRecap(now: Date): RecapPeriod[] {
   return detectDueRecapPeriods(now).filter((period) => !hasAlreadyPosted(period, now));
@@ -114,7 +115,7 @@ function postHourFor(period: RecapPeriod) {
 
 function isPostDay(period: RecapPeriod, et: { day: number; weekday: number }) {
   if (period === 'weekly') return et.weekday === 1;
-  if (period === 'monthly') return et.day === 1;
+  if (period === 'monthly') return isMonthlyPostDay(et);
   return true;
 }
 
@@ -124,7 +125,7 @@ function isPostDay(period: RecapPeriod, et: { day: number; weekday: number }) {
  *
  *   Daily:    11:00 ET every day (Mondays and the 1st included)
  *   Weekly:   18:00 ET every Monday (RECAP_WEEKLY_POST_HOUR_ET)
- *   Monthly:  20:00 ET on the 1st of the month (RECAP_MONTHLY_POST_HOUR_ET)
+ *   Monthly:  20:00 ET on the first Monday of the month (RECAP_MONTHLY_POST_HOUR_ET)
  *
  * Windows close at 11:00 ET (see getRecapWindow): daily = previous 11:00 ET to
  * this 11:00 ET; weekly = previous Monday 11:00 ET to this Monday 11:00 ET;

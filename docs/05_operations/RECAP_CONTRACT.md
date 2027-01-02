@@ -5,7 +5,8 @@
 **Updated:** 2026-12-31 (player photos on recap cards, market names in words); 2026-12-17 (WORK-2026121592: ROI from unrounded units, recap cards); 2026-12-16 (founder decision on the monthly time); 2026-12-12 (WORK-2026121254: US Eastern schedule)
 
 > **Owner decision, 2026-12-16** (GitHub issue #1747): daily at 11:00 AM, weekly on Monday at 6:00 PM, monthly on
-> the 1st at 8:00 PM ET. Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
+> the 1st at 8:00 PM ET. **Owner decision, 2027-01-01:** the monthly moves to the first Monday of the month, same hour.
+> Moving a post time never moves the reporting window: every window ends at 11:00 AM ET.
 
 ---
 
@@ -31,10 +32,10 @@ The scheduler ticks every minute. Each period posts at its own slot, as its own 
 |-------|---------------|----------|
 | `daily` | 11:00 every day, Mondays and the 1st included | `RECAP_DAILY_POST_HOUR_ET` |
 | `weekly` | 18:00 every Monday | `RECAP_WEEKLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
-| `monthly` | 20:00 on the 1st of the month | `RECAP_MONTHLY_POST_HOUR_ET` (confirmed by Griff 2026-12-16) |
+| `monthly` | 20:00 on the first Monday of the month | `RECAP_MONTHLY_POST_HOUR_ET`, `isMonthlyPostDay` (confirmed by Griff 2026-12-16 and 2027-01-01) |
 
 - A Monday has two posts: the daily at 11:00 and the weekly at 18:00.
-- The 1st of a month has the daily at 11:00 and the monthly at 20:00. When it is a Monday, the weekly posts between them.
+- The first Monday of a month has three: the monthly posts at 20:00, after the daily and the weekly. The 1st has no monthly unless it is that Monday.
 - Outside these minutes nothing fires.
 - On a DST change day the slot is still the ET wall-clock hour. DST changes at 02:00 ET, never at a recap hour.
 
@@ -66,7 +67,7 @@ Every window is `[startsAt, endsAt)` on settlement `created_at`, with both bound
 ### Monthly
 
 - `startsAt`: the 1st of the previous ET month at 11:00 ET
-- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 the same day.
+- `endsAt`: the 1st of this ET month at 11:00 ET. The monthly posts at 20:00 on the first Monday, up to six days later. Results from those days belong to the next monthly.
 - The window is exactly the union of that month's daily windows.
 - Label: `Monthly Recap - <Month Year>`
 

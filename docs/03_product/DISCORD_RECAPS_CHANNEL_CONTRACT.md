@@ -114,9 +114,9 @@ Recap posts to this channel are:
 Expected cadence:
 - Daily: 0–1 posts per day at 11:00 AM ET (only when there is graded activity to report)
 - Weekly: one post on Monday at 6:00 PM ET
-- Monthly: one post on the 1st at 8:00 PM ET
+- Monthly: one post on the first Monday at 8:00 PM ET
 
-Each recap is its own post. So a Monday has two, and the 1st has two, or three if it is a Monday. If more than that appear, investigate the RecapAgent scheduler configuration.
+Each recap is its own post. So a Monday has two, and the first Monday of a month has three. If more than that appear, investigate the RecapAgent scheduler configuration.
 
 ---
 

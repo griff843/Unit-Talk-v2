@@ -95,6 +95,7 @@ import {
   buildRecapEmbed,
   computeRecapSummary,
   getRecapWindow,
+  recapPostedAt,
   postRecapSummary,
   buildRecapIdempotencyKey,
   easternWallTimeToUtc,
@@ -1794,7 +1795,7 @@ test('mutation control: removing RECAP_TRACK_ONLY_EXCLUSION_GUARD makes a Track 
  *
  *   daily   posts 11:00 ET every day        window [prev day 11:00 ET, today 11:00 ET)
  *   weekly  posts Monday 18:00 ET           window [prev Mon 11:00 ET, this Mon 11:00 ET)
- *   monthly posts 20:00 ET on the 1st       window [prev 1st 11:00 ET, this 1st 11:00 ET)
+ *   monthly posts 20:00 ET, first Monday    window [prev 1st 11:00 ET, this 1st 11:00 ET)
  *
  * EST = UTC-5 (11:00 ET = 16:00Z, 18:00 ET = 23:00Z).
  * EDT = UTC-4 (11:00 ET = 15:00Z, 18:00 ET = 22:00Z).
@@ -1932,18 +1933,23 @@ test('first Monday of a month: daily at 11:00, weekly at 18:00 and monthly at 20
   assert.deepEqual(detectDueRecapPeriods(at('2027-02-02T01:00:00.000Z')), ['monthly']);
 });
 
-test('1st of the month: the daily still posts, and the monthly posts as its own recap', () => {
-  // 2027-01-01 is a Friday (EST).
+test('the monthly waits for the first Monday and still covers the month that closed on the 1st', () => {
+  // 2027-01-01 is a Friday (EST), so the first Monday is the 4th.
   assert.deepEqual(detectDueRecapPeriods(at('2027-01-01T16:00:00.000Z')), ['daily']);
-  assert.deepEqual(detectDueRecapPeriods(at('2027-01-02T01:00:00.000Z')), ['monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-02T01:00:00.000Z')), []);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-05T01:00:00.000Z')), ['monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-01-12T01:00:00.000Z')), [], 'not the second Monday');
+  // EDT: Apr 5, 2027. The latest it can be is the 7th: Jun 7, 2027.
+  assert.deepEqual(detectDueRecapPeriods(at('2027-04-06T00:00:00.000Z')), ['monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2027-06-08T00:00:00.000Z')), ['monthly']);
 
   assert.deepEqual(getRecapWindow('daily', at('2027-01-01T16:00:00.000Z')), {
     startsAt: '2026-12-31T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Daily Recap - Dec 31',
   });
-  // Posting at 20:00 ET doesn't move the window: it still closes at 11:00 ET.
-  assert.deepEqual(getRecapWindow('monthly', at('2027-01-02T01:00:00.000Z')), {
+  // Posting days later doesn't move the window: it still closes at 11:00 ET on the 1st.
+  assert.deepEqual(getRecapWindow('monthly', at('2027-01-05T01:00:00.000Z')), {
     startsAt: '2026-12-01T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
     label: 'Monthly Recap - Dec 2026',
@@ -1999,9 +2005,9 @@ test('DST start (Sun 2027-03-14): the daily fires at 11:00 EDT (15:00Z) and its 
   });
 });
 
-test('DST end (Sun 2026-11-01, also the 1st): the daily fires at 11:00 EST (16:00Z), the monthly at 20:00 EST; the daily window is 25 hours', () => {
+test('DST end (Sun 2026-11-01): the daily fires at 11:00 EST (16:00Z), the monthly on Monday at 20:00 EST; the daily window is 25 hours', () => {
   assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T16:00:00.000Z')), ['daily']);
-  assert.deepEqual(detectDueRecapPeriods(at('2026-11-02T01:00:00.000Z')), ['monthly']);
+  assert.deepEqual(detectDueRecapPeriods(at('2026-11-03T01:00:00.000Z')), ['monthly']);
   assert.deepEqual(detectDueRecapPeriods(at('2026-11-01T15:00:00.000Z')), []);
   // Saturday 11:00 EDT (15:00Z) -> Sunday 11:00 EST (16:00Z).
   assert.deepEqual(getRecapWindow('daily', at('2026-11-01T16:00:00.000Z')), {
@@ -2116,7 +2122,7 @@ test('findLatestTriggerForPeriod returns the latest ET post slot at or before no
   const now = at('2026-12-15T15:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('daily', now).toISOString(), '2026-12-14T16:00:00.000Z');
   assert.equal(findLatestTriggerForPeriod('weekly', now).toISOString(), '2026-12-14T23:00:00.000Z');
-  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-02T01:00:00.000Z');
+  assert.equal(findLatestTriggerForPeriod('monthly', now).toISOString(), '2026-12-08T01:00:00.000Z');
   // Mon 2026-12-14 17:59 EST: the weekly has not fired yet, so the latest is last Monday.
   assert.equal(
     findLatestTriggerForPeriod('weekly', at('2026-12-14T22:59:00.000Z')).toISOString(),
@@ -2212,11 +2218,11 @@ test('transition: the first post of each period after deploy continues exactly w
   const repositories = createInMemoryRepositoryBundle();
   await seedUtcEraRuns(repositories);
 
-  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then every tick to Fri Jan 1 20:30 EST.
+  // Deploy Mon 2026-12-14 20:00Z; startup catch-up, then ticks to Mon Jan 4 20:30 EST.
   await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2026-12-14T20:00:00.000Z'));
   await runTicks(repositories, '2026-12-14T20:01:00.000Z', '2026-12-15T17:00:00.000Z');
   await runTicks(repositories, '2026-12-21T15:00:00.000Z', '2026-12-22T00:00:00.000Z');
-  await runTicks(repositories, '2027-01-01T15:00:00.000Z', '2027-01-02T01:30:00.000Z');
+  await runTicks(repositories, '2027-01-05T00:30:00.000Z', '2027-01-05T01:30:00.000Z');
   resetRecapSchedulerStateForTests();
 
   const daily = await recordedWindows(repositories, 'daily');
@@ -2236,7 +2242,7 @@ test('transition: the first post of each period after deploy continues exactly w
     { startsAt: '2026-12-14T00:00:00.000Z', endsAt: '2026-12-21T16:00:00.000Z' },
   ]);
 
-  // Monthly: Jan 1 covers from the UTC monthly's end (Dec 1 00:00Z).
+  // Monthly: Jan 4 covers from the UTC monthly's end (Dec 1 00:00Z).
   assert.deepEqual(monthly.slice(1), [
     { startsAt: '2026-12-01T00:00:00.000Z', endsAt: '2027-01-01T16:00:00.000Z' },
   ]);
@@ -3174,25 +3180,42 @@ test('WORK-2026121526 recap: whatever order a pick is corrected in, one daily sh
 // Monthly post time, voids and corrections (launch fixes)
 // ---------------------------------------------------------------------------
 
-test('the monthly recap posts once at 20:00 ET on the 1st, and a restart that day never posts it twice', async () => {
+test('the monthly recap posts once at 20:00 ET on the first Monday, and a restart never posts it twice', async () => {
   resetRecapSchedulerStateForTests();
   const repositories = createInMemoryRepositoryBundle();
-  // Already posted at 11:00 ET by the old code, for the same window.
+  // December already went out on Jan 1, before the move to the first Monday. Neither a restart
+  // over that weekend nor the Monday slot posts it again.
   await seedRun(repositories, 'monthly', '2027-01-01T16:00:00.000Z');
-  await runTicks(repositories, '2027-01-01T20:00:00.000Z', '2027-01-02T02:00:00.000Z');
+  await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2027-01-02T17:00:00.000Z'));
+  await runTicks(repositories, '2027-01-05T00:30:00.000Z', '2027-01-05T01:30:00.000Z');
+  resetRecapSchedulerStateForTests();
+  await checkForMissedRecapsForTests(repositories, quietLogger(), () => at('2027-01-05T02:00:00.000Z'));
   assert.equal((await recordedWindows(repositories, 'monthly')).length, 1);
 
   resetRecapSchedulerStateForTests();
   const fresh = createInMemoryRepositoryBundle();
   await seedRun(fresh, 'monthly', '2026-12-01T16:00:00.000Z');
-  await runTicks(fresh, '2027-01-01T15:30:00.000Z', '2027-01-02T00:59:00.000Z');
-  assert.equal((await recordedWindows(fresh, 'monthly')).length, 1, 'nothing before 20:00 ET');
-  await runTicks(fresh, '2027-01-02T00:59:00.000Z', '2027-01-02T01:05:00.000Z');
+  await checkForMissedRecapsForTests(fresh, quietLogger(), () => at('2027-01-03T17:00:00.000Z'));
+  await runTicks(fresh, '2027-01-04T23:30:00.000Z', '2027-01-05T00:59:00.000Z');
+  assert.equal((await recordedWindows(fresh, 'monthly')).length, 1, 'nothing before Monday 20:00 ET');
+  await runTicks(fresh, '2027-01-05T00:59:00.000Z', '2027-01-05T01:05:00.000Z');
   resetRecapSchedulerStateForTests();
   assert.deepEqual((await recordedWindows(fresh, 'monthly')).at(-1), {
     startsAt: '2026-12-01T16:00:00.000Z',
     endsAt: '2027-01-01T16:00:00.000Z',
   });
+});
+
+test('a recap\'s post time follows the schedule it had when it posted', () => {
+  const posted = (period: 'daily' | 'weekly' | 'monthly', cutoff: string) =>
+    new Date(recapPostedAt(period, Date.parse(cutoff))).toISOString();
+  assert.equal(posted('daily', '2026-12-15T16:00:00.000Z'), '2026-12-15T16:00:00.000Z');
+  assert.equal(posted('weekly', '2026-12-14T16:00:00.000Z'), '2026-12-14T23:00:00.000Z');
+  // December posted on Jan 1. From February on it is the first Monday: Feb 1, Apr 5, Jun 7.
+  assert.equal(posted('monthly', '2027-01-01T16:00:00.000Z'), '2027-01-02T01:00:00.000Z');
+  assert.equal(posted('monthly', '2027-02-01T16:00:00.000Z'), '2027-02-02T01:00:00.000Z');
+  assert.equal(posted('monthly', '2027-04-01T15:00:00.000Z'), '2027-04-06T00:00:00.000Z');
+  assert.equal(posted('monthly', '2027-06-01T15:00:00.000Z'), '2027-06-08T00:00:00.000Z');
 });
 
 const RECAP_NOON = new Date('2026-03-28T16:00:00.000Z');
@@ -3474,7 +3497,7 @@ async function steadyState(lastDaily: number) {
   return repositories;
 }
 
-test('existing times: daily 11:00 ET every day including Monday, weekly Monday 18:00 ET, monthly 20:00 ET on the 1st', () => {
+test('existing times: daily 11:00 ET every day including Monday, weekly Monday 18:00 ET, monthly 20:00 ET on the first Monday', () => {
   assert.deepEqual(
     [RECAP_DAILY_POST_HOUR_ET, RECAP_WEEKLY_POST_HOUR_ET, RECAP_MONTHLY_POST_HOUR_ET],
     [11, 18, 20],
