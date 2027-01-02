@@ -27,6 +27,8 @@ export interface ParlayLegDisplay {
   selection: string;
   eventName: string | null;
   odds: number;
+  /** When the leg's game starts. Absent when it isn't known. */
+  startsAt?: string;
 }
 
 /** True for a saved parlay ticket, read off the pick's metadata. */
@@ -43,8 +45,14 @@ export function readParlayLegDisplay(metadata: unknown): ParlayLegDisplay[] {
     const selection = leg?.['selection'];
     const eventName = leg?.['eventName'];
     const odds = leg?.['odds'];
+    const startsAt = leg?.['startsAt'];
     return typeof selection === 'string' && selection.trim() && isValidAmericanOdds(odds)
-      ? { selection, eventName: typeof eventName === 'string' ? eventName : null, odds }
+      ? {
+          selection,
+          eventName: typeof eventName === 'string' ? eventName : null,
+          odds,
+          ...(typeof startsAt === 'string' ? { startsAt } : {}),
+        }
       : null;
   });
   return legs.every((leg): leg is ParlayLegDisplay => leg !== null) ? legs : [];

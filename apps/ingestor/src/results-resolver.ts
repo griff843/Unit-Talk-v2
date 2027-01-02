@@ -8,6 +8,7 @@ import { mapSGOStatus, hasNewTeamEvidence, readOnePersonSideIds } from './entity
 import { isOnePersonSideSport } from './sgo-leagues.js';
 import type { SGOResolvedEvent } from './sgo-fetcher.js';
 import type { SGOEventResult } from './results-fetcher.js';
+import type { FinishedGameMemory } from './finished-game-memory.js';
 
 // SGO_MARKET_KEY_TO_STAT_FIELDS removed (UTV2-448).
 // The stat-field accumulation approach was deprecated - SGO support confirmed
@@ -563,6 +564,8 @@ export interface ResultsResolutionSummary {
    * teams and players were not looked up again. (WORK-2026121527)
    */
   gamesAlreadyStored: number;
+  /** Games skipped without a database request: the feed's answer is the one already handled. */
+  gamesUnchanged: number;
   /** Rows actually written. `insertedResults` also counts rows that were already there. */
   newResults: number;
   errors: number;
@@ -591,6 +594,8 @@ export interface ResolveResultsOptions {
    * `playedIds` are the feed ids of the players the finished game shows playing.
    */
   resolveEntities?: (event: SGOResolvedEvent, playedIds: ReadonlySet<string>) => Promise<void>;
+  /** Skips finished games that need nothing more. Shared across polls by the runner. */
+  finishedGames?: FinishedGameMemory | undefined;
 }
 
 /** Whether the two linked teams are the two the feed names. (WORK-2026121511) */
@@ -670,6 +675,7 @@ export async function resolveAndInsertResults(
     changedResults: 0,
     scoreChangeRecords: 0,
     gamesAlreadyStored: 0,
+    gamesUnchanged: 0,
     newResults: 0,
     errors: 0,
     phaseTimings: innerTimings,
@@ -763,6 +769,8 @@ export async function resolveAndInsertResults(
   // the stored value. A score that goes back is a change too, and a person may have settled
   // the pick on the value it left.
   let lastReported: Map<string, LastReported> | undefined;
+  /** This game has a change that is recorded only on a later poll. */
+  let changeIsWaiting = false;
   const recordScoreChange = async (
     event: { id: string; event_name: string },
     providerEventId: string,
@@ -800,7 +808,10 @@ export async function resolveAndInsertResults(
       const seenBefore = moved.every(
         (change) => change.reported === stored || last?.seen.has(change.reported),
       );
-      if (last && seenBefore && Date.now() - last.recordedAt < REPEATED_VALUE_WAIT_MS) continue;
+      if (last && seenBefore && Date.now() - last.recordedAt < REPEATED_VALUE_WAIT_MS) {
+        changeIsWaiting = true;
+        continue;
+      }
       unrecorded.push(...values);
     }
     if (unrecorded.length === 0) {
@@ -1296,6 +1307,17 @@ export async function resolveAndInsertResults(
   for (const eventResult of eventResults) {
     options.signal?.throwIfAborted();
 
+    const unchanged = options.finishedGames?.recall(eventResult);
+    if (unchanged) {
+      summary.gamesUnchanged += 1;
+      summary.completedEvents += 1;
+      summary.insertedResults += unchanged.insertedResults;
+      summary.skippedResults += unchanged.skippedResults;
+      summary.alreadyStoredTeamIds.push(...unchanged.teamIds);
+      continue;
+    }
+    changeIsWaiting = false;
+
     let ready: { event: PlannableEvent; plan: GamePlan } | null = null;
     if (eventResult.resolvedEvent && options.resolveEntities) {
       const playedIds = playersSeenPlaying(eventResult);
@@ -1429,6 +1451,24 @@ export async function resolveAndInsertResults(
       ) {
         summary.scoreChangeRecords += 1;
       }
+
+      // Nothing is left to do for a game stored in full, or for one whose teams our catalog
+      // does not have: its results can't be used until the catalog has them.
+      if (
+        (ready || (plan.teamCheck === 'unknown_team' && plan.skippedResults === 0)) &&
+        plan.missing.length === 0 &&
+        !changeIsWaiting &&
+        !plan.changes.some(isDifferent)
+      ) {
+        const held = plan.results.filter((result) => result.held).length;
+        options.finishedGames?.remember(eventResult, {
+          insertedResults: plan.results.length - held,
+          skippedResults: plan.skippedResults + held,
+          teamIds: ready
+            ? [teamIdOn(event, eventResult, 'home'), teamIdOn(event, eventResult, 'away')]
+            : [],
+        });
+      }
     } catch (error) {
       summary.errors += 1;
       logger?.warn?.(
@@ -1467,6 +1507,7 @@ export async function resolveAndInsertResults(
       `unproven_zeros=${summary.unprovenZeros} ` +
       `changed_results=${summary.changedResults} ` +
       `games_already_stored=${summary.gamesAlreadyStored} ` +
+      `games_unchanged=${summary.gamesUnchanged} ` +
       `new_results=${summary.newResults} ` +
       `errors=${summary.errors} ` +
       `phase_timings_ms=${JSON.stringify(innerTimings)}`,

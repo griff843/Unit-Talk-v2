@@ -807,7 +807,8 @@ export async function resolveNormalizedPickIdentityMetadata(
     normalized['sport'] = eventContext.sport;
   }
   if (eventContext.eventStartTime) {
-    if (!readMetadataString(metadata, 'eventTime')) {
+    // Members are shown `eventTime`, so it is saved only when the game has a real start.
+    if (!eventContext.startIsDateOnly && !readMetadataString(metadata, 'eventTime')) {
       normalized['eventTime'] = eventContext.eventStartTime;
     }
     if (!readMetadataString(metadata, 'eventStartTime')) {
@@ -841,6 +842,8 @@ async function resolveEventIdentityContext(
   eventName: string | null;
   sport: string | null;
   eventStartTime: string | null;
+  /** The game has a date but no start, so `eventStartTime` is only midnight UTC on that date. */
+  startIsDateOnly?: boolean;
   matchedByName?: boolean;
 }> {
   if (!events) {
@@ -898,8 +901,9 @@ async function resolveEventIdentityContext(
       typeof eventRow.metadata === 'object' && eventRow.metadata !== null && !Array.isArray(eventRow.metadata)
         ? (eventRow.metadata as Record<string, unknown>)
         : null;
-    const startsAt = eventMeta != null && typeof eventMeta['starts_at'] === 'string' && eventMeta['starts_at'].trim().length > 0
-      ? eventMeta['starts_at'].trim()
+    const listedStart = typeof eventMeta?.['starts_at'] === 'string' ? eventMeta['starts_at'].trim() : '';
+    const startsAt = listedStart
+      ? listedStart
       : eventRow.event_date
         ? `${eventRow.event_date}T00:00:00Z`
         : null;
@@ -909,6 +913,7 @@ async function resolveEventIdentityContext(
       eventName: eventRow.event_name,
       sport: eventRow.sport_id,
       eventStartTime: startsAt,
+      startIsDateOnly: !listedStart,
       matchedByName,
     };
   } catch {

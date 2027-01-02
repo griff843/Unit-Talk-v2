@@ -1,5 +1,7 @@
 import './pick-line-update-cases.js';
 import './pick-playable-update-cases.js';
+import './pick-advice-cases.js';
+import './pick-move-update-cases.js';
 import './pick-hedge-update-cases.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';

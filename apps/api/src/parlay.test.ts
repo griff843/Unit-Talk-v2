@@ -3,6 +3,7 @@ import test, { mock, type TestContext } from 'node:test';
 import { americanToDecimal, humanDeliveryTargets, type SubmissionPayload } from '@unit-talk/contracts';
 import type { EventBrowseResult, InMemoryCapperRepository } from '@unit-talk/db';
 import { ApiError } from './errors.js';
+import { settlePickController } from './controllers/settle-pick-controller.js';
 import { MONEYLINE_RESULT_MARKET_KEY, runGradingPass } from './grading-service.js';
 import { handleSubmitPick } from './handlers/submit-pick.js';
 import { getMemberPerformance } from './member-performance-service.js';
@@ -97,6 +98,7 @@ async function world(t: TestContext) {
     b: await game('Colts', 'Drakes'),
     c: await game('Eagles', 'Foxes'),
     ice: await game('Gulls', 'Hawks', 'NHL'),
+    diamond: await game('Jays', 'Kites', 'MLB'),
   };
   type Game = typeof games.a;
 
@@ -211,9 +213,10 @@ test('a parlay is one pick, one delivery and a row for each leg', async (t) => {
   assert.equal(pick.selection, '2-leg parlay: Aces ML + Over 210.5');
   const metadata = pick.metadata as Record<string, unknown>;
   assert.deepEqual(metadata['legs'], [
-    { selection: 'Aces ML', eventName: a.eventName, odds: 150 },
-    { selection: 'Over 210.5', eventName: b.eventName, odds: -110 },
+    { selection: 'Aces ML', eventName: a.eventName, odds: 150, startsAt: START },
+    { selection: 'Over 210.5', eventName: b.eventName, odds: -110, startsAt: START },
   ]);
+  assert.equal(metadata['eventTime'], START, 'the ticket shows when its first game starts');
   const legs = (await w.repos.pickLegs!.listByPickIds([pick.id])).get(pick.id)!;
   assert.deepEqual(legs.map((leg) => [leg.position, leg.market, leg.odds]), [
     [1, 'moneyline', 150], [2, 'game_total_ou', -110],
@@ -367,11 +370,86 @@ test('a Track Only parlay settles and is never sent', async (t) => {
   assert.equal(await w.recap(), null);
 });
 
-test('an official parlay needs every leg in a tested sport', async (t) => {
+test('hockey is official and settles by itself, in a parlay with another sport', async (t) => {
   const w = await world(t);
-  const legs = [w.moneyline(w.games.a, 150), w.moneyline(w.games.ice, 120)];
-  await assert.rejects(w.submit(legs), refused('OFFICIAL_PICK_SPORT_NOT_TESTED', /NHL/));
-  assert.equal((await w.submit(legs, { mode: 'track-only' })).deliveryPosture, 'track-only');
+  const { a, ice } = w.games;
+  const { pickId, deliveryPosture } = await w.submit([w.moneyline(a, 150), w.moneyline(ice, 120)]);
+  assert.equal(deliveryPosture, 'delivered');
+  await w.post(pickId);
+  await w.winner(a, true);
+  await w.winner(ice, true);
+  assert.equal((await w.grade()).graded, 1);
+  assert.equal((await w.settled(pickId))!.result, 'win');
+});
+
+test('one leg in a sport whose results a person enters holds the whole ticket, and only an official one', async (t) => {
+  const w = await world(t);
+  const { a, diamond } = w.games;
+  const legs = [w.moneyline(a, 150), w.moneyline(diamond, 120)];
+  const official = await w.submit(legs);
+  assert.equal(official.deliveryPosture, 'delivered');
+  await w.post(official.pickId);
+  const tracked = await w.submit(legs, { mode: 'track-only', stakeUnits: 1 });
+  await w.winner(a, true);
+  await w.winner(diamond, true);
+
+  const pass = await w.grade();
+  const said = (id: string) => pass.details.find((detail) => detail.pickId === id);
+  assert.equal(said(official.pickId)!.reason, 'sport_settled_by_hand');
+  assert.equal(said(tracked.pickId)!.outcome, 'graded', 'a Track Only ticket still settles, to prove the sport');
+  assert.equal(await w.settled(official.pickId), undefined);
+  assert.equal(await w.recap(), null, 'nothing counts before a person enters the result');
+
+  clock(GRADED);
+  process.env.DISCORD_BOT_TOKEN = 'test-token';
+  const sent: string[] = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    sent.push(`${init?.method} ${decodeURIComponent(String(input))}`);
+    return new Response(null, { status: 204 });
+  };
+  t.after(() => {
+    globalThis.fetch = fetchBefore;
+    delete process.env.DISCORD_BOT_TOKEN;
+  });
+  const entered = await settlePickController(official.pickId, {
+    status: 'settled', result: 'win', source: 'operator', confidence: 'confirmed',
+    evidenceRef: 'official box score', settledBy: 'griff',
+  }, w.repos);
+  assert.ok(entered.body.ok && entered.body.data.humanCapperRecap?.posted, JSON.stringify(entered.body));
+  assert.match(sent.join('\n'), /^PUT .*\/messages\/100000000000000009\/reactions\//m, 'the result goes on the pick');
+  assert.equal((await w.repos.picks.findPickById(official.pickId))!.status, 'settled');
+  assert.equal((await w.recap())!.record, '1-0-0', 'the entered result counts');
+});
+
+test('a single official pick waits for a person too, also when its game is cancelled', async (t) => {
+  const w = await world(t);
+  const { diamond } = w.games;
+  const response = await handleSubmitPick({
+    auth: AUTH,
+    body: {
+      ...w.moneyline(diamond, 120), source: 'smart-form', submittedBy: CAPPER, stakeUnits: 1,
+      metadata: {
+        ...w.moneyline(diamond, 120).metadata, ticketType: 'single', capper: CAPPER,
+        sportsbook: 'DraftKings', distributionMode: 'delivery-eligible',
+      },
+    } as unknown as SubmissionPayload,
+  }, w.repos);
+  assert.ok(response.body.ok, JSON.stringify(response.body));
+  if (!response.body.ok) return;
+  const { pickId, deliveryPosture } = response.body.data;
+  assert.equal(deliveryPosture, 'delivered');
+  await w.post(pickId);
+  await w.winner(diamond, true);
+  assert.equal((await w.grade()).details[0]!.reason, 'sport_settled_by_hand');
+
+  const event = (await w.repos.events.findById(diamond.id))!;
+  await w.repos.events.upsertByExternalId({
+    sportId: 'MLB', eventName: diamond.eventName, eventDate: '2026-12-20', externalId: diamond.eventName,
+    status: 'cancelled', metadata: event.metadata as Record<string, unknown>,
+  });
+  assert.equal((await w.grade('2026-12-25T12:00:00.000Z')).details[0]!.reason, 'sport_settled_by_hand');
+  assert.equal(await w.settled(pickId), undefined);
 });
 
 test('a parlay that could not be settled correctly is refused before saving', async (t) => {

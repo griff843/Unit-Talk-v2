@@ -130,4 +130,6 @@ export interface OfficialPickView {
   home?: BrandedTeam;
   /** The saved matchup text, used only when the teams are not known. */
   matchup?: string;
+  /** When the game starts, as a full time with its zone. Anything else is left off the card. */
+  startsAt?: string;
 }

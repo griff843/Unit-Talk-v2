@@ -6,7 +6,7 @@
 import { hedgeUpdatesControl } from '@unit-talk/contracts';
 import type { RepositoryBundle } from '@unit-talk/db';
 import {
-  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickPlayableText, readGoodDownTo, TOGETHER_WITHIN_MS,
+  BOOKS_TOGETHER_TEXT, booksMovedTogether, currentQuotes, evaluateGoodDownTo, evaluatePickHedge, evaluatePickMove, evaluatePickPlayable, LINE_UPDATE_BOOKS, pastGoodDownToText, pickHedgeText, pickMoveText, pickPlayableText, readGoodDownTo, showQuote, TOGETHER_WITHIN_MS,
   type BookQuote,
 } from '@unit-talk/domain';
 import { resolvePickFeedPosition } from './clv-service.js';
@@ -85,6 +85,10 @@ export async function runPickLineUpdates(
         const quotes = currentQuotes(feed.position, offers, now);
         // What each book offered on both sides when this was decided. It can't be rebuilt later.
         const numbers = {
+          pickId: pick.id,
+          // The sending step drops the update once this game has started.
+          eventId: feed.providerEventId,
+          startsAt: feed.startsAt,
           position: feed.position, quotes,
           otherQuotes: currentQuotes({ ...feed.position, side: feed.position.side === 'over' ? 'under' : 'over' }, offers, now),
         };
@@ -92,28 +96,46 @@ export async function runPickLineUpdates(
         const newest = quotes.reduce((latest, quote) => (quote.observedAt > latest ? quote.observedAt : latest), '');
         const last = options.memory?.prices.get(pick.id);
         next.prices.set(pick.id, last && last.at >= newest ? last : { at: newest, quotes });
+        // The same price read twice is still one reading, and so are two a few seconds apart.
+        const confirmed = (first: { at: string }) => !options.memory
+          || (newest > first.at && Date.parse(newest) - Date.parse(first.at) >= (options.confirmAfterMs ?? 0));
         const limit = readGoodDownTo(feed.position, pick.metadata);
         const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
         const playable = evaluatePickPlayable(feed.position, offers, now, market);
         // The capper's own limit decides when it is too late. The default is for picks without one.
         const state = goodDownTo?.state === 'past' ? 'past-limit' as const
           : playable.state === 'turned' || (playable.state === 'late' && !limit) ? playable.state : null;
+        // The plain fact that the line moved, only when nothing above says more.
+        const found = state ? null : evaluatePickMove(feed.position, offers, now, market);
+        const move = found?.state === 'moved' && found.direction === 'harder' && goodDownTo?.state === 'within' && goodDownTo.best === found.now
+          ? { ...found, insideLimit: goodDownTo.limit } : found;
         // Once for each ending, so a line that keeps moving does not keep posting.
         const ending = state === 'late' ? 'better' : state === 'turned' ? 'worse' : state;
         const hedge = options.hedges ? evaluatePickHedge(feed.position, offers, now, market) : null;
         if (hedge && hedge.state !== 'none') {
-          const { title, text } = pickHedgeText(pick.selection, hedge);
+          const late = ending !== null && ending !== 'worse';
+          const { title, text } = pickHedgeText(pick.selection, hedge, late);
           // Said once for a pick. Once members are shown hedges it takes the place of the plain line
           // update, which would tell them less. Until then the line update is saved as well.
           // Its key marks it as a hedge. The kind stays `line`, which the database already allows.
           if (await pickNotices.recordUpdate({
             key: `${pick.id}:line:hedge`, kind: 'line', pickId: pick.id,
-            title, text: ending && ending !== 'worse' ? `${text}\nIt is too late to bet the posted side now.` : text, expiresAt,
-            details: { alert: 'hedge', ...numbers, hedge, late: ending !== null && ending !== 'worse' },
+            title, text, expiresAt,
+            details: { alert: 'hedge', ...numbers, hedge, late },
           })) result.saved += 1;
           if (hedgesShown) continue;
         }
-        if (!state) continue;
+        if (!state) {
+          if (move?.state !== 'moved') continue;
+          const key = `${pick.id}:line:moved-${move.direction}`;
+          const waiting = options.memory?.waiting.get(key) ?? { at: newest, together: false };
+          next.waiting.set(key, waiting);
+          if (!confirmed(waiting)) continue;
+          if (await pickNotices.recordUpdate({
+            key, kind: 'line', pickId: pick.id, ...pickMoveText(pick.selection, move), expiresAt, details: { alert: 'moved', ...numbers, move },
+          })) result.saved += 1;
+          continue;
+        }
         const key = `${pick.id}:line:${ending}`;
         const waiting = options.memory?.waiting.get(key) ?? {
           at: newest,
@@ -121,14 +143,13 @@ export async function runPickLineUpdates(
             && booksMovedTogether(feed.position, last.quotes, quotes, state === 'turned' ? 'turned' : 'late', market),
         };
         next.waiting.set(key, waiting);
-        // The same price read twice is still one reading.
-        if (options.memory && !(newest > waiting.at && Date.parse(newest) - Date.parse(waiting.at) >= (options.confirmAfterMs ?? 0))) continue;
-        const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1])
+        if (!confirmed(waiting)) continue;
+        const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1], showQuote(feed.position, feed.position))
           : pickPlayableText(pick.selection, playable as Parameters<typeof pickPlayableText>[1], waiting.together);
         const saved = await pickNotices.recordUpdate({
           key, kind: 'line', pickId: pick.id, title: said.title, expiresAt,
           text: state === 'past-limit' && waiting.together ? `${said.text}\n${BOOKS_TOGETHER_TEXT}.` : said.text,
-          details: { alert: state, ...numbers, playable, ...(limit ? { limit } : {}), together: waiting.together },
+          details: { alert: state, ...numbers, playable, ...(limit ? { limit, goodDownTo } : {}), together: waiting.together },
         });
         if (saved) result.saved += 1;
       } catch (error) {

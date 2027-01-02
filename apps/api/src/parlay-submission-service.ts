@@ -223,10 +223,16 @@ async function checkLeg(
   }
 
   const eventId = readText(metadata, 'eventId');
+  const shownStart = readText(metadata, 'eventTime');
   const sport = readText(metadata, 'sport') ?? readText(metadata, 'participantResolution', 'sportId') ?? '';
   return {
     saved,
-    display: { selection: legText(market, leg.selection), eventName: eventName || null, odds },
+    display: {
+      selection: legText(market, leg.selection),
+      eventName: eventName || null,
+      odds,
+      ...(shownStart ? { startsAt: shownStart } : {}),
+    },
     key: computeSubmissionIdempotencyKey(single),
     sport,
     games: [
@@ -247,7 +253,9 @@ function buildTicket(
   const sports = [...new Set(legs.map((leg) => leg.sport.toUpperCase()))];
   const starts = legs.flatMap((leg) => (leg.startsAt ? [leg.startsAt] : []));
   const breakdown = readPickBreakdown(given);
-  const first = starts.sort((left, right) => Date.parse(left) - Date.parse(right))[0];
+  // Members are shown the same starts on the ticket as on its legs.
+  const shown = legs.flatMap((leg) => (leg.display.startsAt ? [leg.display.startsAt] : []));
+  const first = earliest(starts);
   return {
     source: payload.source,
     submittedBy: payload.submittedBy,
@@ -272,10 +280,14 @@ function buildTicket(
       sameGame,
       oddsSource: payload.odds === undefined ? 'legs' : 'sportsbook',
       // When the first leg starts, the ticket is closed.
-      ...(first && starts.length === legs.length ? { eventTime: first, eventStartTime: first } : {}),
+      ...(first && starts.length === legs.length ? { eventStartTime: first } : {}),
+      ...(shown.length === legs.length ? { eventTime: earliest(shown) } : {}),
     },
   };
 }
+
+const earliest = (starts: readonly string[]): string | undefined =>
+  [...starts].sort((left, right) => Date.parse(left) - Date.parse(right))[0];
 
 /** `3-leg parlay: Lakers ML + Suns -3.5 + 1 more`, whole legs only. */
 function ticketText(selections: readonly string[]): string {
