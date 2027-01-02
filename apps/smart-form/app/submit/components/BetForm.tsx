@@ -14,12 +14,14 @@ import type {
   SubmitPickResult,
 } from '@/lib/api-client';
 import {
+  askForEvent,
   getCatalog,
   getEventBrowse,
   getMatchups,
   getReferenceDataAvailability,
   searchBrowse,
   describeSubmitFailure,
+  submitFailureTitle,
   submitPick,
 } from '@/lib/api-client';
 import type { CapperDefinition, CatalogData, SportDefinition, SportsbookDefinition } from '@/lib/catalog';
@@ -135,6 +137,8 @@ import { BetSlipPanel } from './BetSlipPanel';
 import { mediaTeamParticipantId } from '@/lib/participant-media';
 import { MarketTypeGrid } from './MarketTypeGrid';
 import { teamColor } from '@/lib/team-colors';
+import { smallImageUrl, showStoredImage } from '@/lib/participant-media';
+import { LAST_SPORT_KEY, recall, remember } from '@/lib/remembered';
 import { LatePickDialog } from './LatePickDialog';
 import { Plate } from '@/components/Plate';
 import { carry, changeScreen, isPhone, isTicketField, selectionIssues, usePhoneBack, type PhoneStep } from '@/lib/phone-steps';
@@ -152,7 +156,6 @@ const CONVICTION_PRESETS = [6, 7, 8, 9, 10] as const;
 const SPORTSBOOK_SESSION_KEY = 'ut_last_sportsbook';
 /** Remembers on this device whether the capper last browsed games or typed them in. */
 const ENTRY_MODE_KEY = 'ut_entry_mode';
-const LAST_SPORT_KEY = 'ut_last_sport';
 const LAST_MARKET_KEY = 'ut_last_market';
 const CAPPER_SESSION_KEY = 'ut_last_capper';
 const TEAM_SPORTS = new Set(['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'MLB', 'NHL', 'Soccer']);
@@ -408,14 +411,6 @@ function normalizeConvictionValue(value: string) {
   }
 
   return clampNumber(Math.round(parsed), 1, 10);
-}
-
-function remember(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* ignore */ }
-}
-
-function recall(key: string): string | null {
-  try { return localStorage.getItem(key); } catch { return null; }
 }
 
 function readEntryMode(): BrowseMode {
@@ -758,7 +753,28 @@ function SideName({ name, sport }: { name: string; sport: string | null | undefi
   const split = /^(NBA|NFL|NHL|MLB|WNBA)$/.test(sport ?? '')
     ? /^(.+?) (Trail Blazers|Red Sox|White Sox|Blue Jays|Maple Leafs|Red Wings|Blue Jackets|Golden Knights|\S+)$/.exec(name)
     : null;
-  return split ? <><small>{split[1]} </small>{split[2]}</> : <>{name}</>;
+  return split ? <><small>{split[1]} </small><span className="side-nick">{split[2]}</span></> : <>{name}</>;
+}
+
+/** A player's face, over an outline that stands in until it arrives or when there is none. */
+function PlayerFace({ src }: { src: string | null | undefined }) {
+  const small = smallImageUrl(src, 260, 190);
+  return <span className="name-face" aria-hidden="true">
+    {small && <img key={small} src={small} alt="" width={78} height={57} loading="lazy" decoding="async"
+      onLoad={(event) => { event.currentTarget.parentElement?.setAttribute('data-loaded', ''); }}
+      onError={(event) => { if (!showStoredImage(event.currentTarget, src)) event.currentTarget.style.visibility = 'hidden'; }} />}
+  </span>;
+}
+
+/** A logo beside its name. Its place is kept, so nothing moves when it arrives or fails to. */
+function TeamLogo({ src, size }: { src: string | null | undefined; size: number }) {
+  // Twice the shown size, for sharp screens.
+  const small = smallImageUrl(src, size * 2, size * 2);
+  if (!small) return null;
+  return <img key={small} src={small} alt="" aria-hidden="true" width={size} height={size} loading="lazy" decoding="async"
+    className="name-logo" onError={(event) => {
+      if (!showStoredImage(event.currentTarget, src)) event.currentTarget.style.visibility = 'hidden';
+    }} />;
 }
 
 /** Away over home, each beside its colour. Read aloud as "Away @ Home". */
@@ -768,9 +784,9 @@ function GameName({ matchup, sport }: { matchup: MatchupBrowseResult; sport: str
   if (!away || !home) return <span className="game-side">{formatMatchup(matchup)}</span>;
   return (
     <>
-      <span className="game-side" data-long={/\S{11}|.{18}/.test(away.displayName) || undefined} style={teamStyle(sport, away.displayName)}><SideName name={away.displayName} sport={sport} /></span>
+      <span className="game-side" data-long={/\S{11}|.{18}/.test(away.displayName) || undefined} style={teamStyle(sport, away.displayName)}><TeamLogo src={away.imageUrl} size={44} /><SideName name={away.displayName} sport={sport} /></span>
       <span className="sr-only"> @ </span>
-      <span className="game-side" data-long={/\S{11}|.{18}/.test(home.displayName) || undefined} style={teamStyle(sport, home.displayName)}><SideName name={home.displayName} sport={sport} /></span>
+      <span className="game-side" data-long={/\S{11}|.{18}/.test(home.displayName) || undefined} style={teamStyle(sport, home.displayName)}><TeamLogo src={home.imageUrl} size={44} /><SideName name={home.displayName} sport={sport} /></span>
     </>
   );
 }
@@ -2775,7 +2791,7 @@ export function BetForm({
       });
     } catch (err) {
       toast({
-        title: 'Submission failed',
+        title: submitFailureTitle(err),
         description: describeSubmitFailure(err, {}),
         variant: 'destructive',
       });
@@ -2825,7 +2841,7 @@ export function BetForm({
         setTimeout(() => document.querySelector('[data-testid="manual-player-candidates"]')?.scrollIntoView({ block: 'center' }));
       } else {
         toast({
-          title: 'Submission failed',
+          title: submitFailureTitle(err),
           description: describeSubmitFailure(err, { player: values.playerName, team: values.team }),
           variant: 'destructive',
         });
@@ -2998,6 +3014,7 @@ export function BetForm({
     const wanted = playerFilter.trim().toLocaleLowerCase();
     const namedOffers = wanted ? filteredOffers.filter((offer) => offer.participantName?.toLocaleLowerCase().includes(wanted)) : filteredOffers;
     const shownOffers = filteredOffers.length > 0;
+    const showsFaces = eventBrowse?.participants.some((participant) => participant.participantType === 'player' && smallImageUrl(participant.imageUrl, 260, 190)) ?? false;
 
     return (
       <section className="offers-section space-y-4" data-chosen={selectedMatchup ? true : undefined} style={selectedMatchup ? gameColors(selectedMatchup, selectedSport) : undefined}>
@@ -3138,6 +3155,7 @@ export function BetForm({
                 <button
                   key={matchup.eventId}
                   type="button"
+                  onPointerDown={() => askForEvent(matchup.eventId, buildEventBrowseOptions(matchup))}
                   onClick={(event) => {
                     carry([event.currentTarget, 'pick']);
                     void changeScreen(() => applyMatchupSelection(matchup));
@@ -3372,7 +3390,8 @@ export function BetForm({
                             )}
                           >
                             <div className="flex items-start justify-between gap-3">
-                              <div>
+                              <TeamLogo src={team.imageUrl} size={40} />
+                              <div className="row-text">
                                 <p className="font-semibold text-foreground">{team.displayName}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {offer?.sportsbookName ?? (selectedSportsbookValue ? watchedValues.sportsbook : 'Manual fallback')}
@@ -3416,7 +3435,8 @@ export function BetForm({
                             )}
                           >
                             <div className="flex items-start justify-between gap-3">
-                              <div>
+                              <TeamLogo src={findPlayerSide(offer.participantId, matchupTeams)?.imageUrl} size={40} />
+                              <div className="row-text">
                                 <p className="font-semibold text-foreground">{offer.participantName ?? 'Team'}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {offer.sportsbookName ?? (selectedSportsbookValue ? watchedValues.sportsbook : 'Live offer')}
@@ -3516,9 +3536,11 @@ export function BetForm({
                             ].join(':')}
                             style={teamStyle(selectedSport, findPlayerSide(propPlayer?.teamId, matchupTeams)?.displayName ?? propPlayer?.teamName)}
                             className="price-row rounded-xl border border-border bg-background"
+                            data-faces={showsFaces || undefined}
                           >
                             <div className="flex items-center justify-between gap-3">
-                              <div>
+                              {showsFaces && <PlayerFace src={propPlayer?.imageUrl} />}
+                              <div className="row-text">
                                 <p className="font-semibold text-foreground">{participantLabel}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {statLabel}
@@ -5346,6 +5368,10 @@ export function BetForm({
                   : matchupAwayTeam?.participantId ?? awayParticipantId,
               secondaryTeamParticipantId: !selectedTeamId && selectedMarketType !== 'player-prop'
                 ? matchupHomeTeam?.participantId ?? homeParticipantId : null,
+              playerImage: slipPlayer?.imageUrl,
+              teamImage: (selectedTeamId ? findPlayerSide(selectedTeamId, matchupTeams)
+                : selectedMarketType === 'player-prop' ? slipPlayerTeam : matchupAwayTeam)?.imageUrl,
+              secondaryTeamImage: matchupHomeTeam?.imageUrl,
               playerName: watchedValues.playerName,
               teamName: selectedTeamId
                 ? matchupTeams.find(team => team.participantId === selectedTeamId || team.teamId === selectedTeamId)?.displayName ?? watchedValues.team

@@ -2332,7 +2332,7 @@ function gameDay(sport: string, games: number, playersPerGame: number) {
         participant_type: 'team',
         sport,
         display_name: `${role === 'home' ? 'Home' : 'Away'} ${game}`,
-        metadata: {},
+        metadata: role === 'home' ? { logo_url: `https://logos.test/${game}.png`, headshot_url: 'not a team picture' } : {},
       });
       link(rowId(1, game), rowId(kind, game), role);
     }
@@ -2354,8 +2354,8 @@ for (const [label, sport, games, playersPerGame] of [
     for (const matchup of matchups) {
       const game = matchup.eventName.match(/\d+/u)![0];
       assert.deepEqual(
-        matchup.teams.map((team) => [team.role, team.displayName]),
-        [['home', `Home ${game}`], ['away', `Away ${game}`]],
+        matchup.teams.map((team) => [team.role, team.displayName, team.imageUrl]),
+        [['home', `Home ${game}`, `https://logos.test/${game}.png`], ['away', `Away ${game}`, null]],
       );
     }
     assert.equal(

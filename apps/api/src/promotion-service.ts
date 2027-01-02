@@ -416,21 +416,29 @@ export async function evaluateAllPoliciesEagerAndPersist(
   }
 
   const policies = activePromotionPolicies();
-  // Get board states for all targets in parallel (each target has its own board).
-  const boardStates = await Promise.all(
-    policies.map((policy) =>
-      pickRepository.getPromotionBoardState({
-        target: policy.target,
-        sport: readMetadataString(canonicalPick.metadata, 'sport'),
-        eventName: readMetadataString(canonicalPick.metadata, 'eventName'),
-        market: canonicalPick.market,
-        selection: canonicalPick.selection,
-      }),
-    ),
+  // None of these reads depends on another. The capper's closing-line record is awaited where
+  // it is used, so an exposure refusal below neither waits for it nor fails with it.
+  const clvAdjustment = loadClvTrustAdjustment(
+    resolveCapperIdentity(pickRecord),
+    settlementRepository ? { settlements: settlementRepository, picks: pickRepository } : undefined,
   );
-
-  // Fetch open picks for correlation-aware scoring and exposure gate
-  const openPickRecords = await pickRepository.listByLifecycleStates(['validated', 'queued', 'posted'], 300);
+  clvAdjustment.catch(() => undefined);
+  const [boardStates, openPickRecords] = await Promise.all([
+    // Each target has its own board.
+    Promise.all(
+      policies.map((policy) =>
+        pickRepository.getPromotionBoardState({
+          target: policy.target,
+          sport: readMetadataString(canonicalPick.metadata, 'sport'),
+          eventName: readMetadataString(canonicalPick.metadata, 'eventName'),
+          market: canonicalPick.market,
+          selection: canonicalPick.selection,
+        }),
+      ),
+    ),
+    // Open picks, for correlation-aware scoring and the exposure gate.
+    pickRepository.listByLifecycleStates(['validated', 'queued', 'posted'], 300),
+  ]);
   const openPicks = openPickRecords.map(mapPickRecordToCanonicalPick);
   // Exposure gate — blocks before scoring if limits exceeded
   const exposureGateConfig = resolveExposureGateConfig();
@@ -446,8 +454,7 @@ export async function evaluateAllPoliciesEagerAndPersist(
   const scoreInputs = await readPromotionScoreInputs(
     scoringPick,
     openPicks,
-    settlementRepository ? { settlements: settlementRepository, picks: pickRepository } : undefined,
-    resolveCapperIdentity(pickRecord),
+    clvAdjustment,
   );
   const decidedAt = new Date().toISOString();
 
@@ -616,7 +623,7 @@ export async function evaluateAllPoliciesEagerAndPersist(
     },
   });
 
-  await auditLogRepository.record({
+  const winnerAudit = auditLogRepository.record({
     entityType: 'pick_promotion_history',
     entityId: persisted.history.id,
     entityRef: pickId,
@@ -631,16 +638,18 @@ export async function evaluateAllPoliciesEagerAndPersist(
     },
   });
 
-  // Insert all non-winning policy history rows (does not touch picks).
+  // Awaited after the rows below, which are written at the same time.
+  winnerAudit.catch(() => undefined);
+
+  // Insert all non-winning policy history rows (does not touch picks), each with its own audit.
   // Wrapped in compensating rollback: if any history insert fails after the pick
   // was already updated, reset pick.promotion_target to null to avoid state-without-history.
   try {
-    for (let index = 0; index < policies.length; index += 1) {
+    const recorded = await Promise.allSettled(policies.map(async (policy, index) => {
       if (index === resolvedIndex) {
-        continue;
+        return;
       }
 
-      const policy = policies[index]!;
       const decision = decisions[index]!;
       const boardState = boardStates[index]!;
       const historyReason = summarizePromotionReason(decision);
@@ -681,7 +690,10 @@ export async function evaluateAllPoliciesEagerAndPersist(
           resolvedTarget,
         },
       });
-    }
+    }));
+    // Every write has finished by now, so the rollback below can't race one.
+    const failed = recorded.find((write) => write.status === 'rejected');
+    if (failed) throw failed.reason;
   } catch (historyError: unknown) {
     // Compensating rollback: reset pick promotion state to avoid state-without-history
     console.error(JSON.stringify({
@@ -730,6 +742,7 @@ export async function evaluateAllPoliciesEagerAndPersist(
 
     throw historyError;
   }
+  await winnerAudit;
 
   return {
     pick: mapPickRecordToCanonicalPick(persisted.pick),
@@ -889,8 +902,10 @@ async function persistPromotionDecisionForPick(
   const scoreInputs = await readPromotionScoreInputs(
     scoringPick,
     openPicks,
-    settlementRepository ? { settlements: settlementRepository, picks: pickRepository } : undefined,
-    resolveCapperIdentity(pickRecord),
+    loadClvTrustAdjustment(
+      resolveCapperIdentity(pickRecord),
+      settlementRepository ? { settlements: settlementRepository, picks: pickRepository } : undefined,
+    ),
   );
   const overrideState = mapOverrideState(override);
   const decision = evaluatePromotionEligibility({
@@ -1078,17 +1093,30 @@ function computeDeterministicBand(
   return band;
 }
 
+/**
+ * The CLV feedback adjustment to a capper's trust score, when repositories are available.
+ *
+ * UTV2-1907: attribution comes from the canonical `picks.capper_id` column, which the caller
+ * reads from the persisted row (`CanonicalPick` does not carry it), never from
+ * `metadata.capper` and never falling back to `pick.source`. `source` is an intake channel, so
+ * that fallback aggregated every unattributed pick under a pseudo-capper named after its
+ * channel. An unattributed pick gets no CLV trust adjustment at all, rather than one computed
+ * from a population it does not belong to.
+ */
+async function loadClvTrustAdjustment(
+  capperIdentity: string | undefined,
+  repositories: { settlements: SettlementRepository; picks: PickRepository } | undefined,
+) {
+  if (!repositories || capperIdentity === undefined || isUnattributedCapper(capperIdentity)) {
+    return null;
+  }
+  return computeClvTrustAdjustment(capperIdentity, repositories.settlements, repositories.picks);
+}
+
 async function readPromotionScoreInputs(
   pick: CanonicalPick,
   openPicks?: readonly CanonicalPick[],
-  repositories?: {
-    settlements: SettlementRepository;
-    picks: PickRepository;
-  },
-  // UTV2-1907: the canonical capper identity, resolved from `picks.capper_id`
-  // by the caller, which is the layer that still holds the persisted row.
-  // `CanonicalPick` does not carry the column, so it cannot be recovered here.
-  capperIdentity?: string,
+  clvTrustAdjustment?: ReturnType<typeof loadClvTrustAdjustment>,
 ) {
   const configured = readNestedRecord(pick.metadata, 'promotionScores');
   const confidenceScore = normalizeConfidenceForScoring(pick.confidence);
@@ -1142,22 +1170,9 @@ async function readPromotionScoreInputs(
 
   let trust = readScore(configured, 'trust', trustFallback);
 
-  // Apply CLV feedback adjustment to trust score when repositories are available
-  // UTV2-1907: attribution comes from the canonical `picks.capper_id` column,
-  // never from `metadata.capper` and never falling back to `pick.source`.
-  // `source` is an intake channel, so that fallback aggregated every
-  // unattributed pick under a pseudo-capper named after its channel. An
-  // unattributed pick now gets no CLV trust adjustment at all, rather than one
-  // computed from a population it does not belong to.
-  if (repositories && capperIdentity !== undefined && !isUnattributedCapper(capperIdentity)) {
-    const clvAdjustment = await computeClvTrustAdjustment(
-      capperIdentity,
-      repositories.settlements,
-      repositories.picks,
-    );
-    if (clvAdjustment) {
-      trust = Math.max(0, Math.min(100, trust + clvAdjustment.adjustment));
-    }
+  const clvAdjustment = await clvTrustAdjustment;
+  if (clvAdjustment) {
+    trust = Math.max(0, Math.min(100, trust + clvAdjustment.adjustment));
   }
 
   const explicitBoardFit =

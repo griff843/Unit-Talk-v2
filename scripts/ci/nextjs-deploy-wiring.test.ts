@@ -268,6 +268,13 @@ test('Caddy routes every approved hostname from configuration, not from source',
   assert.doesNotMatch(uncommented, /\b[a-z0-9-]+\.(com|net|io|app|dev)\b/, 'no literal hostname in the Caddyfile');
 });
 
+test('only the capper form\'s named build files may be kept by a browser', () => {
+  const start = caddyfile.indexOf('{$UNIT_TALK_SMART_FORM_DOMAIN} {');
+  const block = caddyfile.slice(start, caddyfile.indexOf('\n}', start));
+  assert.match(block, /@private not path \/_next\/static\/\*\n\s+header @private Cache-Control "no-store"/);
+  assert.equal(block.match(/Cache-Control/g)?.length, 1);
+});
+
 test('each Next.js surface is independently deployable and rollable', () => {
   for (const name of NEXTJS_SERVICES) {
     const svc = service(name);

@@ -40,6 +40,7 @@ export const INGESTOR_READ_SURFACE: ReadonlySet<string> = new Set([
   'providerOffers.findClosingLine',
   'providerOffers.findExistingCombinations',
   'providerOffers.findLatestScopedOffer',
+  'providerOffers.listScopedOffers',
   'providerOffers.findOpeningLine',
   'providerOffers.getCycleStatus',
   'providerOffers.getLatestMergedCycleStatus',

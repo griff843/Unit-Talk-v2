@@ -184,8 +184,7 @@ for (const sport of ['NHL', 'NBA'] as const) {
     await openTicket(page);
     const artwork = page.getByTestId('participant-artwork');
     assert.equal(await artwork.getAttribute('data-player-id'), playerId(sport));
-    // Player photos stay on the emblem until the API can verify the person pictured.
-    await artwork.locator('.participant-initials').waitFor();
+    assert.equal(await artwork.locator('.participant-headshot').getAttribute('src'), imageURL(sport, playerId(sport)));
     assert.equal(await artwork.getByRole('img', { name: `${teams[sport][0]} logo` }).getAttribute('src'), imageURL(sport, teamId(sport)));
     await noOverflow(page);
     await screenshot(page, `${sport.toLowerCase()}-prop-artwork.png`);
@@ -292,9 +291,8 @@ test('delayed artwork for the previous player is ignored after switching teams',
   release();
   await choosePlayer(page, 'NHL', 1);
   const artwork = page.getByTestId('participant-artwork');
-  // Player photos stay on the emblem until the API can verify the person pictured.
-  await artwork.locator('.participant-initials').waitFor({ state: 'attached' });
-  assert.equal(await artwork.getByRole('img', { name: `${playerNames.NHL[0]} headshot` }).count(), 0);
+  await artwork.locator(`img[alt="${playerNames.NHL[1]} headshot"]`).waitFor({ state: 'attached' });
+  assert.equal(await artwork.locator(`img[alt="${playerNames.NHL[0]} headshot"]`).count(), 0);
   assert.equal(await artwork.getAttribute('data-team-id'), teamId('NHL', 1));
 });
 
@@ -345,8 +343,7 @@ test('live browse maps legacy team IDs to canonical participant IDs for player s
   assert.equal(new URL((await request).url()).searchParams.get('teamId'), teamId('NHL'));
   const artwork = page.getByTestId('participant-artwork');
   assert.equal(await artwork.getAttribute('data-team-id'), teamId('NHL'));
-  // Player photos stay on the emblem until the API can verify the person pictured.
-  await artwork.locator('.participant-initials').waitFor({ state: 'attached' });
+  await artwork.locator(`img[alt="${playerNames.NHL[0]} headshot"]`).waitFor({ state: 'attached' });
   assert.equal(await artwork.locator(`img[alt="${teams.NHL[0]} logo"]`).getAttribute('src'), imageURL('NHL', teamId('NHL')));
 });
 

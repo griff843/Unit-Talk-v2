@@ -22,6 +22,7 @@ export interface MatchupBrowseTeam {
   teamId: string | null;
   displayName: string;
   role: 'home' | 'away';
+  imageUrl?: string | null;
 }
 
 export interface MatchupBrowseResult {
@@ -54,6 +55,7 @@ export interface EventParticipantBrowseResult {
   role: string;
   teamId: string | null;
   teamName: string | null;
+  imageUrl?: string | null;
 }
 
 export interface EventOfferBrowseResult {
@@ -218,8 +220,48 @@ async function readJsonResponse<T>(res: Response, fallbackMessage: string): Prom
   return json.data as T;
 }
 
+/** How long an answer asked for early may wait to be used. */
+const EARLY_MS = 15_000;
+const early = new Map<string, { response: Promise<Response | null>; askedAt: number }>();
+
+/** Ask now for what the next screen needs. Used once, by the same read below; a failure is asked again there. */
+function askEarly(key: string, url: string) {
+  const asked = early.get(key);
+  if (asked && Date.now() - asked.askedAt < EARLY_MS) return;
+  early.set(key, { response: fetch(url).then((res) => (res.ok ? res : null), () => null), askedAt: Date.now() });
+}
+
+async function read(key: string, url: string): Promise<Response> {
+  const asked = early.get(key);
+  early.delete(key);
+  const answer = asked && Date.now() - asked.askedAt < EARLY_MS ? await asked.response : null;
+  return answer ?? fetch(url);
+}
+
+const catalogUrl = `${API}/api/reference-data/catalog`;
+const availabilityUrl = (sportId: string) => `${API}/api/reference-data/availability?sport=${encodeURIComponent(sportId)}`;
+const matchupsUrl = (sportId: string, date: string) =>
+  `${API}/api/reference-data/matchups?${new URLSearchParams({ sport: sportId, date }).toString()}`;
+function eventBrowseUrl(eventId: string, options?: { recentSince?: string }) {
+  const query = options?.recentSince ? `?${new URLSearchParams({ recentSince: options.recentSince }).toString()}` : '';
+  return `${API}/api/reference-data/events/${encodeURIComponent(eventId)}/browse${query}`;
+}
+
+/** The form opens on the last sport's games today: ask for all of it at once, while the sign-in is checked. */
+export function askForOpeningScreen(sportId: string | null, date: string) {
+  askEarly(catalogUrl, catalogUrl);
+  if (!sportId) return;
+  askEarly(matchupsUrl(sportId, date), matchupsUrl(sportId, date));
+  askEarly(availabilityUrl(sportId), availabilityUrl(sportId));
+}
+
+/** A finger on a game: its prices are on the way before the tap ends. */
+export function askForEvent(eventId: string, options?: { recentSince?: string }) {
+  askEarly(`event:${eventId}`, eventBrowseUrl(eventId, options));
+}
+
 export async function getCatalog(): Promise<CatalogData> {
-  const res = await fetch(`${API}/api/reference-data/catalog`);
+  const res = await read(catalogUrl, catalogUrl);
   return normalizeCatalogData(await readJsonResponse<unknown>(res, 'Reference data unavailable'));
 }
 
@@ -231,18 +273,12 @@ export async function getLeagues(sportId: string): Promise<LeagueBrowseResult[]>
 export async function getReferenceDataAvailability(
   sportId: string,
 ): Promise<ReferenceDataAvailability> {
-  const res = await fetch(
-    `${API}/api/reference-data/availability?sport=${encodeURIComponent(sportId)}`,
-  );
+  const res = await read(availabilityUrl(sportId), availabilityUrl(sportId));
   return readJsonResponse<ReferenceDataAvailability>(res, 'Reference data availability unavailable');
 }
 
 export async function getMatchups(sportId: string, date: string): Promise<MatchupBrowseResult[]> {
-  const params = new URLSearchParams({
-    sport: sportId,
-    date,
-  });
-  const res = await fetch(`${API}/api/reference-data/matchups?${params.toString()}`);
+  const res = await read(matchupsUrl(sportId, date), matchupsUrl(sportId, date));
   return readJsonResponse<MatchupBrowseResult[]>(res, 'Matchups unavailable');
 }
 
@@ -250,13 +286,7 @@ export async function getEventBrowse(
   eventId: string,
   options?: { recentSince?: string },
 ): Promise<EventBrowseResult> {
-  const params = new URLSearchParams();
-  if (options?.recentSince) {
-    params.set('recentSince', options.recentSince);
-  }
-
-  const query = params.size > 0 ? `?${params.toString()}` : '';
-  const res = await fetch(`${API}/api/reference-data/events/${encodeURIComponent(eventId)}/browse${query}`);
+  const res = await read(`event:${eventId}`, eventBrowseUrl(eventId, options));
   return readJsonResponse<EventBrowseResult>(res, 'Event browse unavailable');
 }
 
@@ -312,6 +342,26 @@ export class SubmitPickError extends Error {
 }
 
 /**
+ * The answer never arrived or can't be trusted: the connection dropped, or the server failed
+ * partway. The pick may already be saved and posted, so the form must not call it a failure.
+ * Sending the same slip again is safe: the API finds the saved pick and answers "Already in".
+ */
+export class SubmitUnconfirmedError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super(
+      'We didn\'t get an answer, so this may already be in. Wait a few seconds, then submit again without changing anything: ' +
+        'it can\'t be saved twice, and the form will say "Already in" if it was.',
+      options,
+    );
+    this.name = 'SubmitUnconfirmedError';
+  }
+}
+
+export function submitFailureTitle(error: unknown): string {
+  return error instanceof SubmitUnconfirmedError ? 'Not confirmed' : 'Submission failed';
+}
+
+/**
  * The toast text for a refused submission. The API names players and teams by id, which
  * means nothing to a capper; the one case a roster refresh produces (a player who moved
  * since the slip was built) is said in words with the names on the slip. Every other
@@ -356,12 +406,16 @@ export async function submitPick(payload: SubmitPickPayload): Promise<SubmitPick
   } catch {
     // Ignore session errors — request proceeds without auth header (API may 401)
   }
-  const res = await fetch(`${API}/api/submissions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const json = await res.json();
+  const body = JSON.stringify(payload);
+  let res: Response;
+  let json;
+  try {
+    res = await fetch(`${API}/api/submissions`, { method: 'POST', headers, body });
+    json = await res.json();
+  } catch (cause) {
+    throw new SubmitUnconfirmedError({ cause });
+  }
+  if (res.status >= 500) throw new SubmitUnconfirmedError({ cause: json?.error });
   if (!res.ok) {
     const error = json?.error;
     throw new SubmitPickError(

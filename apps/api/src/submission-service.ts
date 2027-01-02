@@ -312,6 +312,14 @@ export async function processSubmission(
     enrichedMetadata,
     repositories,
   );
+  // Started here so it overlaps with the price lookup; its result is used further down.
+  const artwork = resolveArtworkMetadata(
+    normalizedMarketKey,
+    { ...enrichedMetadata, ...normalizedIdentity },
+    repositories.participants,
+    artworkOptions,
+  );
+  artwork.catch(() => undefined);
   const offerScope = await resolveRealEdgeScope(
     normalizedMarketKey,
     { ...enrichedMetadata, ...normalizedIdentity },
@@ -447,12 +455,7 @@ export async function processSubmission(
 
   // WORK-2026110302: artwork is bound to the resolved participant identity and
   // verified, or absent. It never blocks or delays submission past its deadline.
-  const artworkMetadata = await resolveArtworkMetadata(
-    normalizedMarketKey,
-    { ...enrichedMetadata, ...normalizedIdentity },
-    repositories.participants,
-    artworkOptions,
-  );
+  const artworkMetadata = await artwork;
 
   const enrichedPick: CanonicalPick = {
     ...materialized.pick,
@@ -985,12 +988,13 @@ async function resolveParticipantIdentityContext(
  * (cold start before first ingest, or InMemory tests without seeded events).
  */
 export async function checkEventExistenceGate(eventName: string, events: EventRepository): Promise<void> {
-  const upcoming = await events.listUpcoming(undefined, 90);
-  if (upcoming.length === 0) {
+  const matching = await events.listByName(eventName);
+  if (matching.length > 0) {
     return;
   }
-  const matching = await events.listByName(eventName);
-  if (matching.length === 0) {
+  // Months of games, so read only when the name found nothing.
+  const upcoming = await events.listUpcoming(undefined, 90);
+  if (upcoming.length > 0) {
     throw new ApiError(
       422,
       'EVENT_NOT_FOUND',

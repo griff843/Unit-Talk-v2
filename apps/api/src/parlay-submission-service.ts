@@ -75,11 +75,18 @@ export async function processParlaySubmission(
     refuse('A parlay must come from Smart Form, as Track Only or from an authorized capper.');
   }
 
+  const given = payload.legs ?? [];
+  // All at once; the first leg with a problem is the one reported.
+  const checks = await Promise.allSettled(
+    given.map((leg) => checkLeg(leg, payload, repositories)),
+  );
   const legs: CheckedLeg[] = [];
-  for (const [index, leg] of (payload.legs ?? []).entries()) {
-    try {
-      legs.push(await checkLeg(leg, payload, repositories));
-    } catch (error) {
+  for (const [index, leg] of given.entries()) {
+    const check = checks[index]!;
+    if (check.status === 'fulfilled') {
+      legs.push(check.value);
+    } else {
+      const error: unknown = check.reason;
       if (!(error instanceof ApiError)) throw error;
       throw new ApiError(
         error.status,

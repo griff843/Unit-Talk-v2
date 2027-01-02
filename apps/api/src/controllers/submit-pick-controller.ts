@@ -18,6 +18,7 @@ import {
 } from '../run-audit-service.js';
 import { isGovernanceBrakeSource } from '../distribution-service.js';
 import { assertOfficialSportTested } from '../official-pick-sports.js';
+import { shareSubmissionReads, startSubmissionReads } from '../submission-reads.js';
 import { withCheckedBreakdown } from '../pick-breakdown.js';
 import {
   type Logger,
@@ -63,7 +64,7 @@ export interface SubmitPickControllerResult {
 
 export async function submitPickController(
   submitted: SubmissionPayload,
-  repositories: RepositoryBundle,
+  ownRepositories: RepositoryBundle,
   options: {
     correlationId?: string | undefined;
     traceparent?: string | undefined;
@@ -71,6 +72,8 @@ export async function submitPickController(
   } = {},
 ): Promise<ApiResponse<SubmitPickControllerResult>> {
   const payload = withCheckedBreakdown(submitted);
+  const repositories = shareSubmissionReads(ownRepositories);
+  startSubmissionReads(payload, repositories);
   // UTV2-1842: the outcome records which path admitted the submission, so the event-existence
   // gate in processSubmission can waive itself for a server-validated fallback and for nothing
   // else. Passing it is what makes the waiver possible; omitting it leaves the gate enforcing.

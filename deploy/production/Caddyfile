@@ -33,6 +33,8 @@
 }
 
 {$CADDY_DOMAIN} {
+    # A game's prices are several hundred KB of repetitive JSON.
+    encode zstd gzip
     reverse_proxy api:4000
 
     import security_headers
@@ -57,12 +59,13 @@
     reverse_proxy smart-form:4400
 
     # The intake surface is authenticated and must never be cached by an
-    # intermediary or framed by a third party.
+    # intermediary or framed by a third party. Its scripts, styles and fonts are
+    # the exception: they hold no one's data and Next.js puts their content hash
+    # in the name, so a browser may keep them between visits.
     import security_headers
-    header {
-        Cache-Control "no-store"
-        Referrer-Policy "same-origin"
-    }
+    header Referrer-Policy "same-origin"
+    @private not path /_next/static/*
+    header @private Cache-Control "no-store"
 
     import json_log
 }

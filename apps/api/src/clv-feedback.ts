@@ -65,9 +65,12 @@ export async function computeClvTrustAdjustment(
   );
 
   const clvValues: number[] = [];
+  const picks = await pickRepository.findPicksByIds([
+    ...new Set(gradingSettlements.map((settlement) => settlement.pick_id)),
+  ]);
 
   for (const settlement of gradingSettlements) {
-    const pick = await pickRepository.findPickById(settlement.pick_id);
+    const pick = picks.get(settlement.pick_id);
     if (!pick) continue;
 
     const pickCapper = resolveCapperIdentity(pick);

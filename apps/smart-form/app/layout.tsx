@@ -38,6 +38,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${barlow.variable} ${barlowCondensed.variable} ${dmMono.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        {/* The first thing the form does is ask the API for games: have the connection open by then. */}
+        {process.env.NEXT_PUBLIC_API_BASE_URL && <link rel="preconnect" href={process.env.NEXT_PUBLIC_API_BASE_URL} crossOrigin="anonymous" />}
+      </head>
       <body className="min-h-screen bg-background text-foreground antialiased">
         <Providers>
           {children}

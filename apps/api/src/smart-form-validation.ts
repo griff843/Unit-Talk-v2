@@ -282,7 +282,7 @@ export async function validateSmartFormRelationships(
     return { kind: 'structured-team-fallback', distributionMode, serverAuthorizedHumanDelivery };
   }
 
-  const event = await referenceData.getEventBrowse(eventId);
+  const event = await referenceData.getEventBrowse(eventId, { prices: false });
   if (!event) fail(`canonical event was not found: ${eventId}`);
   validateCanonicalEvent(payload, resolution, sportId, event);
   assertTeamMarketSelection(payload, resolution);
