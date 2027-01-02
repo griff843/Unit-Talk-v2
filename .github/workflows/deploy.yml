@@ -42,6 +42,7 @@ jobs:
       game_threads: ${{ steps.worker-switches.outputs.game_threads }}
       pick_notices: ${{ steps.worker-switches.outputs.pick_notices }}
       line_updates: ${{ steps.worker-switches.outputs.line_updates }}
+      hedge_updates: ${{ steps.worker-switches.outputs.hedge_updates }}
       player_updates: ${{ steps.worker-switches.outputs.player_updates }}
     steps:
       - name: Checkout
@@ -101,6 +102,7 @@ jobs:
           REQUESTED_IMAGE_TAG: ${{ inputs.image_tag }}
           UNIT_TALK_INGESTOR_LEAGUES: ${{ vars.UNIT_TALK_INGESTOR_LEAGUES }}
           UNIT_TALK_INGESTOR_POLL_MS: ${{ vars.UNIT_TALK_INGESTOR_POLL_MS }}
+          UNIT_TALK_OPEN_PICK_CHECK_MS: ${{ vars.UNIT_TALK_OPEN_PICK_CHECK_MS }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR }}
           UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY: ${{ vars.UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY }}
@@ -292,6 +294,7 @@ jobs:
               # NAME=value lines; the webhook is only checked for presence.
               if ! sgo_data_env=$(pnpm exec tsx -e '
                 import { resolveSgoUsagePolicy, resolveStorageLimits } from "./apps/ingestor/src/provider-ingestion-policy.ts";
+                import { openPickCheckMs } from "./packages/config/src/env.ts";
                 const env = process.env;
                 const text = (name: string) => env[name]?.trim() ?? "";
                 const { errors } = resolveSgoUsagePolicy(env);
@@ -306,6 +309,11 @@ jobs:
                 const poll = text("UNIT_TALK_INGESTOR_POLL_MS");
                 if (!/^[1-9][0-9]*$/.test(poll) || !Number.isSafeInteger(Number(poll))) {
                   problems.push("UNIT_TALK_INGESTOR_POLL_MS must be a positive whole number");
+                }
+                // Optional. Unset leaves the separate checks of games with an open pick off.
+                const openPicks = text("UNIT_TALK_OPEN_PICK_CHECK_MS");
+                if (openPicks && openPickCheckMs({ UNIT_TALK_OPEN_PICK_CHECK_MS: openPicks }) === null) {
+                  problems.push("UNIT_TALK_OPEN_PICK_CHECK_MS must be unset, or a whole number from 60000 to 300000");
                 }
                 if (!text("SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL")) {
                   problems.push("the secret UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing, so a recorded stop could not alert a person");
@@ -325,6 +333,7 @@ jobs:
                   ...limits.map((limit) => "UNIT_TALK_SGO_MAX_" + limit + "=" + text("UNIT_TALK_SGO_MAX_" + limit)),
                   "UNIT_TALK_SGO_BUDGET_HEADROOM=" + (text("UNIT_TALK_SGO_BUDGET_HEADROOM") || "0.7"),
                   "UNIT_TALK_SGO_STOP_FRACTION=" + (text("UNIT_TALK_SGO_STOP_FRACTION") || "0.8"),
+                  ...(openPicks ? ["UNIT_TALK_OPEN_PICK_CHECK_MS=" + openPicks] : []),
                   ...(clearId ? ["UNIT_TALK_SGO_STOP_CLEAR_ID=" + clearId] : []),
                   ...["UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES", "UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES"].filter((name) => text(name)).map((name) => name + "=" + text(name)),
                 ];
@@ -380,10 +389,10 @@ jobs:
       # only lets the worker send them: it posts nothing until the database also
       # opens 'pick-updates' and sets pick_notice_settings.owns_results, which is
       # what hands results over from the older message, one settlement at a time.
-      # Line and player updates on published picks are the API's: these two only let
-      # it save them. While 'pick-updates' is closed they are never posted and expire
-      # after 15 minutes. That one switch opens results, line and player updates
-      # together, so read what was saved before opening it.
+      # Line, hedge and player updates on published picks are the API's: these three
+      # only let it save them. While 'pick-updates' is closed they are never posted and
+      # expire after 15 minutes. Line and hedge updates each also wait for a switch of
+      # their own, 'line-updates' and 'hedge-updates'. Hedges need line updates on too.
       - name: Choose the worker's pick card and game thread switches
         id: worker-switches
         env:
@@ -392,6 +401,7 @@ jobs:
           VAR_GAME_THREADS_ENABLED: ${{ vars.UNIT_TALK_GAME_THREADS_ENABLED }}
           VAR_PICK_NOTICES_ENABLED: ${{ vars.UNIT_TALK_PICK_NOTICES_ENABLED }}
           VAR_LINE_UPDATES_ENABLED: ${{ vars.UNIT_TALK_PICK_LINE_UPDATES_ENABLED }}
+          VAR_HEDGE_UPDATES_ENABLED: ${{ vars.UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED }}
           VAR_PLAYER_UPDATES_ENABLED: ${{ vars.UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED }}
           UNIT_TALK_GAME_THREADS_CHANNEL_ID: ${{ secrets.UNIT_TALK_GAME_THREADS_CHANNEL_ID }}
         run: |
@@ -429,6 +439,12 @@ jobs:
             ''|false) ;;
             *) echo "::warning::UNIT_TALK_PICK_LINE_UPDATES_ENABLED is not exactly 'true', so line updates stay off." ;;
           esac
+          hedge_updates=skip
+          case "${VAR_HEDGE_UPDATES_ENABLED:-}" in
+            true) hedge_updates=save ;;
+            ''|false) ;;
+            *) echo "::warning::UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED is not exactly 'true', so hedge updates stay off." ;;
+          esac
           player_updates=skip
           case "${VAR_PLAYER_UPDATES_ENABLED:-}" in
             true) player_updates=save ;;
@@ -440,19 +456,22 @@ jobs:
             game_threads=closed
             pick_notices=hold
             line_updates=skip
+            hedge_updates=skip
             player_updates=skip
           fi
           echo "pick_cards=$pick_cards" >> "$GITHUB_OUTPUT"
           echo "game_threads=$game_threads" >> "$GITHUB_OUTPUT"
           echo "pick_notices=$pick_notices" >> "$GITHUB_OUTPUT"
           echo "line_updates=$line_updates" >> "$GITHUB_OUTPUT"
+          echo "hedge_updates=$hedge_updates" >> "$GITHUB_OUTPUT"
           echo "player_updates=$player_updates" >> "$GITHUB_OUTPUT"
           _cards_word=off; [ "$pick_cards" = show ] && _cards_word=on
           _threads_word=off; [ "$game_threads" = open ] && _threads_word=on
           _notices_word=off; [ "$pick_notices" = send ] && _notices_word=on
           _lines_word=off; [ "$line_updates" = save ] && _lines_word=on
+          _hedges_word=off; [ "$hedge_updates" = save ] && _hedges_word=on
           _players_word=off; [ "$player_updates" = save ] && _players_word=on
-          echo "Worker switches: pick cards $_cards_word, game threads $_threads_word, pick notices $_notices_word, line updates $_lines_word, player updates $_players_word (mode ${SYNDICATE_MACHINE_MODE:-unknown})."
+          echo "Worker switches: pick cards $_cards_word, game threads $_threads_word, pick notices $_notices_word, line updates $_lines_word, hedge updates $_hedges_word, player updates $_players_word (mode ${SYNDICATE_MACHINE_MODE:-unknown})."
 
       # UTV2-1965: production promotion performs mandatory guild-scoped
       # command registration. Refuse missing or malformed configuration in the
@@ -667,6 +686,7 @@ jobs:
       game_threads: ${{ needs.verify.outputs.game_threads }}
       pick_notices: ${{ needs.verify.outputs.pick_notices }}
       line_updates: ${{ needs.verify.outputs.line_updates }}
+      hedge_updates: ${{ needs.verify.outputs.hedge_updates }}
       player_updates: ${{ needs.verify.outputs.player_updates }}
     env:
       SYNDICATE_MACHINE_MODE: ${{ needs.verify.outputs.syndicate_machine_mode }}
@@ -676,6 +696,7 @@ jobs:
       GAME_THREADS: ${{ needs.verify.outputs.game_threads }}
       PICK_NOTICES: ${{ needs.verify.outputs.pick_notices }}
       LINE_UPDATES: ${{ needs.verify.outputs.line_updates }}
+      HEDGE_UPDATES: ${{ needs.verify.outputs.hedge_updates }}
       PLAYER_UPDATES: ${{ needs.verify.outputs.player_updates }}
     steps:
       - name: Checkout
@@ -1023,6 +1044,8 @@ jobs:
           if [ "${PICK_NOTICES:-}" = "send" ]; then _pick_notices=true; fi
           _line_updates=false
           if [ "${LINE_UPDATES:-}" = "save" ]; then _line_updates=true; fi
+          _hedge_updates=false
+          if [ "${HEDGE_UPDATES:-}" = "save" ]; then _hedge_updates=true; fi
           _player_updates=false
           if [ "${PLAYER_UPDATES:-}" = "save" ]; then _player_updates=true; fi
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
@@ -1030,6 +1053,7 @@ jobs:
             _game_threads=false
             _pick_notices=false
             _line_updates=false
+            _hedge_updates=false
             _player_updates=false
           fi
           # WORK-2026121520: settings only human-capper-data writes. In every other
@@ -1039,7 +1063,7 @@ jobs:
           # output that contains a secret's value; that lands here too.)
           _data_env=()
           if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
-            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_OPEN_PICK_CHECK_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
             while IFS= read -r _line; do
               [ -n "$_line" ] || continue
               if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
@@ -1112,6 +1136,7 @@ jobs:
             "UNIT_TALK_GAME_THREADS_CHANNEL_ID=$_thread_channel" \
             "UNIT_TALK_PICK_NOTICES_ENABLED=$_pick_notices" \
             "UNIT_TALK_PICK_LINE_UPDATES_ENABLED=$_line_updates" \
+            "UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED=$_hedge_updates" \
             "UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED=$_player_updates" \
             "DISCORD_OPERATOR_ROLE_ID=${DISCORD_OPERATOR_ROLE_ID:-0}" \
             "UNIT_TALK_BOT_API_KEY=$UNIT_TALK_BOT_API_KEY" \
@@ -1652,6 +1677,7 @@ jobs:
       GAME_THREADS: ${{ needs.canary.outputs.game_threads }}
       PICK_NOTICES: ${{ needs.canary.outputs.pick_notices }}
       LINE_UPDATES: ${{ needs.canary.outputs.line_updates }}
+      HEDGE_UPDATES: ${{ needs.canary.outputs.hedge_updates }}
       PLAYER_UPDATES: ${{ needs.canary.outputs.player_updates }}
     steps:
       - name: Checkout
@@ -1994,6 +2020,8 @@ jobs:
           if [ "${PICK_NOTICES:-}" = "send" ]; then _pick_notices=true; fi
           _line_updates=false
           if [ "${LINE_UPDATES:-}" = "save" ]; then _line_updates=true; fi
+          _hedge_updates=false
+          if [ "${HEDGE_UPDATES:-}" = "save" ]; then _hedge_updates=true; fi
           _player_updates=false
           if [ "${PLAYER_UPDATES:-}" = "save" ]; then _player_updates=true; fi
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
@@ -2001,6 +2029,7 @@ jobs:
             _game_threads=false
             _pick_notices=false
             _line_updates=false
+            _hedge_updates=false
             _player_updates=false
           fi
           # WORK-2026121520: settings only human-capper-data writes. In every other
@@ -2010,7 +2039,7 @@ jobs:
           # output that contains a secret's value; that lands here too.)
           _data_env=()
           if [ "$SYNDICATE_MACHINE_MODE" = "human-capper-data" ]; then
-            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
+            _data_names='UNIT_TALK_INGESTOR_LEAGUES|UNIT_TALK_INGESTOR_POLL_MS|UNIT_TALK_OPEN_PICK_CHECK_MS|UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE|UNIT_TALK_SGO_MAX_REQUESTS_PER_HOUR|UNIT_TALK_SGO_MAX_REQUESTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR|UNIT_TALK_SGO_MAX_OBJECTS_PER_DAY|UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH|UNIT_TALK_SGO_BUDGET_HEADROOM|UNIT_TALK_SGO_STOP_FRACTION|UNIT_TALK_SGO_STOP_CLEAR_ID|UNIT_TALK_INGESTOR_MAX_DATABASE_BYTES|UNIT_TALK_INGESTOR_MAX_DAILY_GROWTH_BYTES'
             while IFS= read -r _line; do
               [ -n "$_line" ] || continue
               if ! [[ "$_line" =~ ^($_data_names)=[A-Za-z0-9.,_:-]+$ ]]; then
@@ -2083,6 +2112,7 @@ jobs:
             "UNIT_TALK_GAME_THREADS_CHANNEL_ID=$_thread_channel" \
             "UNIT_TALK_PICK_NOTICES_ENABLED=$_pick_notices" \
             "UNIT_TALK_PICK_LINE_UPDATES_ENABLED=$_line_updates" \
+            "UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED=$_hedge_updates" \
             "UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED=$_player_updates" \
             "DISCORD_OPERATOR_ROLE_ID=${DISCORD_OPERATOR_ROLE_ID:-0}" \
             "UNIT_TALK_BOT_API_KEY=$UNIT_TALK_BOT_API_KEY" \
@@ -2913,6 +2943,8 @@ jobs:
           if [ "${PICK_NOTICES:-}" = "send" ]; then REQUESTED_PICK_NOTICES=true; fi
           REQUESTED_LINE_UPDATES=false
           if [ "${LINE_UPDATES:-}" = "save" ]; then REQUESTED_LINE_UPDATES=true; fi
+          REQUESTED_HEDGE_UPDATES=false
+          if [ "${HEDGE_UPDATES:-}" = "save" ]; then REQUESTED_HEDGE_UPDATES=true; fi
           REQUESTED_PLAYER_UPDATES=false
           if [ "${PLAYER_UPDATES:-}" = "save" ]; then REQUESTED_PLAYER_UPDATES=true; fi
           if [ "$SYNDICATE_MACHINE_MODE" = "parked" ]; then
@@ -2920,12 +2952,14 @@ jobs:
             REQUESTED_GAME_THREADS=false
             REQUESTED_PICK_NOTICES=false
             REQUESTED_LINE_UPDATES=false
+            REQUESTED_HEDGE_UPDATES=false
             REQUESTED_PLAYER_UPDATES=false
           fi
           for _pair in "worker:UNIT_TALK_PICK_CARDS_ENABLED:$REQUESTED_PICK_CARDS" \
                        "worker:UNIT_TALK_GAME_THREADS_ENABLED:$REQUESTED_GAME_THREADS" \
                        "worker:UNIT_TALK_PICK_NOTICES_ENABLED:$REQUESTED_PICK_NOTICES" \
                        "api:UNIT_TALK_PICK_LINE_UPDATES_ENABLED:$REQUESTED_LINE_UPDATES" \
+                       "api:UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED:$REQUESTED_HEDGE_UPDATES" \
                        "api:UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED:$REQUESTED_PLAYER_UPDATES"; do
             _svc="${_pair%%:*}"
             _rest="${_pair#*:}"
@@ -3057,6 +3091,7 @@ jobs:
                       "worker:UNIT_TALK_GAME_THREADS_ENABLED:$REQUESTED_GAME_THREADS" \
                       "worker:UNIT_TALK_PICK_NOTICES_ENABLED:$REQUESTED_PICK_NOTICES" \
                       "api:UNIT_TALK_PICK_LINE_UPDATES_ENABLED:$REQUESTED_LINE_UPDATES" \
+                      "api:UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED:$REQUESTED_HEDGE_UPDATES" \
                       "api:UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED:$REQUESTED_PLAYER_UPDATES" \
                       "${DATA_PAIRS[@]}"; do
             svc="${pair%%:*}"

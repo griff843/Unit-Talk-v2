@@ -38,6 +38,8 @@ export interface PickNoticeRepository {
     title: string;
     text: string;
     expiresAt: string;
+    /** The numbers behind the words, kept to check the update and to draw it. Members don't see them. */
+    details?: Record<string, unknown>;
   }): Promise<boolean>;
 }
 
@@ -101,6 +103,7 @@ export class DatabasePickNoticeRepository implements PickNoticeRepository {
       p_title: input.title,
       p_text: input.text,
       p_expires_at: input.expiresAt,
+      ...(input.details ? { p_details: input.details } : {}),
     })) === true;
   }
 

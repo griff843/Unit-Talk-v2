@@ -191,15 +191,37 @@ Turning a switch on:
 
 Turning a switch off is the same with `false`.
 
-## Result, line and player updates on published picks
+## Result, line, hedge and player updates on published picks
 
-`UNIT_TALK_PICK_NOTICES_ENABLED` lets the worker send updates. `UNIT_TALK_PICK_LINE_UPDATES_ENABLED`
-and `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` let the API save line and player updates. All three
-follow the steps above, and the production check reads the last two from the API.
+`UNIT_TALK_PICK_NOTICES_ENABLED` lets the worker send updates. `UNIT_TALK_PICK_LINE_UPDATES_ENABLED`,
+`UNIT_TALK_PICK_HEDGE_UPDATES_ENABLED` and `UNIT_TALK_PICK_AVAILABILITY_UPDATES_ENABLED` let the API
+save line, hedge and player updates. Hedges need line updates on too. All four follow the steps
+above, and the production check reads the last three from the API.
 
-None of them posts by itself. While the `delivery_kill_switch` row `pick-updates` is missing or
-killed, saved line and player updates expire after 15 minutes and are never sent late. That one row
-opens result, line and player updates together.
+None of them posts by itself. Each kind waits for its `delivery_kill_switch` rows, and a missing row
+counts as closed:
+
+| Update | Needs open, besides the pick's own channel |
+| --- | --- |
+| Result, correction | `pick-updates`, `human-capper-recaps` |
+| Player | `pick-updates` |
+| Line | `pick-updates`, `line-updates` |
+| Hedge | `pick-updates`, `hedge-updates` |
+
+A saved line, hedge or player update expires after 15 minutes and is never sent late. Apply migration
+`20270101200000` before turning line or hedge updates on: without it, `pick-updates` alone opens both.
+
+## Faster price checks for games with an open pick
+
+`UNIT_TALK_OPEN_PICK_CHECK_MS` (60000 to 300000, empty is off) makes the collector read the prices of
+games with an open official pick on their own, this often, and makes the API judge line updates and
+hedges at the same pace. A line update still needs a second price, at least 90 seconds newer.
+
+- One request per league, for the picked player's over/under or the three game lines only.
+- A league is skipped while its own full round runs, and a full round waits for a running check.
+- The checks stop while half of any enforced SGO limit is used, and rest 5 minutes after a failure.
+- History gets a row only when a book's line or price changed, and once after each full round. Current prices are updated each time.
+- Only `human-capper-data` passes it on. To turn it off, clear the variable and deploy.
 
 **Start a new Deploy run.** "Re-run failed jobs" on an old run can reuse the old choice, because the
 choice is made once, in the `verify` job.
