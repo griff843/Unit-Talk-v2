@@ -1,5 +1,6 @@
 import { OddsHistorySchedule } from './odds-history-schedule.js';
 import { BookTimeMemory } from './book-time-memory.js';
+import { FinishedGameMemory } from './finished-game-memory.js';
 import type { EventRow, IngestorRepositoryBundle } from '@unit-talk/db';
 import { CircuitBreaker, type CircuitBreakerOptions } from './circuit-breaker.js';
 import {
@@ -265,6 +266,7 @@ export async function runIngestorCycles(
   const leagueInFlight: LeagueInFlight = new Map();
   const lateResultsAskedAt = new Map<string, number>();
   const bookTimes = new BookTimeMemory(now);
+  const finishedGames = new FinishedGameMemory(now);
   const historySchedules = new Map(
     options.leagues.map((league) => [
       league,
@@ -421,6 +423,7 @@ export async function runIngestorCycles(
             snapshotAt: cycleSnapshotAt,
             historySchedule: historySchedules.get(league)!,
             bookTimes,
+            finishedGames,
             ...(options.sgoBudget ? { sgoBudget: options.sgoBudget } : {}),
             ...(options.lineDropAlerter ? { lineDropAlerter: options.lineDropAlerter } : {}),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),

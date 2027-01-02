@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { mock, type TestContext } from 'node:test';
+import { runIngestorCycles } from './ingestor-runner.js';
+import { FINISHED_GAME_RECHECK_MS, FinishedGameMemory } from './finished-game-memory.js';
 import { createInMemoryIngestorRepositoryBundle } from '@unit-talk/db';
 import { mapSGOStatus } from './entity-resolver.js';
 import {
@@ -1102,7 +1104,7 @@ const playerScore = (playerId: string, score: number): Market => ({
 });
 
 /** A stored game whose player exists only once `resolveEntities` has run. */
-async function pollableGame() {
+async function pollableGame(finishedGames?: FinishedGameMemory) {
   const game = await storedGame();
   const { repositories } = game;
   const writes: number[] = [];
@@ -1127,6 +1129,7 @@ async function pollableGame() {
       repositories,
       undefined,
       {
+        finishedGames,
         resolveEntities: async () => {
           entityRuns += 1;
           await repositories.participants.upsertByExternalId({
@@ -1293,6 +1296,148 @@ test('WORK-2026121527: a game held for its teams is never skipped, and saves onc
   const broken = await game.poll(fullGame(107, 106));
   assert.equal(broken.gamesAlreadyStored, 0, 'a stored game whose link breaks is looked at again');
   assert.equal(broken.eventsHeldForTeams.length, 1);
+});
+
+/** Counts every read of the stored game, so a skipped poll shows as no read at all. */
+function countGameReads(repositories: Awaited<ReturnType<typeof storedGame>>['repositories']) {
+  let reads = 0;
+  const find = repositories.events.findByExternalId.bind(repositories.events);
+  repositories.events.findByExternalId = async (id) => {
+    reads += 1;
+    return find(id);
+  };
+  return () => reads;
+}
+
+test('a stored game is not read again until the feed changes it, and its corrected score is recorded', async () => {
+  const game = await pollableGame(new FinishedGameMemory());
+  const markets = [...fullGame(107, 106), playerScore('PLAYER_1', 31)];
+  await game.poll(markets);
+  const stored = await game.poll(markets);
+  assert.equal(stored.gamesAlreadyStored, 1);
+
+  const reads = countGameReads(game.repositories);
+  const skipped = await game.poll(markets);
+  assert.equal(reads(), 0);
+  assert.equal(skipped.gamesUnchanged, 1);
+  assert.equal(skipped.completedEvents, stored.completedEvents);
+  assert.equal(skipped.insertedResults, stored.insertedResults);
+  assert.equal(skipped.skippedResults, stored.skippedResults);
+  assert.deepEqual(skipped.alreadyStoredTeamIds, stored.alreadyStoredTeamIds);
+
+  const correctedTeam = [...fullGame(107, 109), playerScore('PLAYER_1', 31)];
+  const noticed = await game.poll(correctedTeam);
+  assert.equal(noticed.gamesUnchanged, 0);
+  assert.ok(noticed.changedResults > 0);
+  assert.equal((await game.changeRecords()).length, 1);
+  const repeated = await game.poll(correctedTeam);
+  assert.equal(repeated.gamesUnchanged, 0, 'a game that differs from what is stored is never skipped');
+});
+
+test('a corrected stat on a remembered game is recorded, and so is the score going back', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-02T20:00:00.000Z') });
+  const game = await pollableGame(new FinishedGameMemory());
+  const first = [...fullGame(107, 106), playerScore('PLAYER_1', 31)];
+  const corrected = [...fullGame(107, 106), playerScore('PLAYER_1', 33)];
+  for (let poll = 0; poll < 3; poll += 1) await game.poll(first);
+  await game.poll(corrected);
+  assert.equal((await game.changeRecords()).length, 1);
+
+  // Going back within the hour is recorded later, so the game must not be skipped until then.
+  assert.equal((await game.poll(first)).gamesUnchanged, 0);
+  t.mock.timers.tick(61 * 60 * 1000);
+  assert.equal((await game.poll(first)).gamesUnchanged, 0);
+  assert.equal((await game.changeRecords()).length, 2);
+  await game.poll(first);
+  assert.equal((await game.poll(first)).gamesUnchanged, 1);
+});
+
+test('a game whose teams are not in the catalog is not read every poll, and saves once they are', async () => {
+  let now = 0;
+  const game = await pollableGame(new FinishedGameMemory(() => now));
+  const right = game.repositories.participants.listByExternalIds;
+  game.repositories.participants.listByExternalIds = async () => [];
+  const held = await game.poll(fullGame(107, 106));
+  const reads = countGameReads(game.repositories);
+  const skipped = await game.poll(fullGame(107, 106));
+  assert.equal(reads(), 0);
+  assert.equal(game.entityRuns(), 1);
+  assert.equal(skipped.skippedResults, held.skippedResults);
+  assert.deepEqual(skipped.alreadyStoredTeamIds, [], 'its teams are not reported as known');
+
+  game.repositories.participants.listByExternalIds = right;
+  now = 2 * FINISHED_GAME_RECHECK_MS;
+  assert.equal((await game.poll(fullGame(107, 106))).newResults, 7);
+});
+
+test('the runner remembers finished games from one poll to the next', async () => {
+  const repositories = createInMemoryIngestorRepositoryBundle();
+  const score = (side: 'home' | 'away', value: number) => ({
+    [`points-${side}-game-ml-${side}`]: {
+      oddID: `points-${side}-game-ml-${side}`,
+      statID: 'points',
+      statEntityID: side,
+      periodID: 'game',
+      betTypeID: 'ml',
+      sideID: side,
+      score: value,
+      scoringSupported: true,
+    },
+  });
+  const final = (home: number) => ({
+    eventID: 'FINAL_1',
+    leagueID: 'NCAAB',
+    sportID: 'BASKETBALL',
+    status: { startsAt: '2027-01-02T01:00:00.000Z', started: true, ended: true, finalized: true },
+    teams: {
+      home: { teamID: 'SMALL_SCHOOL_NCAAB', names: { long: 'Small School' } },
+      away: { teamID: 'OTHER_SCHOOL_NCAAB', names: { long: 'Other School' } },
+    },
+    odds: { ...score('home', home), ...score('away', 60) },
+  });
+  let clock = Date.parse('2027-01-02T20:00:00.000Z');
+  let poll = 0;
+  await runIngestorCycles({
+    repositories,
+    leagues: ['NCAAB'],
+    apiKey: 'test-key',
+    maxCycles: 4,
+    pollIntervalMs: 1,
+    now: () => clock,
+    sleep: async () => {
+      clock += 7 * 60 * 1000;
+      poll += 1;
+    },
+    logger: { warn() {}, info() {} },
+    fetchImpl: async (input) =>
+      Response.json({
+        data: new URL(String(input)).searchParams.get('finalized') === 'true' ? [final(poll < 3 ? 70 : 71)] : [],
+      }),
+  });
+  const runs = (await repositories.runs.listByType('ingestor.cycle', 10))
+    .map((run) => run.details as Record<string, unknown>)
+    .filter((details) => !details['resultsOnly']);
+  assert.deepEqual(runs.map((details) => details['resultsGamesUnchanged']).reverse(), [0, 1, 1, 0]);
+  assert.deepEqual(runs.map((details) => details['resultsEventsCount']), [1, 1, 1, 1]);
+});
+
+test('an unknown player, a cancelled game or a failed save is never remembered', async () => {
+  const game = await pollableGame(new FinishedGameMemory());
+  for (let poll = 1; poll <= 3; poll += 1) {
+    await game.poll([...fullGame(107, 106), playerScore('NEVER_LISTED', 5)]);
+    assert.equal(game.entityRuns(), poll);
+  }
+  for (let poll = 4; poll <= 5; poll += 1) {
+    await game.poll(fullGame(107, 106), { cancelled: true });
+    assert.equal(game.entityRuns(), poll);
+  }
+
+  const failing = await pollableGame(new FinishedGameMemory());
+  const insertMany = failing.repositories.gradeResults.insertMany;
+  failing.repositories.gradeResults.insertMany = () => Promise.reject(new Error('invented outage'));
+  assert.equal((await failing.poll(fullGame(107, 106))).errors, 1);
+  failing.repositories.gradeResults.insertMany = insertMany;
+  assert.equal((await failing.poll(fullGame(107, 106))).newResults, 7);
 });
 
 // ---------------------------------------------------------------------------
