@@ -109,6 +109,22 @@ test('the texts say what it costs and never promise a result', () => {
   assert.match(said(pick('player_prop', 'over', 8.5), [offer('draftkings', 9.5)], tackles).text, /Only DraftKings has this line, now Over 9\.5 at -110\.\nHaven't bet it\? Skip it\. No book we checked still has the posted bet\.\n/);
 });
 
+test('the way off a bet is a price a book really has, with its own line', () => {
+  const sided = (book: string, line: number, over: number | null, under: number | null): CurrentBookOffer => ({ ...offer(book, line), overOdds: over, underOdds: under });
+  const have = (position: PublishedPickPosition, offers: CurrentBookOffer[]) => {
+    const update = evaluatePickPlayable(position, offers, now, points);
+    assert.ok(update.state === 'turned');
+    return pickPlayableText('Pick', update).text.split('\nAlready bet it? ')[1]!;
+  };
+  const over = pick('player_prop', 'over', 25.5);
+  const ours = [sided('draftkings', 21.5, -110, null), sided('fanduel', 21.5, -110, null)];
+  assert.equal(have(over, ours), 'No book we checked has a price on the other side now.');
+  assert.match(have(over, [...ours, sided('betmgm', 23.5, null, -115), sided('caesars', 22.5, null, -105)]),
+    /^Ride it out, or get off it by betting Under 23\.5 at BetMGM too\..* If it lands on 24 or 25, you lose both\./);
+  assert.match(have(pick('spread', 'over', -2.5), [sided('draftkings', 1.5, -110, null), sided('fanduel', 1.5, -110, null), sided('betmgm', 0.5, null, -110)]),
+    /betting the other side at -0\.5 at BetMGM too\..* If the margin lands between the two numbers, you lose both\./);
+});
+
 test('books moved together only when three or more made the same real move', () => {
   const over = pick('player_prop', 'over', 13.5);
   const at = (...lines: Array<[string, number, number?]>) => lines.map(([bookmakerKey, line, odds = -110]) => ({ bookmakerKey, line, odds, observedAt: now.toISOString() }));
