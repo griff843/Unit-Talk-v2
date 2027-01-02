@@ -23,7 +23,7 @@ export async function game(startsAt: string | null = STARTS) {
 
   const picks: PickRecord[] = [];
   const sent = new Set<string>();
-  const saved = new Map<string, { title: string; text: string; expiresAt: string }>();
+  const saved = new Map<string, { title: string; text: string; expiresAt: string; details?: Record<string, unknown> }>();
   const pick = (team: typeof knicks | null, overrides: Partial<PickRecord>, delivered = true, metadata: object = {}): string => {
     const id = `pick-${picks.length + 1}`;
     picks.push({
@@ -54,7 +54,7 @@ export async function game(startsAt: string | null = STARTS) {
       return picks.slice(offset, offset + limit);
     } },
     outbox: { listByPickId: async (id: string) => [{ status: sent.has(id) ? 'sent' : 'pending' }] },
-    pickNotices: { recordUpdate: async (input: { key: string; title: string; text: string; expiresAt: string }) => {
+    pickNotices: { recordUpdate: async (input: { key: string; title: string; text: string; expiresAt: string; details?: Record<string, unknown> }) => {
       if (saved.has(input.key)) return false;
       saved.set(input.key, input);
       return true;
@@ -133,6 +133,18 @@ test('an update waits for a second, newer price that says the same', async () =>
   assert.match(g.saved.get(`${id}:line:better`)!.text, /\nSeveral books moved together\. That can mean respected money or news\. We can't tell which\.$/);
 });
 
+test('with prices every minute, the second price must be at least as much newer as asked', async () => {
+  const g = await game();
+  g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  const saved: number[] = [];
+  for (const minute of ['50', '51', '52']) {
+    await g.offers('points-all-game-ou', 224.5, -110, -110, null, `2026-12-17T22:${minute}:00.000Z`);
+    saved.push((await runPickLineUpdates(g.repositories, { now: NOW, memory, confirmAfterMs: 90_000 })).saved);
+  }
+  assert.deepEqual(saved, [0, 0, 1]);
+});
+
 test('no reason is given when the readings are too far apart to show books moving together', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
@@ -145,16 +157,26 @@ test('no reason is given when the readings are too far apart to show books movin
   assert.match(g.saved.get(`${id}:line:worse`)!.text, /We don't know why it moved, so check the latest news/);
 });
 
-test('a hedge is silent unless switched on, and then is said once in place of the line update', async () => {
+test('a hedge is silent unless switched on, and takes the line update\'s place only once members are shown hedges', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'player_points_ou', selection: 'Jalen Brunson Over 13.5', line: 13.5, participant_id: g.brunson.id }, true, { player: 'Jalen Brunson' });
   await g.offers('points-all-game-ou', 16.5, -110, -110, 'JALEN BRUNSON');
   assert.equal((await g.run()).saved, 1);
   assert.deepEqual([...g.saved.keys()], [`${id}:line:better`]);
   g.saved.clear();
+  assert.equal((await g.run(NOW, true)).saved, 2);
+  assert.deepEqual([...g.saved.keys()], [`${id}:line:hedge`, `${id}:line:better`], 'while hedges are closed the line update is still saved');
+  g.saved.clear();
+  g.repositories.killSwitch = { isKilled: async () => { throw new Error('unreadable'); } } as unknown as NonNullable<typeof g.repositories.killSwitch>;
+  assert.equal((await g.run(NOW, true)).saved, 2, 'an unreadable switch counts as closed');
+  g.saved.clear();
+  g.repositories.killSwitch = { isKilled: async (key: string) => key !== 'hedge-updates' } as unknown as NonNullable<typeof g.repositories.killSwitch>;
   assert.equal((await g.run(NOW, true)).saved, 1);
   assert.deepEqual([...g.saved].map(([key, value]) => [key, value.title]), [[`${id}:line:hedge`, 'Both can win · Jalen Brunson Over 13.5']]);
   assert.match(g.saved.get(`${id}:line:hedge`)!.text, /too late to bet the posted side now\.$/);
+  const details = g.saved.get(`${id}:line:hedge`)!.details as { alert: string; late: boolean; position: { line: number }; quotes: { line: number }[]; otherQuotes: { line: number; odds: number }[]; hedge: { state: string } };
+  assert.deepEqual([details.alert, details.late, details.position.line, details.hedge.state], ['hedge', true, 13.5, 'both']);
+  assert.deepEqual([details.quotes[0]!.line, details.otherQuotes[0]!.line, details.otherQuotes[0]!.odds], [16.5, 16.5, -110], 'both sides are kept as they were');
   assert.equal((await g.run(NOW, true)).saved, 0, 'said once, and the line update stays quiet');
 });
 

@@ -4318,6 +4318,7 @@ export type Database = {
       }
       record_pick_notice: {
         Args: {
+          p_details?: Json
           p_expires_at: string
           p_key: string
           p_kind: string

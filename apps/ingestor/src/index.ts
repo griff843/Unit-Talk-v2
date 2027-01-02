@@ -3,6 +3,7 @@ import {
   assertProductionRuntimeConfig,
   createRuntimeConfigFailureLogFields,
   loadEnvironment,
+  openPickCheckMs,
   type AppEnv,
   type RuntimeMode,
   RuntimeConfigError,
@@ -50,6 +51,7 @@ import {
   resolveSgoUsagePolicy,
   resolveStorageLimits,
 } from './provider-ingestion-policy.js';
+import { createOpenPickReader } from './open-pick-prices.js';
 import { createPickedPropReader } from './picked-prop-closes.js';
 import { runHistoryRetentionStep } from './history-retention-step.js';
 import { createDatabaseSgoBudgetStore, createDatabaseSizeReader } from './sgo-budget-store.js';
@@ -153,6 +155,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       historyRetentionSetting,
       leagues,
       pollIntervalMs,
+      openPickCheckMs: openPickCheckMs(env),
       maxCycles,
       autorun,
       skipResults,
@@ -193,6 +196,7 @@ function createIngestorRuntimeDependencies(options: { environment?: AppEnv } = {
       historyRetentionSetting,
       leagues,
       pollIntervalMs,
+      openPickCheckMs: openPickCheckMs(env),
       maxCycles,
       autorun,
       skipResults,
@@ -643,6 +647,16 @@ if (runtime.autorun) {
               readPickedProps: createPickedPropReader(databaseConnection, (key, provider) =>
                 runtime.repositories.providerOffers.resolveProviderMarketKey(key, provider),
               ),
+            }
+          : {}),
+        ...(databaseConnection && runtime.openPickCheckMs
+          ? {
+              openPickChecks: {
+                intervalMs: runtime.openPickCheckMs,
+                readOpenPicks: createOpenPickReader(databaseConnection, (key, provider) =>
+                  runtime.repositories.providerOffers.resolveProviderMarketKey(key, provider),
+                ),
+              },
             }
           : {}),
         ...(sgoSelection.active ? { apiKey: sgoSelection.active.apiKey } : {}),

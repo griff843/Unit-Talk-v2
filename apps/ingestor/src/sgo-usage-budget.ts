@@ -727,6 +727,32 @@ export class SgoUsageBudget {
     return null;
   }
 
+  /**
+   * Whether less than `share` of every limit is used, for extra requests that must leave room for
+   * the full rounds. False until this process holds the lease, and while anything is stopped.
+   */
+  hasSpare(share: number): boolean {
+    const { state } = this;
+    if (!state || this.stopped) return false;
+    const at = this.now();
+    if (this.blockReason(state, at)) return false;
+    const { enforced } = this.policy;
+    const minute = total(state.usage.tenSecond, SERIES.tenSecond, at);
+    const hour = total(state.usage.fiveMinute, SERIES.fiveMinute, at);
+    const day = total(state.usage.hour, SERIES.hour, at);
+    const month = total(state.usage.day, SERIES.day, at);
+    return (
+      [
+        [minute.requests, enforced.requestsPerMinute],
+        [hour.requests, enforced.requestsPerHour],
+        [day.requests, enforced.requestsPerDay],
+        [hour.objects, enforced.objectsPerHour],
+        [day.objects, enforced.objectsPerDay],
+        [month.objects, enforced.objectsPerMonth],
+      ] as Array<[number, number | null]>
+    ).every(([used, limit]) => limit === null || used < limit * share);
+  }
+
   /** Why no request may be sent yet, or null. */
   private blockReason(
     state: Pick<SgoBudgetState, 'blockedUntil' | 'blockedBy'>,
