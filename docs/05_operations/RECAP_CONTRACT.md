@@ -253,10 +253,12 @@ and results as the text.
 **Weekly and monthly.** Both hold up to 12 cappers with 50 or more picks each.
 
 - **The climb** moves a line at each pick's first settled result, by what the pick's newest result is worth. One
-  capper gets a dot per pick and a line naming the best play. With several, the five with the best units have a
+  capper gets a dot per pick, and the best play is named on the graph at its own dot. With several, the five with the best units have a
   color and a number, the others are thin gray lines, and all are listed below in order of units.
 - **The gold poster** lists one capper's three best plays, or every capper in order of units.
   A green triangle points up at units won, a red one down at units lost (Griff, 2027-01-02).
+  They move: the card posts as an animated WebP whose first frame is the whole still picture. When the motion fails,
+  takes over 15 seconds or is over 800 KB, the still picture posts instead.
 - **Voids and corrections** don't send these two back to text, since a busy period nearly always has one. A void is in
   no record, units or ROI. A corrected pick counts once, with its newest result. A note on the card gives both counts.
 - **Best plays** are wins in the Top Play order (§5), with the player's photo or the team's logo. When one of them

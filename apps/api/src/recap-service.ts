@@ -885,7 +885,7 @@ export let recapCardStepLoads = 0;
 /** For tests only: a card loader and time limits passed to the card step. */
 export const recapCardsTestHooks: {
   loadCards?: () => Promise<typeof import('@unit-talk/presentation-cards')>;
-  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs' | 'switchMs', number>>;
+  limits?: Partial<Record<'makeMs' | 'photoMs' | 'photosMs' | 'movingMs' | 'switchMs', number>>;
   photoFetchImpl?: typeof fetch;
   photoCacheDir?: string;
 } = {};

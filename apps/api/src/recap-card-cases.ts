@@ -38,6 +38,7 @@ import {
   recapWindowDays,
   resetRecapCardsForTests,
 } from './recap-card-step.js';
+import { drawResultTicket, type ResultTicketInput } from './result-ticket-card.js';
 import { handleRecapPost } from './routes/recap.js';
 import type { ApiRuntimeDependencies } from './server.js';
 
@@ -415,6 +416,37 @@ test('recap cards: weekly and monthly get one card, named for the capper when th
     const several = (await post(two, period)).cards[0]!.payload['attachments'] as { description: string }[];
     assert.equal(several.length, 1, period);
     assert.match(several[0]!.description, /All cappers: 2-4.*Capper B: 1-0.*griff843: 1-4/su, period);
+  }
+});
+
+test('recap cards: the monthly goes out moving, and still when the motion fails, is slow or is too large', async () => {
+  const monthly = () => post(world(december16(), { settledAt: inWindow('monthly') }), 'monthly');
+  const moved = await monthly();
+  assert.deepEqual(moved.cards[0]!.files.map((f) => f.name), ['recap-1.webp']);
+  assert.equal((moved.cards[0]!.payload['attachments'] as { filename: string }[])[0]!.filename, 'recap-1.webp');
+  assert.ok(moved.cards[0]!.files[0]!.bytes > 10_000);
+  const weekly = await post(world(december16(), { settledAt: inWindow('weekly') }), 'weekly');
+  assert.deepEqual(weekly.cards[0]!.files.map((f) => f.name), ['recap-1.png']);
+  const cards = await import('@unit-talk/presentation-cards');
+  const broken: (() => Promise<Buffer | null>)[] = [
+    async () => null,
+    async () => Buffer.alloc(800 * 1024 + 1),
+    async () => {
+      throw new Error('no memory');
+    },
+    () => new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+  ];
+  try {
+    for (const movingTriangles of broken) {
+      recapCardsTestHooks.loadCards = async () => ({ ...cards, movingTriangles });
+      recapCardsTestHooks.limits = { movingMs: 200 };
+      const still = await monthly();
+      assert.deepEqual(still.cards[0]!.files.map((f) => f.name), ['recap-1.png']);
+      assert.ok(still.lines.some((line) => line['event'] === 'recap-cards.still'));
+    }
+  } finally {
+    delete recapCardsTestHooks.loadCards;
+    delete recapCardsTestHooks.limits;
   }
 });
 
@@ -1137,4 +1169,115 @@ test('recap text names the market in words, and keeps part-of-game bets apart', 
     ['player_1q_points_ou', 'player 1q points'],
   ] as const)
     assert.equal(recapMarketLabel(saved), shown);
+});
+
+// ---------------------------------------------------------------------------
+// The result ticket of one pick
+// ---------------------------------------------------------------------------
+
+async function ticketOf(input: PickInput, change: Partial<ResultTicketInput> = {}, options: Parameters<typeof drawResultTicket>[2] = {}) {
+  const repositories = world([input]);
+  const pick = (await repositories.picks.findPicksByIds(['pick-1'])).get('pick-1')!;
+  const lines: Record<string, unknown>[] = [];
+  const svgs: string[] = [];
+  const cards = await import('@unit-talk/presentation-cards');
+  const bytes = await readFile(
+    new URL('../../../packages/presentation-cards/assets/fixtures/nba-1628369.png', import.meta.url),
+  );
+  const photoCacheDir = await mkdtemp(join(tmpdir(), 'ticket-photos-'));
+  try {
+    const art = await drawResultTicket(
+      {
+        pick,
+        result: 'win',
+        stakeUnits: pick.stake_units!,
+        odds: pick.odds,
+        profitLossUnits: 1.5,
+        legs: [],
+        ...change,
+      },
+      repositories,
+      {
+        photoCacheDir,
+        photoFetchImpl: (async () =>
+          new Response(new Uint8Array(bytes), { headers: { 'content-type': 'image/png' } })) as typeof fetch,
+        loadCards: async () => ({
+          ...cards,
+          resultTicketCard: (...args) => {
+            const card = cards.resultTicketCard(...args);
+            if (card) svgs.push(card.svg);
+            return card;
+          },
+        }),
+        log: (line) => lines.push(line),
+        ...options,
+      },
+    );
+    return { art, svg: svgs[0] ?? '', reason: lines[0]?.['reason'] };
+  } finally {
+    await rm(photoCacheDir, { recursive: true, force: true });
+  }
+}
+
+test('result ticket: a saved prop shows its player, its result and the saved capper name', async () => {
+  resetRecapCardsForTests();
+  const { art, svg } = await ticketOf(wonProp({ eventTime: '2026-12-17T01:00:00.000Z' }));
+  assert.ok(art);
+  assert.ok(art.png.length > 10_000 && art.png.length <= 800 * 1024);
+  assert.match(art.altText, /^WON: Jayson Tatum Over 27\.5 Points\. NYK @ BOS\. .*Wed, Dec 16\. griff843\.$/u);
+  assert.match(svg, /preserveAspectRatio="xMidYMax/u, 'the player');
+  const plain = await ticketOf(wonProp({ thumbnailVerified: false }));
+  assert.ok(plain.art);
+  assert.doesNotMatch(plain.svg, /preserveAspectRatio="xMidYMax/u);
+});
+
+test('result ticket: shows the settled odds, a correction and the legs of a parlay', async () => {
+  const mavericks: PickInput = { sample: DECEMBER_16.find((sample) => sample.id === 'mavericks-ml')!, result: 'win' };
+  const corrected = await ticketOf(mavericks, { odds: 125, correction: { was: 'loss' } });
+  assert.match(corrected.art!.altText, /Odds \+125.*Correction, first posted as lost\.$/u);
+  const legs = [
+    { selection: 'Kings Moneyline', eventName: 'Nets @ Kings', odds: -140, outcome: 'loss' },
+    { selection: 'Nets @ Kings Over 225', eventName: null, odds: -110, outcome: 'pending' },
+  ];
+  const parlay = await ticketOf(mavericks, { legs, result: 'loss', profitLossUnits: -1, odds: 227 });
+  assert.match(parlay.art!.altText, /^LOST: 2-leg parlay \(Kings Moneyline, loss; Nets @ Kings Over 225, not needed\)/u);
+});
+
+test('result ticket: anything unclear gives no ticket and says why', async () => {
+  const pick = december16()[0]!;
+  const cases: [string, Awaited<ReturnType<typeof ticketOf>>][] = [
+    ['stake-or-odds-missing', await ticketOf(pick, { odds: null })],
+    ['does-not-fit', await ticketOf(pick, { profitLossUnits: -1 })],
+    ['capper-missing', await ticketOf({ ...pick, capperId: 'nobody' })],
+    ['leg-unclear', await ticketOf(pick, { legs: [{ selection: 'a', odds: null }, { selection: 'b', odds: -110 }] })],
+    ['unexpected-error', await ticketOf(pick, {}, { loadCards: async () => { throw new Error('secret'); } })],
+  ];
+  for (const [reason, out] of cases) assert.deepEqual([out.reason, out.art], [reason, null]);
+});
+
+test('result ticket: waits for a recap that is drawing, and a recap waits for a ticket', async () => {
+  resetRecapCardsForTests();
+  const cards = await import('@unit-talk/presentation-cards');
+  const order: string[] = [];
+  const slow = (name: string) => async () => {
+    order.push(`${name} starts`);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    order.push(`${name} ready`);
+    return cards;
+  };
+  const pick = december16()[0]!;
+  const [recap, ticket, again] = await Promise.all([
+    drawDirect({ loadCards: slow('recap') }),
+    ticketOf(pick, {}, { loadCards: slow('ticket') }),
+    new Promise<Awaited<ReturnType<typeof drawDirect>>>((resolve) =>
+      setTimeout(() => resolve(drawDirect({ loadCards: slow('second recap') })), 30),
+    ),
+  ]);
+  assert.ok(recap.art && ticket.art && again.art);
+  assert.equal(order.length, 6);
+  for (let i = 0; i < 6; i += 2) assert.equal(order[i]!.replace('starts', 'ready'), order[i + 1]);
+  resetRecapCardsForTests();
+  const late = await ticketOf(pick, {}, { limitMs: 50, loadCards: () => new Promise(() => undefined) });
+  assert.deepEqual([late.reason, late.art], ['too-slow', null]);
+  resetRecapCardsForTests();
 });

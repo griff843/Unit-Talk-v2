@@ -688,6 +688,8 @@ export function recapPosterCard(
 export interface RecapTimedResult extends RecapCardResult {
   /** When the pick was first settled, in milliseconds. */
   settledAt: number;
+  /** The play that `best` names. Its label stands on the graph at this point. */
+  best?: boolean;
 }
 export interface RecapClimbCapper extends RecapCapperTotals {
   results: readonly RecapTimedResult[];
@@ -701,6 +703,46 @@ export interface RecapCardWindow {
 /** Lines of the best cappers. The rest are gray, so a busy week stays readable. */
 const LINE_COLORS = ['#F3C558', '#4CC9F0', '#B388FF', '#FF8A5B', '#7BE495'] as const;
 const GRAY_LINE = '#62656D';
+
+const LABEL_HEIGHT = 68;
+type Point = { x: number; y: number };
+/** Whether the line passes through the box. */
+function crosses(line: readonly Point[], x0: number, y0: number, x1: number, y1: number): boolean {
+  return line.some((to, i) => {
+    const from = line[i - 1];
+    if (!from || to.x < x0 || from.x > x1) return false;
+    const at = (x: number): number =>
+      to.x === from.x ? to.y : from.y + ((to.y - from.y) * (x - from.x)) / (to.x - from.x);
+    const a = at(Math.max(x0, from.x)),
+      b = at(Math.min(x1, to.x));
+    return Math.min(a, b) < y1 && Math.max(a, b) > y0;
+  });
+}
+/**
+ * The free place nearest to the point, straight above or below it, for a label of this width. The
+ * line has one height at each x, so the pointer from the label to the point never crosses it.
+ */
+function labelPlace(
+  line: readonly Point[],
+  point: Point,
+  width: number,
+  area: { left: number; right: number; top: number; bottom: number; zero: number },
+): { x: number; y: number } | null {
+  const gap = 12;
+  let found: { x: number; y: number; far: number } | null = null;
+  for (let y = area.top; y <= area.bottom - LABEL_HEIGHT; y += 6) {
+    const away = y > point.y ? y - point.y : point.y - (y + LABEL_HEIGHT);
+    if (away < 26) continue;
+    const over = area.zero > y - 4 && area.zero < y + LABEL_HEIGHT + 4 ? 40 : 0;
+    for (const share of [0, 0.1, 0.3, 0.5, 0.7, 0.9]) {
+      const x = point.x - share * width,
+        far = away + over + Math.abs(share - 0.1) * 20;
+      if (x < area.left || x + width > area.right || (found && found.far <= far)) continue;
+      if (!crosses(line, x - gap, y - gap, x + width + gap, y + LABEL_HEIGHT + gap)) found = { x, y, far };
+    }
+  }
+  return found;
+}
 
 /** The weekly recap: units won and lost, pick by pick, over the days. One line for each capper. */
 export function recapClimbCard(
@@ -745,9 +787,43 @@ export function recapClimbCard(
   const high = Math.max(...sums),
     low = Math.min(...sums),
     range = Math.max(high - low, 1);
-  const top = 268,
-    bottom = 548;
+  const bottom = one ? 576 : 548;
+  let top = 268;
   const y = (value: number): number => bottom - ((value - low) / range) * (bottom - top);
+
+  // One capper: the best play is named on the graph, at its own point.
+  const bestText = one && best ? playText(best) : null,
+    bestPoint = lines[0]!.find((point) => point.result.best);
+  let label = '';
+  if (best && bestText && bestPoint) {
+    const first = `BEST PLAY ${columnUnits(best.units)}`,
+      draft = new Drawing(),
+      wide = draft.text('best', 0, 0, bestText, { size: 34, width: 520, floor: 22 }),
+      width = 76 + Math.max(wide.width, draft.text('best-label', 0, 0, first, { size: 24, weight: 600 }).width);
+    if (draft.cut) return null;
+    const place = (): { x: number; y: number } | null =>
+      labelPlace(
+        [{ x: left, y: y(0) }, ...lines[0]!.map((point) => ({ x: point.x, y: y(point.sum) }))],
+        { x: bestPoint.x, y: y(bestPoint.sum) },
+        width,
+        { left, right: 1144, top: 244, bottom: bottom - 6, zero: y(0) },
+      );
+    let spot = place();
+    // No room around the line: the graph gets lower, and the label stands over it.
+    if (!spot) {
+      top = 244 + LABEL_HEIGHT + 36;
+      spot = place();
+    }
+    if (!spot) return null;
+    const at = y(bestPoint.sum),
+      above = spot.y < at,
+      { logo } = best.view.team ?? {};
+    label =
+      `<path d="M${bestPoint.x} ${at + (above ? -14 : 14)} V${above ? spot.y + LABEL_HEIGHT + 4 : spot.y - 4}" stroke="${GOLD}" stroke-width="2.5"/>` +
+      (!best.photo && logo ? picture(logo, spot.x, spot.y + 2, 64) : playArt(best, spot.x + 32, spot.y + 34, 32)) +
+      d.text('best-label', spot.x + 76, spot.y + 24, first, { size: 24, weight: 600, fill: GOLD }).svg +
+      d.text('best', spot.x + 76, spot.y + 58, bestText, { size: 34, width: 520, floor: 22 }).svg;
+  }
   const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((s) => range / s <= 5) ?? 1000;
 
   let b =
@@ -771,10 +847,10 @@ export function recapClimbCard(
       `<rect x="${left}" y="${y(shown)}" width="${right - left}" height="1" fill="#FFFFFF" opacity="${shown ? 0.1 : 0.4}"/>` +
       d.text(`tick${shown}`, left - 14, y(shown) + 7, `${sign(shown)}${Math.abs(shown)}`, { size: 20, weight: 600, fill: MUTE, anchor: 'end' }).svg;
   }
-  window.days.forEach((label, i) => {
+  window.days.forEach((day, i) => {
     const center = left + (i + 0.5) * column;
     if (i) b += `<rect x="${left + i * column}" y="${top}" width="1" height="${bottom - top}" fill="#FFFFFF" opacity=".06"/>`;
-    b += d.text(`day${i}`, center, 590, label, { size: 24, width: column - 8, floor: 14, weight: 600, fill: SOFT, anchor: 'middle' }).svg;
+    b += d.text(`day${i}`, center, bottom + 42, day, { size: 24, width: column - 8, floor: 14, weight: 600, fill: SOFT, anchor: 'middle' }).svg;
   });
   const path = (points: (typeof lines)[number]): string =>
     `M${left} ${y(0)} ${points.map((p) => `L${p.x} ${y(p.sum)}`).join(' ')}`;
@@ -787,7 +863,8 @@ export function recapClimbCard(
       `<path d="${path(points)}" fill="none" stroke="${color}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>` +
       points
         .map((p) => `<circle cx="${p.x}" cy="${y(p.sum)}" r="${r}" fill="${RESULT_COLORS[p.result.result]}" stroke="${BLACK}" stroke-width="${r / 2.5}"/>`)
-        .join('');
+        .join('') +
+      label;
   } else {
     // The best capper's line is drawn last, over the others.
     for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -813,17 +890,7 @@ export function recapClimbCard(
   const said: string[] = [];
   let bottomEdge = 620;
   if (one) {
-    const text = best && playText(best);
-    if (best && text) {
-      b +=
-        `<rect x="56" y="616" width="1088" height="84" rx="10" fill="#161617"/>` +
-        playArt(best, 104, 658, 34) +
-        d.text('best-label', 156, 645, 'BEST PLAY', { size: 20, weight: 600, fill: GOLD }).svg +
-        d.text('best', 156, 682, text, { size: 34, width: 740, floor: 22 }).svg +
-        d.text('best-units', 1120, 672, columnUnits(best.units), { size: 42, width: 190, floor: 26, anchor: 'end', fill: RESULT_COLORS.win }).svg;
-      said.push(`Best play: ${text}, ${shortUnits(best.units)}.`);
-      bottomEdge = 700;
-    }
+    if (best && label) said.push(`Best play: ${bestText}, ${shortUnits(best.units)}.`);
   } else {
     // Two columns when one would make the picture too tall to read on a phone.
     const columns = ordered.length > 5 ? 2 : 1,
