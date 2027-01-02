@@ -54,6 +54,8 @@ interface Runtime {
   leagues: readonly string[];
   providerOffers: Pick<ProviderOfferRepository, 'upsertBatch'>;
   budget?: SgoUsageBudget | undefined;
+  /** False until the collector's own budget check passes, and after one that did not. */
+  mayAsk?: (() => boolean) | undefined;
   bookTimes: BookTimeMemory;
   dbWritePolicy: ProviderIngestionDbWritePolicy;
   /** True while the league's own round is running. */
@@ -125,6 +127,8 @@ export class OpenPickChecks {
         const own = games.filter((game) => catalogSportId(game.sportId) === catalogSportId(league));
         // A running round reads the same prices, and two writers of one league must not overlap.
         if (own.length === 0 || this.runtime.isBusy(league)) continue;
+        // The full rounds are paused, for example because the database size could not be read.
+        if (this.runtime.mayAsk && !this.runtime.mayAsk()) return;
         if (this.runtime.budget && !this.runtime.budget.hasSpare(BUDGET_SHARE)) {
           this.runtime.logger?.warn?.('[open-picks] skipped: the rest of the SGO budget is kept for the full rounds');
           return;
