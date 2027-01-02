@@ -207,6 +207,9 @@ test('getMarketTypesForSport appends canonical period markets by sport', () => {
   );
 
   assert.ok(getMarketTypesForSport(catalog, 'MLB').includes('f5_total_ou'));
+  for (const market of ['1h_moneyline', '1h_spread', '1h_total_ou', '2h_spread', '1q_total_ou', '4q_spread'] as const) {
+    assert.ok(getMarketTypesForSport(catalog, 'NFL').includes(market), `NFL ${market}`);
+  }
 });
 
 test('mapOfferToFormMarketType preserves canonical period market ids', () => {
