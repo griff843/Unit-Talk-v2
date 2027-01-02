@@ -21,6 +21,7 @@ import {
   getReferenceDataAvailability,
   searchBrowse,
   describeSubmitFailure,
+  submitFailureTitle,
   submitPick,
 } from '@/lib/api-client';
 import type { CapperDefinition, CatalogData, SportDefinition, SportsbookDefinition } from '@/lib/catalog';
@@ -2790,7 +2791,7 @@ export function BetForm({
       });
     } catch (err) {
       toast({
-        title: 'Submission failed',
+        title: submitFailureTitle(err),
         description: describeSubmitFailure(err, {}),
         variant: 'destructive',
       });
@@ -2840,7 +2841,7 @@ export function BetForm({
         setTimeout(() => document.querySelector('[data-testid="manual-player-candidates"]')?.scrollIntoView({ block: 'center' }));
       } else {
         toast({
-          title: 'Submission failed',
+          title: submitFailureTitle(err),
           description: describeSubmitFailure(err, { player: values.playerName, team: values.team }),
           variant: 'destructive',
         });

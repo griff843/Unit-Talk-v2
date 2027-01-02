@@ -191,4 +191,21 @@ test('a first half spread with no listed price is typed in, and is not sent as t
   await submit(page);
   await expect.poll(() => submitted.length).toBe(1);
   expect(submitted[0]).toMatchObject({ market: '1h_spread', selection: 'Fixture Home +3', line: 3, odds: -115, metadata: { marketType: '1h_spread', submissionMode: 'manual' } });
+  await expect(page.getByText('1st Half Spread').first()).toBeVisible();
+  await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toHaveCount(0);
+  await expect(page.getByText('Submission failed')).toHaveCount(0);
+});
+
+test('a lost answer is called not confirmed, and the same slip can be sent again', async ({ page }) => {
+  const submitted = await openSpread(page);
+  let lost = true;
+  await page.route('**/api/submissions', (route) => (lost ? route.abort('connectionreset') : route.fallback()));
+  await price(page, 'Fixture Away').click();
+  await submit(page);
+  await expect(page.getByText('Not confirmed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Submission failed')).toHaveCount(0);
+  lost = false;
+  await page.locator('[data-testid="smart-form-submit-button"]:visible').click();
+  await expect.poll(() => submitted.length).toBe(1);
+  await expect(page.locator('[data-testid="smart-form-submit-button"]:visible')).toHaveCount(0);
 });

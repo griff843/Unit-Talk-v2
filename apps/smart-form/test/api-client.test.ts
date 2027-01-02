@@ -10,8 +10,11 @@ import {
   getReferenceDataAvailability,
   searchBrowse,
   resolveSubmitAuthorization,
+  describeSubmitFailure,
+  submitFailureTitle,
   submitPick,
   SubmitPickError,
+  SubmitUnconfirmedError,
 } from '../lib/api-client.ts';
 import {
   buildManualEnteredParticipants,
@@ -382,7 +385,7 @@ test('WORK-2026110802: a refused submission keeps its message and carries the co
   for (const [status, error, code, details] of [
     [409, { code: 'SMART_FORM_MANUAL_PLAYER_CONFIRMATION_REQUIRED', message: 'confirm', details: { candidates } }, 'SMART_FORM_MANUAL_PLAYER_CONFIRMATION_REQUIRED', { candidates }],
     [422, { code: 'SMART_FORM_RELATIONSHIP_INVALID', message: 'refused' }, 'SMART_FORM_RELATIONSHIP_INVALID', undefined],
-    [500, {}, null, undefined],
+    [429, {}, null, undefined],
   ] as const) {
     const restoreFetch = installFetchMock(async () =>
       new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'Content-Type': 'application/json' } }),
@@ -405,6 +408,29 @@ test('WORK-2026110802: a refused submission keeps its message and carries the co
       restoreFetch();
     }
   }
+});
+
+test('an answer that never arrives is "not confirmed", because the pick may already be saved', async () => {
+  const slip = { source: 'smart-form' as const, market: '1h_spread', selection: 'Fixture Home -5.5' };
+  for (const answer of [
+    async () => { throw new TypeError('Load failed'); },
+    async () => new Response('<html>Bad gateway</html>', { status: 502 }),
+    async () => new Response('{"ok":tr', { status: 201 }),
+    async () => new Response(JSON.stringify({ error: { message: 'Internal error' } }), { status: 500 }),
+  ]) {
+    let sent = 0;
+    const restoreFetch = installFetchMock(async () => { sent += 1; return answer(); });
+    try {
+      const thrown = await submitPick(slip).then(() => null, (error: unknown) => error);
+      assert.ok(thrown instanceof SubmitUnconfirmedError);
+      assert.equal(submitFailureTitle(thrown), 'Not confirmed');
+      assert.match(describeSubmitFailure(thrown), /may already be in.*can't be saved twice/);
+      assert.equal(sent, 1, 'the form never sends it again by itself');
+    } finally {
+      restoreFetch();
+    }
+  }
+  assert.equal(submitFailureTitle(new SubmitPickError('refused', 422, null, undefined)), 'Submission failed');
 });
 
 // UTV2-1786 — regression coverage for the five review findings on PR #1469.

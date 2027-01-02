@@ -342,6 +342,26 @@ export class SubmitPickError extends Error {
 }
 
 /**
+ * The answer never arrived or can't be trusted: the connection dropped, or the server failed
+ * partway. The pick may already be saved and posted, so the form must not call it a failure.
+ * Sending the same slip again is safe: the API finds the saved pick and answers "Already in".
+ */
+export class SubmitUnconfirmedError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super(
+      'We didn\'t get an answer, so this may already be in. Submit again without changing anything: ' +
+        'it can\'t be saved twice, and the form will say "Already in" if it was.',
+      options,
+    );
+    this.name = 'SubmitUnconfirmedError';
+  }
+}
+
+export function submitFailureTitle(error: unknown): string {
+  return error instanceof SubmitUnconfirmedError ? 'Not confirmed' : 'Submission failed';
+}
+
+/**
  * The toast text for a refused submission. The API names players and teams by id, which
  * means nothing to a capper; the one case a roster refresh produces (a player who moved
  * since the slip was built) is said in words with the names on the slip. Every other
@@ -386,12 +406,16 @@ export async function submitPick(payload: SubmitPickPayload): Promise<SubmitPick
   } catch {
     // Ignore session errors — request proceeds without auth header (API may 401)
   }
-  const res = await fetch(`${API}/api/submissions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const json = await res.json();
+  const body = JSON.stringify(payload);
+  let res: Response;
+  let json;
+  try {
+    res = await fetch(`${API}/api/submissions`, { method: 'POST', headers, body });
+    json = await res.json();
+  } catch (cause) {
+    throw new SubmitUnconfirmedError({ cause });
+  }
+  if (res.status >= 500) throw new SubmitUnconfirmedError({ cause: json?.error });
   if (!res.ok) {
     const error = json?.error;
     throw new SubmitPickError(
