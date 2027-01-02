@@ -1,5 +1,6 @@
 import { HISTORY_STATE_KEY, type OddsHistorySchedule } from './odds-history-schedule.js';
 import type { BookTimeMemory } from './book-time-memory.js';
+import type { FinishedGameMemory } from './finished-game-memory.js';
 import { SgoBudgetError, type SgoUsageBudget } from './sgo-usage-budget.js';
 import type { IngestorRepositoryBundle } from '@unit-talk/db';
 import {
@@ -158,6 +159,8 @@ export interface IngestLeagueOptions {
   historySchedule?: OddsHistorySchedule;
   /** Keeps a book's older price from replacing a newer one. Shared across polls by the runner. */
   bookTimes?: BookTimeMemory;
+  /** Skips finished games that have not changed. Shared across polls by the runner. */
+  finishedGames?: FinishedGameMemory;
   /** Overrides the reviewed team id list. For tests. */
   teamIds?: SgoTeamIds;
 }
@@ -946,6 +949,7 @@ export async function ingestLeague(
           alreadyStoredTeamIds: [],
           errors: 0,
           gamesAlreadyStored: 0,
+          gamesUnchanged: 0,
           newResults: 0,
           phaseTimings: {
             resultsEventLookup: 0,
@@ -965,6 +969,7 @@ export async function ingestLeague(
             options.logger,
             {
               signal: options.signal,
+              finishedGames: options.finishedGames,
               resolveEntities: async (event, playedIds) => {
                 const summary = await resolveSgoEntities([event], repositories, {
                   ...(options.logger ? { logger: options.logger } : {}),
@@ -1051,6 +1056,7 @@ export async function ingestLeague(
         skippedResultsCount: resolvedResults.skippedResults,
         resultsErrorsCount: resolvedResults.errors,
         resultsGamesAlreadyStored: resolvedResults.gamesAlreadyStored,
+        resultsGamesUnchanged: resolvedResults.gamesUnchanged,
         newResultsCount: resolvedResults.newResults,
         ...(fetchGaps.length > 0 ? { fetchGaps } : {}),
         phaseTimings,
