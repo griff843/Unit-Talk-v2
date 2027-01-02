@@ -203,8 +203,10 @@ async function drawInTime(
   ticket: ResultTicket,
   repositories: ResultTicketRepositories,
 ): Promise<TicketPicture | null> {
-  const draw = resultTicketTestHooks.draw;
-  if (!draw) return null;
+  const draw: DrawTicket =
+    resultTicketTestHooks.draw ??
+    // Loaded here, so an API with tickets off never loads the card code.
+    (async (...input) => (await import('./result-ticket-card.js')).drawResultTicket(...input));
   return (
     (await inTime(
       () => draw(ticket, repositories),

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { humanCapperDeliveryAuthorizationVersion } from '@unit-talk/contracts';
+import { DECEMBER_16, queuedSample } from '@unit-talk/presentation-cards';
 import { createInMemoryRepositoryBundle } from './persistence.js';
 import { postSettlementRecapIfPossible } from './grading-service.js';
 import {
@@ -250,4 +251,24 @@ test('a picture that fails or takes too long becomes a line, and the pick keeps 
   } finally {
     delete resultTicketTestHooks.limits;
   }
+});
+
+test('with the real drawing, the grading call posts a picture that says what happened', async () => {
+  const sample = queuedSample(DECEMBER_16[0]!) as Record<string, unknown> & { metadata: Record<string, unknown> };
+  const w = await world({ metadata: sample.metadata });
+  Object.assign(w.pick, sample, { metadata: w.pick.metadata, stake_units: 2, capper_id: 'sample' });
+  Object.assign(w.repositories, {
+    cappers: { findById: async (id: string) => ({ id, display_name: 'Sample Capper' }) },
+    participants: {
+      findById: async (id: string) =>
+        id.startsWith('team:') ? { id, participant_type: 'team', sport: 'NBA', external_id: id.slice(5) } : null,
+    },
+  });
+  await w.settle({ id: 's1' }, { id: 's2', result: 'loss', corrects_id: 's1' });
+  assert.deepEqual(w.sent.map(({ method, file }) => [method, file]), [['POST', true], ['POST', true]]);
+  const says = w.sent.map((s) => (s.payload['attachments'] as { description: string }[])[0]!.description);
+  assert.match(says[0]!, /won/iu);
+  assert.doesNotMatch(says[0]!, /correct/iu);
+  assert.match(says[1]!, /correct/iu);
+  assert.match(says[1]!, /lost/iu);
 });
