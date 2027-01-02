@@ -14,7 +14,7 @@ import {
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.2.0';
+export const RECAP_CARD_VERSION = '1.3.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -299,7 +299,6 @@ function onlyPickCard(
     {
       title: title(head.period),
       date: head.date,
-      won: row.result === 'win',
       result: row.result.toUpperCase(),
       units: shortUnits(row.units),
       color: RESULT_COLORS[row.result],

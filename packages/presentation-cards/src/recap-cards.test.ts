@@ -191,14 +191,23 @@ test('a single pick fills the card in the pick card look, for every bet and resu
   assert.ok(drawn > 60, String(drawn));
 });
 
-test('a single win has its player large behind it, and a single loss only small', async () => {
+test('a single pick has its player large on the right, whatever the result', async () => {
   const photo = await fixturePhoto();
-  const draw = async (result: RecapCardResult) => {
-    const only = { ...(await row('prop-photo', result)), photo };
-    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === 'photo')!;
+  const draw = async (id: string, result: RecapCardResult, box: string) => {
+    const only = { ...(await row(id, result)), ...(box === 'photo' ? { photo } : {}) };
+    return recapCapperCard('griff843', [only], daily, { rightsPolicy: 'owner-accepted' })!.boxes.find((b) => b.id === box);
   };
-  assert.equal((await draw({ result: 'win', units: 1, stakeUnits: 1 })).width, 600);
-  assert.equal((await draw({ result: 'loss', units: -1, stakeUnits: 1 })).width, 280);
+  const win = { result: 'win', units: 1, stakeUnits: 1 } as const;
+  for (const result of [
+    { result: 'loss', units: -1, stakeUnits: 1 },
+    { result: 'push', units: 0, stakeUnits: 1 },
+  ] as const)
+    for (const [id, box] of [['prop-photo', 'photo'], ['mavericks-ml', 'hero']] as const) {
+      const large = await draw(id, win, box);
+      assert.ok(large, id);
+      assert.deepEqual(await draw(id, result, box), large, `${id} ${result.result}`);
+    }
+  assert.equal((await draw('prop-photo', win, 'photo'))!.width, 600);
 });
 
 test('a single pick is the pick card: the same pick, photo and matchup in the same places', async () => {

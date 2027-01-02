@@ -376,7 +376,7 @@ test('the card says the day, date and start of the game in Eastern time, and not
       plain.svg,
     );
   const recap = officialPickCard({ ...moneyline, startsAt: LONGEST_START }, context, null, {
-    title: 'DAILY RECAP', date: 'Dec 30', won: true, result: 'WIN', units: '+1', color: '#22C55E',
+    title: 'DAILY RECAP', date: 'Dec 30', result: 'WIN', units: '+1', color: '#22C55E',
   })!;
   assert.ok(!recap.boxes.some((box) => box.id === 'starts'), 'a recap is about games that are over');
 });
