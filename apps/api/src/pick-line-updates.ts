@@ -105,6 +105,9 @@ export async function runPickLineUpdates(
         next.prices.set(pick.id, newest && newest > (earlier.at(-1)?.at ?? '') ? [...earlier, reading] : earlier);
         // Compared with each of them, newest first: a number that left and came back would hide the move otherwise.
         const older = earlier.filter((seen) => seen.at < newest).reverse();
+        // The same price read twice is still one reading, and so are two a few seconds apart.
+        const confirmed = (first: { at: string }) => !options.memory
+          || (newest > first.at && Date.parse(newest) - Date.parse(first.at) >= (options.confirmAfterMs ?? 0));
         const limit = readGoodDownTo(feed.position, pick.metadata);
         const goodDownTo = limit ? evaluateGoodDownTo(feed.position, limit, offers, now) : undefined;
         const playable = evaluatePickPlayable(feed.position, offers, now, market);
@@ -141,7 +144,7 @@ export async function runPickLineUpdates(
           if (said) {
             const seen = pending ?? { at: newest, ...found };
             // The move must still be there at a later price, like every other line update.
-            if (!(newest > seen.at && Date.parse(newest) - Date.parse(seen.at) >= (options.confirmAfterMs ?? 0))) {
+            if (!confirmed(seen)) {
               next.steam.set(steamKey, seen);
               continue;
             }
@@ -157,7 +160,7 @@ export async function runPickLineUpdates(
           const key = `${pick.id}:line:moved-${move.direction}`;
           const waiting = options.memory?.waiting.get(key) ?? { at: newest, together: false };
           next.waiting.set(key, waiting);
-          if (options.memory && !(newest > waiting.at && Date.parse(newest) - Date.parse(waiting.at) >= (options.confirmAfterMs ?? 0))) continue;
+          if (!confirmed(waiting)) continue;
           if (await pickNotices.recordUpdate({
             key, kind: 'line', pickId: pick.id, ...pickMoveText(pick.selection, move), expiresAt, details: { alert: 'moved', ...numbers, move },
           })) result.saved += 1;
@@ -170,8 +173,7 @@ export async function runPickLineUpdates(
             booksMovedTogether(feed.position, seen.quotes, quotes, state === 'turned' ? 'turned' : 'late', market)),
         };
         next.waiting.set(key, waiting);
-        // The same price read twice is still one reading.
-        if (options.memory && !(newest > waiting.at && Date.parse(newest) - Date.parse(waiting.at) >= (options.confirmAfterMs ?? 0))) continue;
+        if (!confirmed(waiting)) continue;
         const said = state === 'past-limit' ? pastGoodDownToText(pick.selection, goodDownTo as Parameters<typeof pastGoodDownToText>[1], showQuote(feed.position, feed.position))
           : pickPlayableText(pick.selection, playable as Parameters<typeof pickPlayableText>[1], waiting.together);
         const saved = await pickNotices.recordUpdate({

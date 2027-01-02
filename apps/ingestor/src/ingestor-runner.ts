@@ -273,12 +273,14 @@ export async function runIngestorCycles(
       ),
     ]),
   );
+  let budgetCheckPassed = !options.sgoBudget;
   const openPickChecks = options.openPickChecks && options.apiKey
     ? new OpenPickChecks(options.openPickChecks, {
         apiKey: options.apiKey,
         leagues: options.leagues,
         providerOffers: options.repositories.providerOffers,
         budget: options.sgoBudget,
+        mayAsk: () => budgetCheckPassed,
         bookTimes,
         dbWritePolicy: options.providerDbWritePolicy ?? DEFAULT_DB_WRITE_POLICY,
         isBusy: (league) => leagueInFlight.has(league),
@@ -346,6 +348,7 @@ export async function runIngestorCycles(
       options.sgoBudget.startCycle();
       const check = await checkSgoBudget(options.sgoBudget, options);
       sgoUsage = check.usage;
+      budgetCheckPassed = check.gate.action === 'run';
       if (check.gate.action !== 'run') {
         options.logger?.warn?.(
           `[ingestor] cycle=${cycle} SKIPPED sgo-budget=${check.gate.action}: ${check.gate.reason}`,

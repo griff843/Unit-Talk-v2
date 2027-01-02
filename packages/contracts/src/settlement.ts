@@ -150,3 +150,12 @@ export function validateOperatorGradingContext(
 
   return errors;
 }
+
+/**
+ * The sports whose official picks settle without a person. An official pick in any other sport
+ * is posted, and stays open until a person enters its result.
+ *
+ * A sport is added once its Track Only picks have settled correctly from real finals in
+ * production. Track Only picks settle by themselves in every sport, which is how that is shown.
+ */
+export const SELF_SETTLING_SPORTS: readonly string[] = ['NBA', 'NFL', 'NHL', 'NCAAF'];

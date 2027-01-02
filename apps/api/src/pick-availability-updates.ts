@@ -61,7 +61,9 @@ export async function runPickAvailabilityUpdates(
         result.checked += 1;
         const expiresAt = new Date(Math.min(now.getTime() + EXPIRES_AFTER_MS, startsAt)).toISOString();
         const save = async (key: string, message: { title: string; text: string }) => {
-          if (await pickNotices.recordUpdate({ key: `${pick.id}:availability:${key}`, kind: 'availability', pickId: pick.id, ...message, expiresAt, details: { pickId: pick.id, eventId: feed.providerEventId, startsAt: feed.startsAt } })) {
+          if (await pickNotices.recordUpdate({ key: `${pick.id}:availability:${key}`, kind: 'availability', pickId: pick.id, title: message.title,
+            // In a channel shared by every pick, two picks on one player must not look alike.
+            text: `Pick: ${pick.selection}\n${message.text}`, expiresAt, details: { pickId: pick.id, eventId: feed.providerEventId, startsAt: feed.startsAt } })) {
             result.saved += 1;
           }
         };

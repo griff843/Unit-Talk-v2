@@ -180,3 +180,15 @@ test('the ruler steps the odds, and scrolling past it never changes them', async
   await page.mouse.up();
   await expect(odds).toHaveValue('');
 });
+
+test('a first half spread with no listed price is typed in, and is not sent as the full game', async ({ page }) => {
+  const submitted = await openSpread(page);
+  await page.getByRole('button', { name: '1H - 1st Half Spread', exact: true }).click();
+  await page.getByRole('button', { name: /^Fixture Home/ }).click();
+  await page.getByLabel('1H - 1st Half Spread', { exact: true }).pressSequentially('+3');
+  await openTicket(page);
+  await page.getByLabel('Odds', { exact: true }).fill('-115');
+  await submit(page);
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]).toMatchObject({ market: '1h_spread', selection: 'Fixture Home +3', line: 3, odds: -115, metadata: { marketType: '1h_spread', submissionMode: 'manual' } });
+});

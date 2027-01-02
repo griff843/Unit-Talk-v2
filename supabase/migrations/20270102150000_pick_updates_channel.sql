@@ -1,4 +1,4 @@
--- Updates on a pick (line, hedge, player) go to one channel for alerts, not to the pick's own post.
+-- Updates on an official pick (line, hedge, player) go to one channel for alerts, not to the pick's own post.
 -- Results and corrections stay where the pick was posted.
 --
 -- The channel is a setting: pick_notice_settings.updates_channel_id. It starts as alerts-feed.
@@ -35,7 +35,7 @@ AS $$
     SELECT 1 FROM public.events e
     WHERE e.external_id = p_body #>> '{details,eventId}'
       -- A start that can't be read as a time must not stop every other update.
-      AND CASE WHEN e.metadata ->> 'starts_at' ~ '^\d{4}-(0\d|1[0-2])-[0-3]\dT[0-2]\d:[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$'
+      AND CASE WHEN e.metadata ->> 'starts_at' ~ '^\d{4}-\d{2}-\d{2}T' AND pg_input_is_valid(e.metadata ->> 'starts_at', 'timestamptz')
                THEN (e.metadata ->> 'starts_at')::timestamptz <= now() ELSE false END);
 $$;
 
@@ -58,16 +58,46 @@ AS $$
             LEFT JOIN public.delivery_kill_switch k ON k.target = c
             WHERE k.killed IS DISTINCT FROM false))))));
 $$;
-REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) FROM PUBLIC;
+
+-- May every member who reads the alerts channel see this pick? Only when its latest sent post, the
+-- one the route reads, went to official-picks and nothing marks it private. A staff-only test is also
+-- queued as official-picks, so the marks decide. Same rule as isMemberVisibleDeliveryAudience: an old
+-- pick without marks is for members; an unknown, malformed or disagreeing mark is not.
+CREATE FUNCTION public.pick_notice_for_members(p_pick_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public
+AS $$
+  SELECT coalesce((
+      SELECT o.target = 'discord:official-picks' FROM public.distribution_outbox o
+      WHERE o.pick_id = p_pick_id AND o.status = 'sent' AND o.target LIKE 'discord:%'
+        AND coalesce(o.idempotency_key, '') NOT LIKE 'recap:%'
+      ORDER BY o.created_at DESC, o.id DESC LIMIT 1), false)
+    AND NOT EXISTS (
+      SELECT 1 FROM (
+        SELECT k.metadata, b.name FROM public.picks k
+        CROSS JOIN (VALUES ('deliveryAuthorization'), ('deliveryDestination')) b(name)
+        WHERE k.id = p_pick_id
+        UNION ALL
+        SELECT o.payload, 'deliveryDestination' FROM public.distribution_outbox o WHERE o.pick_id = p_pick_id
+      ) pin(doc, block)
+      WHERE NOT CASE
+        WHEN doc IS NULL OR jsonb_typeof(doc) = 'null' THEN true
+        WHEN jsonb_typeof(doc) <> 'object' THEN false
+        WHEN NOT doc ? block THEN true
+        WHEN jsonb_typeof(doc -> block) <> 'object' THEN false
+        WHEN NOT (doc -> block) ? 'audience' THEN true
+        ELSE doc -> block -> 'audience' = '"members"'::jsonb END);
+$$;
+REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text), public.pick_notice_for_members(uuid) FROM PUBLIC;
 DO $$
 DECLARE
   v_role text;
 BEGIN
   FOR v_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
-    EXECUTE format('REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) FROM %I', v_role);
+    EXECUTE format('REVOKE ALL ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text), public.pick_notice_for_members(uuid) FROM %I', v_role);
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-    GRANT EXECUTE ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text) TO service_role;
+    GRANT EXECUTE ON FUNCTION public.pick_notice_game_started(jsonb), public.pick_notice_outranked(uuid, text), public.pick_notice_for_members(uuid) TO service_role;
   END IF;
 END;
 $$;
@@ -86,9 +116,7 @@ BEGIN
   IF NOT FOUND THEN RETURN false; END IF;
   IF p_kind IN ('line', 'availability') THEN
     IF public.pick_notice_outranked(p_pick_id, p_key) THEN RETURN false; END IF;
-    -- The route names more than one switch for every place members read. Only a canary test pick
-    -- has one, and its updates stay beside it.
-    IF cardinality(v_route.controls) > 1 THEN
+    IF public.pick_notice_for_members(p_pick_id) THEN
       SELECT s.updates_channel_id INTO STRICT v_channel FROM public.pick_notice_settings s;
     END IF;
   END IF;

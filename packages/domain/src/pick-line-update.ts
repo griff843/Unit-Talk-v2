@@ -69,6 +69,8 @@ export interface PickMarket {
 
 /** Games where one of the two teams wins, or a tie returns both bets. A soccer draw loses both. */
 export const TWO_WAY_SPORTS: ReadonlySet<string> = new Set(['NBA', 'NCAAB', 'NFL', 'NCAAF', 'NHL', 'MLB']);
+/** Of those, the ones where a game can end tied, overtime included. */
+export const TIE_SPORTS: ReadonlySet<string> = new Set(['NFL']);
 
 /** How far this player usually finishes from this line, or null when that has not been measured. */
 export function playerResultSpread(market: PickMarket | undefined, line: number): number | null {

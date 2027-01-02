@@ -134,7 +134,7 @@ async function add(
         evidenceRef: 'https://example.test/score',
         settledBy: 'operator',
         settledAt: at,
-        payload: { clvPercent: 3.3 },
+        payload: { clvPercent: 76.5 },
       })
     : null;
   return { pick, settlement, at };
@@ -268,7 +268,8 @@ test('the public address needs no key and returns nothing private', async () => 
     assert.equal((await fetch(address)).status, 200);
     assert.equal(reads, readsForOne, 'a copy under a minute old is reused');
     const body = await response.text();
-    for (const secret of [pick.id, channelId, guildId, 'internal-1', 'PRIVATE', 'clv', '3.3'])
+    // The CLV number can't be part of a time, which has real seconds and milliseconds here.
+    for (const secret of [pick.id, channelId, guildId, 'internal-1', 'PRIVATE', 'clv', '76.5'])
       assert.ok(!body.includes(secret), secret);
     repositories.receipts.findLatestByOutboxIds = async () => {
       reads += 1;

@@ -166,6 +166,19 @@ test('with prices every minute, the second price must be at least as much newer 
   assert.deepEqual(saved, [0, 0, 1]);
 });
 
+test('a plain line move waits just as long for its second reading when prices are checked often', async () => {
+  const g = await game();
+  const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
+  const memory = newPickLineMemory();
+  const saved: number[] = [];
+  for (const minute of ['50', '51', '52']) {
+    await g.offers('points-all-game-ou', 223.5, 120, -150, null, `2026-12-17T22:${minute}:00.000Z`);
+    saved.push((await runPickLineUpdates(g.repositories, { now: NOW, memory, confirmAfterMs: 90_000 })).saved);
+  }
+  assert.deepEqual(saved, [0, 0, 1]);
+  assert.deepEqual([...g.saved.keys()], [`${id}:line:moved-harder`]);
+});
+
 test('no reason is given when the readings are too far apart to show books moving together', async () => {
   const g = await game();
   const id = g.pick(null, { market: 'game_total_ou', selection: 'O 220.5', line: 220.5 });
