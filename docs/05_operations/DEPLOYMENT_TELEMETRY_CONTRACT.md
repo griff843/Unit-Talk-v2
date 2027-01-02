@@ -22,7 +22,7 @@ Three deliverables, ordered by priority:
 
 ### 3.1 Metrics endpoint
 
-Add `GET /metrics` to `apps/api` that returns a JSON object (not Prometheus text format — keep it simple at T3). The endpoint is unauthenticated and responds on the existing API port.
+Add `GET /metrics` to `apps/api` that returns a JSON object (not Prometheus text format — keep it simple at T3). It needs an operator key and responds on the existing API port. The `path` label is the route's fixed name (`/api/picks/:id/trace`), or `other`.
 
 ### 3.2 Required metrics
 
@@ -135,7 +135,7 @@ Staging environment does not change any runtime behavior — it's just a config 
 - `pnpm type-check` passes
 - `pnpm test` passes
 - New tests: MetricsCollector increment/gauge/histogram/snapshot
-- Manual: `curl localhost:4200/metrics` returns JSON metrics snapshot
+- Manual: `curl -H "Authorization: Bearer <operator key>" localhost:4200/metrics` returns JSON metrics snapshot
 
 ## 8. Rollback
 

@@ -405,6 +405,11 @@ server.listen(port, () => {
   );
 });
 
+// A failed background task is reported and the API keeps serving.
+process.on('unhandledRejection', (error) => {
+  runtime.logger.error('unhandled rejection', error);
+});
+
 process.once('SIGINT', () => {
   shutdown('SIGINT');
 });

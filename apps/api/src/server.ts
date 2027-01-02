@@ -100,6 +100,8 @@ import {
   handleModelHealthAlerts,
   handleModelHealthDecision,
 } from './routes/model-health.js';
+import { routeLabel } from './routes/route-label.js';
+import { canReadStaffRoute, isStaffRead } from './routes/staff-reads.js';
 import {
   readRuntimeVersionInfo,
   type RuntimeVersionInfo,
@@ -337,90 +339,127 @@ export function createApiRuntimeDependencies(
 export function createApiServer(options: ApiServerOptions = {}) {
   const runtime = options.runtime ?? createApiRuntimeDependencies(options);
 
-  return http.createServer(async (request, response) => {
-    const method = request.method ?? 'GET';
-    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    const correlationId = getOrCreateCorrelationId(request.headers);
-    const requestLogger = runtime.logger.child(
-      createRequestLogFields({
-        correlationId,
-        method,
-        path: url.pathname,
-        ...(request.socket.remoteAddress
-          ? { remoteAddress: request.socket.remoteAddress }
-          : {}),
-      }),
-    );
-    const startedAt = runtime.now();
+  return http.createServer((request, response) => {
+    // Every request gets a response, also when the error handling itself fails.
+    serveRequest(request, response, runtime).catch((error: unknown) => {
+      try {
+        runtime.logger.error('request handling failed', error);
+        if (response.headersSent) {
+          response.destroy();
+        } else {
+          const failure = toApiFailure(error);
+          writeJson(response, failure.status, failure.body);
+        }
+      } catch {
+        response.destroy();
+      }
+    });
+  });
+}
 
-    response.setHeader('X-Correlation-Id', correlationId);
+/** The parsed request target, or null when it is not a valid URL. */
+function parseRequestUrl(request: IncomingMessage): URL | null {
+  try {
+    return new URL(request.url ?? '/', 'http://127.0.0.1');
+  } catch {
+    return null;
+  }
+}
 
-    runtime.metricsCollector.increment('api_requests_total', {
+async function serveRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  runtime: ApiRuntimeDependencies,
+): Promise<void> {
+  const method = request.method ?? 'GET';
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return writeJson(response, 400, {
+      ok: false,
+      error: { code: 'BAD_REQUEST', message: 'Invalid request URL' },
+    });
+  }
+  const route = routeLabel(url.pathname);
+  const correlationId = getOrCreateCorrelationId(request.headers);
+  const requestLogger = runtime.logger.child(
+    createRequestLogFields({
+      correlationId,
       method,
       path: url.pathname,
-    });
+      ...(request.socket.remoteAddress
+        ? { remoteAddress: request.socket.remoteAddress }
+        : {}),
+    }),
+  );
+  const startedAt = runtime.now();
 
-    try {
-      await routeRequest(
-        request,
-        response,
-        runtime,
-        requestLogger,
-        correlationId,
-      );
-      const durationMs = Math.max(runtime.now() - startedAt, 0);
-      runtime.metricsCollector.histogram(
-        'api_request_duration_ms',
-        durationMs,
-        { method, path: url.pathname },
-      );
-      if (response.statusCode >= 400) {
-        runtime.metricsCollector.increment('api_errors_total', {
-          method,
-          path: url.pathname,
-          status: String(response.statusCode),
-        });
-      }
-      requestLogger.info('request completed', {
-        statusCode: response.statusCode,
-        durationMs,
-      });
-    } catch (error) {
-      const failure = toApiFailure(error);
-      const durationMs = Math.max(runtime.now() - startedAt, 0);
-      runtime.metricsCollector.histogram(
-        'api_request_duration_ms',
-        durationMs,
-        { method, path: url.pathname },
-      );
+  response.setHeader('X-Correlation-Id', correlationId);
+
+  runtime.metricsCollector.increment('api_requests_total', {
+    method,
+    path: route,
+  });
+
+  try {
+    await routeRequest(
+      request,
+      response,
+      runtime,
+      requestLogger,
+      correlationId,
+    );
+    const durationMs = Math.max(runtime.now() - startedAt, 0);
+    runtime.metricsCollector.histogram(
+      'api_request_duration_ms',
+      durationMs,
+      { method, path: route },
+    );
+    if (response.statusCode >= 400) {
       runtime.metricsCollector.increment('api_errors_total', {
         method,
-        path: url.pathname,
-        status: String(failure.status),
-      });
-      if (failure.status >= 500) {
-        await runtime.errorTracker.captureException({
-          operation: `${method} ${url.pathname}`,
-          error,
-          severity: 'critical',
-          correlationId,
-          fields: {
-            statusCode: failure.status,
-            durationMs,
-          },
-        });
-      }
-
-      if (!response.headersSent) {
-        writeJson(response, failure.status, failure.body);
-      }
-
-      requestLogger.error('request failed', error, {
-        statusCode: failure.status,
-        durationMs,
+        path: route,
+        status: String(response.statusCode),
       });
     }
-  });
+    requestLogger.info('request completed', {
+      statusCode: response.statusCode,
+      durationMs,
+    });
+  } catch (error) {
+    const failure = toApiFailure(error);
+    const durationMs = Math.max(runtime.now() - startedAt, 0);
+    runtime.metricsCollector.histogram(
+      'api_request_duration_ms',
+      durationMs,
+      { method, path: route },
+    );
+    runtime.metricsCollector.increment('api_errors_total', {
+      method,
+      path: route,
+      status: String(failure.status),
+    });
+    if (failure.status >= 500) {
+      await runtime.errorTracker.captureException({
+        operation: `${method} ${url.pathname}`,
+        error,
+        severity: 'critical',
+        correlationId,
+        fields: {
+          statusCode: failure.status,
+          durationMs,
+        },
+      });
+    }
+
+    if (!response.headersSent) {
+      writeJson(response, failure.status, failure.body);
+    }
+
+    requestLogger.error('request failed', error, {
+      statusCode: failure.status,
+      durationMs,
+    });
+  }
 }
 
 export async function routeRequest(
@@ -443,6 +482,23 @@ export async function routeRequest(
 
   if (method === 'GET' && url.pathname === '/health') {
     return handleHealth(response, runtime);
+  }
+
+  if (isStaffRead(method, url.pathname)) {
+    const auth = await authenticateRequest(request, runtime.authConfig);
+    if (!auth || !canReadStaffRoute(auth, url.pathname)) {
+      requestLogger.warn(auth ? 'api auth forbidden' : 'api auth denied', {
+        authOutcome: auth ? 'role_denied' : 'missing_or_invalid',
+        route: url.pathname,
+        requestId,
+      });
+      return writeJson(response, auth ? 403 : 401, {
+        ok: false,
+        error: auth
+          ? { code: 'FORBIDDEN', message: `Role '${auth.role}' is not authorized for ${url.pathname}` }
+          : { code: 'UNAUTHORIZED', message: 'Missing or invalid Authorization header. Use: Authorization: Bearer <api-key>' },
+      });
+    }
   }
 
   if (method === 'GET' && url.pathname === '/metrics') {
