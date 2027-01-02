@@ -349,7 +349,7 @@ export class SubmitPickError extends Error {
 export class SubmitUnconfirmedError extends Error {
   constructor(options?: { cause?: unknown }) {
     super(
-      'We didn\'t get an answer, so this may already be in. Submit again without changing anything: ' +
+      'We didn\'t get an answer, so this may already be in. Wait a few seconds, then submit again without changing anything: ' +
         'it can\'t be saved twice, and the form will say "Already in" if it was.',
       options,
     );
