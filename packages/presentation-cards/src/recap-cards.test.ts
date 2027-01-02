@@ -184,6 +184,14 @@ test('the weekly climb and the monthly poster hold 1 to 12 cappers with 50 picks
       checkBoxes(card, `${name} ${count}`);
       assert.ok(card.altText.includes(`: ${totals.record}`), `${name} ${count}`);
       assert.match(card.altText, /3 picks void, not counted\. 1 result corrected\./u);
+      if (name === 'poster') {
+        assert.ok(!card.svg.includes('cappers<'), 'no capper count');
+        // Every units figure has its triangle: the total, and with several cappers each row.
+        const nets = [totals, ...(count > 1 ? cappers.map((capper) => recapTotals(capper.results)) : [])];
+        const pointing = (way: string): number => card.svg.split(`class="${way}"`).length - 1;
+        assert.equal(pointing('up'), nets.filter((net) => net.netUnits > 0).length, `poster ${count}`);
+        assert.equal(pointing('down'), nets.filter((net) => net.netUnits < 0).length, `poster ${count}`);
+      }
       if (count > 1)
         for (const capper of cappers)
           assert.ok(card.svg.includes(`>${capper.name}<`), `${name} ${count} ${capper.name}`);

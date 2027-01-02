@@ -14,7 +14,7 @@ import {
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.3.0';
+export const RECAP_CARD_VERSION = '1.4.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -535,8 +535,18 @@ const usable = (cappers: readonly RecapCapperTotals[]): boolean =>
   cappers.length > 0 &&
   cappers.length <= CAPPERS_PER_SUMMARY &&
   cappers.every((c) => !!c.name.trim() && c.results.length > 0 && c.results.every(valid));
-const ofWhom = (cappers: readonly RecapCapperTotals[]): string =>
-  cappers.length === 1 ? cappers[0]!.name : `${cappers.length} cappers`;
+/** Green and red that stay readable on gold. */
+const ON_GOLD = ['#0A6B34', '#B01212'] as const;
+/** Points up for units won and down for units lost, and is left out at zero. `x` is its left edge. */
+function trend(units: number, x: number, baseline: number, size: number, colors?: readonly [string, string]): string {
+  const shown = round(units);
+  if (shown === 0) return '';
+  const up = shown > 0,
+    high = size * 0.86,
+    from = baseline - (up ? 0 : high),
+    tip = baseline - (up ? high : 0);
+  return `<path class="${up ? 'up' : 'down'}" d="M${x} ${from} h${size} L${x + size / 2} ${tip} Z" fill="${colors ? colors[up ? 0 : 1] : unitsColor(units)}"/>`;
+}
 /** A winning play in words, such as "Devin Booker Over 29.5 Points". Null when it can't be said in full. */
 function playText({ view }: RecapCardRow): string | null {
   const bet = rowBet(view);
@@ -613,14 +623,15 @@ export function recapPosterCard(
     `<g opacity=".07">${emblem(250, top - 280, 620).replaceAll('#FFFFFF', BLACK)}</g>` +
     emblem(64, 56, 34).replaceAll('#FFFFFF', BLACK) +
     d.text('brand', 130, 80, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19, ...ink }).svg +
-    d.text('who', 1016, 80, ofWhom(cappers), { size: 32, width: 560, floor: 20, anchor: 'end', ...ink }).svg +
+    (one ? d.text('who', 1016, 80, cappers[0]!.name, { size: 32, width: 560, floor: 20, anchor: 'end', ...ink }).svg : '') +
     d.text('month', 58, 262, (month ?? head.date).toUpperCase(), { size: 190, width: 958, floor: 80, ...ink }).svg +
     d.text('title', 64, 312, `${title(head.period)}${month ? ` ${year}` : ''}`, { size: 32, tracking: 0.14, ...ink }).svg +
     d.text('record', 52, one ? 712 : 560, totals.record, { size: one ? 500 : 280, width: 964, floor: 120, ...ink }).svg +
     `<rect x="64" y="${top}" width="952" height="120" fill="${BLACK}"/>` +
-    d.text('units', 92, top + 94, columnUnits(totals.netUnits), {
+    trend(totals.netUnits, 92, top + 90, 60) +
+    d.text('units', round(totals.netUnits) ? 170 : 92, top + 94, columnUnits(totals.netUnits), {
       size: 92,
-      width: 430,
+      width: 370,
       floor: 50,
       fill: unitsColor(totals.netUnits),
     }).svg +
@@ -644,7 +655,8 @@ export function recapPosterCard(
         rule(y) +
         playArt(row, 106, y + 51, 42) +
         d.text(`play${i}`, 172, y + 68, text, { size: 46, width: 640, floor: 24, ...ink }).svg +
-        d.text(`units${i}`, 1016, y + 68, columnUnits(row.units), { size: 50, width: 190, floor: 30, anchor: 'end', ...ink }).svg;
+        trend(row.units, 986, y + 66, 30, ON_GOLD) +
+        d.text(`units${i}`, 972, y + 68, columnUnits(row.units), { size: 50, width: 150, floor: 30, anchor: 'end', ...ink }).svg;
       said.push(`Best play: ${text}, ${shortUnits(row.units)}.`);
     }
   } else
@@ -655,9 +667,10 @@ export function recapPosterCard(
         (i ? rule(y) : '') +
         d.text(`rank${i}`, 64, y + 60, String(i + 1), { size: 50, ...ink }).svg +
         d.text(`capper${i}`, 128, y + 60, capper.name, { size: 50, width: 340, floor: 22, ...ink }).svg +
-        d.text(`record${i}`, 560, y + 60, t.record, { size: 46, width: 150, floor: 26, anchor: 'middle', ...ink }).svg +
-        d.text(`roi${i}`, 734, y + 58, roiText(t.roiPercent), { size: 36, width: 150, floor: 22, weight: 600, anchor: 'middle', ...ink }).svg +
-        d.text(`units${i}`, 1016, y + 60, columnUnits(t.netUnits), { size: 52, width: 190, floor: 30, anchor: 'end', ...ink }).svg;
+        d.text(`record${i}`, 550, y + 60, t.record, { size: 46, width: 150, floor: 26, anchor: 'middle', ...ink }).svg +
+        d.text(`roi${i}`, 714, y + 58, roiText(t.roiPercent), { size: 36, width: 150, floor: 22, weight: 600, anchor: 'middle', ...ink }).svg +
+        trend(t.netUnits, 986, y + 58, 30, ON_GOLD) +
+        d.text(`units${i}`, 972, y + 60, columnUnits(t.netUnits), { size: 52, width: 158, floor: 30, anchor: 'end', ...ink }).svg;
       said.push(`${capper.name}: ${spoken(t)}.`);
     }
   if (note) b += d.text('note', 64, height - 34, note, { size: 24, width: 952, weight: 600, ...ink }).svg;
@@ -741,7 +754,7 @@ export function recapClimbCard(
     `<rect width="1200" height="100%" fill="url(#g)"/>` +
     emblem(56, 40, 34) +
     d.text('brand', 122, 64, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19 }).svg +
-    d.text('who', 1144, 64, ofWhom(cappers), { size: 30, width: 600, floor: 20, weight: 600, fill: SOFT, anchor: 'end' }).svg +
+    d.text('who', 1144, 64, one ? ordered[0]!.name : `${ordered.length} cappers`, { size: 30, width: 600, floor: 20, weight: 600, fill: SOFT, anchor: 'end' }).svg +
     d.text('title', 56, 132, title(head.period), { size: 26, weight: 600, tracking: 0.14, fill: GOLD }).svg +
     d.text('date', 52, 212, head.date.replace('-', ' - ').toUpperCase(), { size: 84, width: 500, floor: 40 }).svg;
   for (const [x, label, value, fill, anchor, width] of [
