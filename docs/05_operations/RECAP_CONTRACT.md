@@ -225,8 +225,9 @@ No separate dev channel routing is implemented in the runtime. Dev isolation is 
 
 ## 12. Recap Cards
 
-WORK-2026121592. Picture cards added to a recap that has already posted, in the look Griff approved on
-2026-12-16.
+WORK-2026121592. Picture cards posted in place of a recap's text, in one post that is never edited (#2151).
+The daily keeps the look Griff approved on 2026-12-16. The weekly and the monthly each have a look of their own
+(Griff, 2027-01-01).
 
 **Switch.** A row named `recap-cards` in the live switch table (`delivery_kill_switch`), read through
 `isKilled`. Cards run only when that row exists and says not killed. A missing row, a failed read or no
@@ -242,17 +243,29 @@ check, to stay within 80% of 512 MB.
 |-------|-------|
 | Daily, one capper | One card: name, record, units, ROI and each pick |
 | Daily, several cappers | A summary with one row per capper, best units first, then one card per capper in that order |
-| Weekly and monthly | The summary card only, also for one capper |
+| Weekly | One card, the climb: each capper's units through the week, as a line |
+| Monthly | One card, the gold poster: the record, units and ROI large on gold |
 
 Cappers are grouped by `picks.capper_id` and named by `cappers.display_name`. A card holds 10 picks;
 a capper with more gets further cards ("Picks 11-14 of 14"). Every figure comes from the same picks
 and results as the text.
 
+**Weekly and monthly.** Both hold up to 12 cappers with 50 or more picks each.
+
+- **The climb** moves a line at each pick's first settled result, by what the pick's newest result is worth. One
+  capper gets a dot per pick and a line naming the best play. With several, the five with the best units have a
+  color and a number, the others are thin gray lines, and all are listed below in order of units.
+- **The gold poster** lists one capper's three best plays, or every capper in order of units.
+- **Voids and corrections** don't send these two back to text, since a busy period nearly always has one. A void is in
+  no record, units or ROI. A corrected pick counts once, with its newest result. A note on the card gives both counts.
+- **Best plays** are wins in the Top Play order (§5), with the player's photo or the team's logo. When one of them
+  can't be read with certainty, the card leaves the whole section out.
+
 **Player photos** (asked for by Griff, 2026-12-31; the look approved on 2026-12-16 had team logos only).
 
 - **On a row:** a player prop shows the player's photo with the team's logo beside it. A team bet shows the logo.
 - **Behind the figures:** the highest winning play of the card, in the Top Play order (§5). A capper card uses that
-  capper's best win, and a summary the best win of the whole recap. A prop shows the player, a team bet the team's
+  capper's best win, and a daily summary the best win of the whole recap. A prop shows the player, a team bet the team's
   logo. A game total, or a card without a win, keeps the Unit Talk mark. It is decoration, so the alt text doesn't name it.
 - **The standard** is the live pick card (Griff, 2026-12-31): recaps keep its look, with only small changes. So the best
   win is at full brightness on its team's color, and the figures have a soft shadow to stay readable over it.
@@ -269,21 +282,18 @@ and results as the text.
 
 **Order, all or nothing.**
 
-1. The text posts and is recorded as sent exactly as without cards, page by page.
-2. Only when this run posted every page: the switch and both stops (`official-picks`,
-   `human-capper-recaps`) are read, then every settlement row of every pick in the recap.
-3. The cards are drawn one at a time. In one API process, card steps run one after another.
-4. The switch and stops are read again, then one edit adds every image to the recap's first message.
-   The text embed keeps its words; the first image goes in it, and each further image gets its own
-   embed, so there are at most 10.
-5. One try. A failure, a refusal or a timeout leaves the text as it is and is never retried. A later
-   run finds the recap already sent and posts and edits nothing.
+1. Before anything posts, the switch and both stops (`official-picks`, `human-capper-recaps`) are read, then every
+   settlement row of every pick in the recap.
+2. The cards are drawn one at a time, within 45 seconds. In one API process, card steps run one after another.
+3. The switch and stops are read again. The recap is worked out again too, and a changed one drops the cards.
+4. One message holds every image and no text. Without cards, the text posts as it did before cards existed.
 
 **Text only** when any of these holds, logged with a fixed word and no names or pick contents:
 
-- a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
+- for a daily, a pick in the recap has a settlement row with `corrects_id`, more than one row, or a newest row that
   isn't a win, loss or push. All rows count, whenever saved, also after the window closed
-- a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- for a daily, a void or cancelled pick in the window, unless members never see that pick (Track Only)
+- for a weekly or monthly, only voids are left, or a pick's newest result is no longer the one in the recap
 - a pick without a saved stake, odds or capper, or a capper without a saved name, or two cappers with
   the same shown name
 - the 5,000 settlement read limit was reached
@@ -291,13 +301,9 @@ and results as the text.
   (parlays among them)
 - more than 12 cappers on a summary, or more than 10 images
 - a name or bet that doesn't fit, or an image over 800 KB
-- part of the recap was posted by an earlier run
 - the switch is off or unreadable, or a stop is on
-- more than 45 seconds for the reads and drawing, or more than 20 seconds for the last checks and
-  the edit
-
-If image work is still running 90 seconds after a card step started, cards stay off until the API
-restarts.
+- more than 45 seconds for the wait for a turn, the reads and the drawing together
+- image work of an earlier recap is still running
 
 **Fonts.** The API image sets `FONTCONFIG_FILE` to the card package's `fonts.conf` before the process
 starts, as the worker image does.

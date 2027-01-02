@@ -23,7 +23,7 @@ import type {
   TemplateContext,
 } from '@unit-talk/presentation-cards';
 import { isTrackOnlyPickMetadata } from '@unit-talk/contracts';
-import type { RepositoryBundle } from '@unit-talk/db';
+import type { RepositoryBundle, SettlementRecord } from '@unit-talk/db';
 import { filterMemberVisibleDeliveryPicks } from './capper-delivery-authorization.js';
 import { isUnattributedCapper, resolveCapperIdentity } from './capper-identity.js';
 import { isHumanCapperRecapStopped } from './human-capper-recap-gate.js';
@@ -105,6 +105,37 @@ async function within<T>(work: Promise<T>, ms: number): Promise<{ value: T } | '
 // What main's recap text cannot state clearly yet
 // ---------------------------------------------------------------------------
 
+type History = ReadonlyMap<string, readonly SettlementRecord[]>;
+const isVoid = (result: string | null): boolean => result === 'void' || result === 'cancelled';
+
+/**
+ * Weekly and monthly: a busy period nearly always has a void or a corrected result, so the card
+ * counts them in a note instead of giving way to text. The newest row must still say what the
+ * recap says, since a correction can be saved while it is being made.
+ */
+async function readHistories(
+  detail: RecapDetail,
+  repositories: RecapCardRepositories,
+  inTime: () => void,
+): Promise<History> {
+  if (detail.limitReached) throw new TextOnly('result-limit');
+  let histories: History;
+  try {
+    histories = await repositories.settlements.listByPickIds(detail.rows.map((row) => row.pick.id));
+  } catch {
+    throw new TextOnly('settlement-read-failed');
+  }
+  inTime();
+  for (const { pick, result } of detail.rows) {
+    const newest = [...(histories.get(pick.id) ?? [])]
+      .filter((row) => row.status === 'settled')
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    if (!newest || (isVoid(newest.result) ? 'void' : newest.result) !== result)
+      throw new TextOnly('correction');
+  }
+  return histories;
+}
+
 /** Settlements the text leaves out or counts twice: a void, a correction, two results for one pick. */
 async function checkWindow(
   detail: RecapDetail,
@@ -166,7 +197,7 @@ interface Priced {
   odds: number;
   units: number;
 }
-function priced(row: RecapDetailRow): Priced {
+function priced(row: RecapDetailRow, daily = true): Priced {
   const result = row.result;
   if (result === 'void') throw new TextOnly('void-or-correction');
   const odds = row.pick.odds;
@@ -177,8 +208,8 @@ function priced(row: RecapDetailRow): Priced {
     row.profitLossUnits === null ||
     !Number.isFinite(row.profitLossUnits) ||
     typeof odds !== 'number' ||
-    !Number.isInteger(odds) ||
-    Math.abs(odds) < 100
+    // A parlay with a dropped leg was paid at a price of its own, which only a daily would print.
+    (daily && (!Number.isInteger(odds) || Math.abs(odds) < 100))
   )
     throw new TextOnly('stake-or-odds-missing');
   return { row, result, stakeUnits: row.stakeUnits, odds, units: row.profitLossUnits };
@@ -238,10 +269,11 @@ function queuedPick({ row: { pick } }: Priced, capper: string) {
   };
 }
 
-/** The highest winning play, by the text's Top Play order. Undefined on a day without a win. */
-export function topWin<T extends Pick<Priced, 'result' | 'units' | 'stakeUnits' | 'row'>>(
+/** The highest winning plays, by the text's Top Play order. None on a day without a win. */
+export function topWins<T extends Pick<Priced, 'result' | 'units' | 'stakeUnits' | 'row'>>(
   entries: readonly T[],
-): T | undefined {
+  count: number,
+): T[] {
   return entries
     .filter((entry) => entry.result === 'win')
     .sort(
@@ -249,7 +281,24 @@ export function topWin<T extends Pick<Priced, 'result' | 'units' | 'stakeUnits' 
         b.units - a.units ||
         b.stakeUnits - a.stakeUnits ||
         b.row.pick.created_at.localeCompare(a.row.pick.created_at),
-    )[0];
+    )
+    .slice(0, count);
+}
+export const topWin = <T extends Pick<Priced, 'result' | 'units' | 'stakeUnits' | 'row'>>(
+  entries: readonly T[],
+): T | undefined => topWins(entries, 1)[0];
+
+/** One label for each day of a recap window, such as "MON 28". */
+export function recapWindowDays(startsAt: string, endsAt: string): string[] {
+  const day = 24 * 60 * 60 * 1000,
+    start = Date.parse(startsAt);
+  return Array.from({ length: Math.max(1, Math.round((Date.parse(endsAt) - start) / day)) }, (_, i) => {
+    // Noon and not 11:00, so a clock change never moves a label to the day before.
+    const at = new Date(start + i * day + 60 * 60 * 1000);
+    const part = (options: Intl.DateTimeFormatOptions): string =>
+      new Intl.DateTimeFormat('en-US', { ...options, timeZone: PERIOD_DATE_ZONE }).format(at);
+    return `${part({ weekday: 'short' })} ${part({ day: 'numeric' })}`.toUpperCase();
+  });
 }
 
 /** What the card says about one pick, by the pick card's own rules. */
@@ -374,9 +423,14 @@ export async function drawRecapCards(options: RecapCardOptions): Promise<RecapAr
     const run = async (): Promise<RenderResult[]> => {
       await checkSwitches();
       inTime();
-      await checkWindow(detail, repositories, inTime);
-      const groups = await groupByCapper(detail.rows.map(priced), repositories, inTime);
       const daily = detail.summary.period === 'daily';
+      let histories: History = new Map();
+      if (daily) await checkWindow(detail, repositories, inTime);
+      else histories = await readHistories(detail, repositories, inTime);
+      // A void is counted in the card's note, and is in no record, units or ROI.
+      const counted = daily ? detail.rows : detail.rows.filter((row) => row.result !== 'void');
+      if (counted.length === 0) throw new TextOnly('only-voids');
+      const groups = await groupByCapper(counted.map((row) => priced(row, daily)), repositories, inTime);
       const summaryNeeded = !daily || groups.length > 1;
       const capperCards = daily
         ? groups.reduce((sum, group) => sum + Math.ceil(group.picks.length / 10), 0)
@@ -507,7 +561,51 @@ export async function drawRecapCards(options: RecapCardOptions): Promise<RecapAr
       const withoutPhoto = <T extends RecapBackdrop>({ photo: _photo, ...rest }: T) => rest;
       /** `plain` draws the same card without photos, for when one with them can't be used. */
       const drawings: { photos: boolean; draw: (plain: boolean) => ReturnType<Cards['recapSummaryCard']> }[] = [];
-      if (summaryNeeded) {
+      if (!daily) {
+        const { startsAt, endsAt } = detail.summary.window;
+        const from = Date.parse(startsAt),
+          to = Date.parse(endsAt);
+        const notes = {
+          voids: detail.rows.length - counted.length,
+          corrected: counted.filter(({ pick }) => histories.get(pick.id)!.some((row) => row.corrects_id !== null)).length,
+        };
+        const weekly = detail.summary.period === 'weekly';
+        // Only one capper's card names plays. All of them or none: "best plays" without the best would be wrong.
+        let plays: RecapCardRow[] = [];
+        if (groups.length === 1)
+          try {
+            for (const entry of topWins(groups[0]!.picks, weekly ? 1 : 3))
+              plays.push(await drawnRow(entry, groups[0]!.name));
+          } catch {
+            inTime();
+            plays = [];
+          }
+        const firstSettled = (entry: Priced): number => {
+          const times = histories
+            .get(entry.row.pick.id)!
+            .filter((row) => row.status === 'settled')
+            .map((row) => Date.parse(row.created_at));
+          return Math.min(Math.max(Math.min(...times), from), to - 1);
+        };
+        const timed = ordered.map(({ name, group }) => ({
+          name,
+          results: group.picks.map((entry) => ({
+            result: entry.result,
+            units: entry.units,
+            stakeUnits: entry.stakeUnits,
+            settledAt: firstSettled(entry),
+          })),
+        }));
+        drawings.push({
+          photos: plays.some((play) => play.photo),
+          draw: (plain) => {
+            const shown = plain ? plays.map(withoutPhoto) : plays;
+            return weekly
+              ? cards.recapClimbCard(timed, head, context, { startsAt: from, endsAt: to, days: recapWindowDays(startsAt, endsAt) }, shown[0], notes)
+              : cards.recapPosterCard(timed, head, context, shown, notes);
+          },
+        });
+      } else if (summaryNeeded) {
         const best = await backdropOf(groups);
         drawings.push({
           photos: !!best?.photo,

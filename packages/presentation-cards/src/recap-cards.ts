@@ -14,7 +14,7 @@ import {
 } from './official-pick.js';
 import type { Card, OfficialPickView, TemplateContext } from './types.js';
 /** WORK-2026121592: the recap cards in the pick card's look. */
-export const RECAP_CARD_VERSION = '1.2.0';
+export const RECAP_CARD_VERSION = '1.3.0';
 export const PICKS_PER_RECAP_CARD = 10;
 export const CAPPERS_PER_SUMMARY = 12;
 export const IMAGES_PER_RECAP = 10;
@@ -119,6 +119,11 @@ const shortUnits = (value: number): string => {
 const roiText = (value: number): string => {
   const shown = round(value);
   return `${sign(shown)}${Math.abs(shown).toFixed(2)}%`;
+};
+/** Always two decimals, where figures stand in a column. */
+const columnUnits = (value: number): string => {
+  const shown = round(value);
+  return `${sign(shown)}${Math.abs(shown).toFixed(2)}u`;
 };
 const unitsColor = (value: number): string => {
   const shown = round(value);
@@ -508,4 +513,335 @@ export function recapSummaryCard(
   }
   const intro = `${title(head.period)}, ${head.date}. All cappers: ${spoken(totals)}.`;
   return finish(d, height, b, altText(intro, said), context);
+}
+
+// ---------------------------------------------------------------------------
+// The monthly poster and the weekly climb (owner, 2027-01-01)
+// ---------------------------------------------------------------------------
+
+/** What the record leaves out or changed, said on the card in a few words. */
+export interface RecapCardNotes {
+  voids: number;
+  corrected: number;
+}
+function noteText({ voids, corrected }: RecapCardNotes): string {
+  const parts = [
+    voids && `${voids} ${voids === 1 ? 'pick' : 'picks'} void, not counted`,
+    corrected && `${corrected} ${corrected === 1 ? 'result' : 'results'} corrected`,
+  ].filter(Boolean);
+  return parts.length ? `${parts.join('. ')}.` : '';
+}
+const usable = (cappers: readonly RecapCapperTotals[]): boolean =>
+  cappers.length > 0 &&
+  cappers.length <= CAPPERS_PER_SUMMARY &&
+  cappers.every((c) => !!c.name.trim() && c.results.length > 0 && c.results.every(valid));
+const ofWhom = (cappers: readonly RecapCapperTotals[]): string =>
+  cappers.length === 1 ? cappers[0]!.name : `${cappers.length} cappers`;
+/** A winning play in words, such as "Devin Booker Over 29.5 Points". Null when it can't be said in full. */
+function playText({ view }: RecapCardRow): string | null {
+  const bet = rowBet(view);
+  if (!bet) return null;
+  if (view.market === 'player-prop') return `${view.name} ${bet}`;
+  if (view.market !== 'game-total') return bet;
+  return view.away && view.home ? `${view.away.nickname} @ ${view.home.nickname} ${bet}` : null;
+}
+/** The play's player, team or both teams in a dark circle. */
+function playArt(row: RecapCardRow, cx: number, cy: number, r: number): string {
+  const { team, away, home } = row.view;
+  if (row.photo)
+    return (
+      `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${team?.color ?? '#3A3C42'}"/>` +
+      `<image href="${row.photo.head}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" clip-path="url(#head)"/>`
+    );
+  const ring = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${BLACK}"/>`;
+  if (team?.logo) return ring + picture(team.logo, cx - r * 0.65, cy - r * 0.65, r * 1.3);
+  if (!team && away?.logo && home?.logo)
+    return ring + picture(away.logo, cx - r * 0.95, cy - r * 0.46, r * 0.92) + picture(home.logo, cx + r * 0.03, cy - r * 0.46, r * 0.92);
+  return ring;
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function card(
+  d: Drawing,
+  width: number,
+  height: number,
+  defs: string,
+  body: string,
+  alt: string,
+  context: TemplateContext,
+): Card | null {
+  if (d.cut) return null;
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${context.fontCss ? `<style>${context.fontCss}</style>` : ''}<defs><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient><clipPath id="head" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath>${defs}</defs><rect width="${width}" height="${height}" fill="${BLACK}"/>${body}</svg>`,
+    width,
+    height,
+    altText: alt,
+    rightsPolicy: context.rightsPolicy,
+    assets: [],
+    boxes: d.boxes,
+    templateId: 'recap',
+    templateVersion: RECAP_CARD_VERSION,
+  };
+}
+
+/**
+ * The monthly recap: a gold poster with the record, then the cappers in order of units. With one
+ * capper the list would repeat the figures, so it shows that capper's best plays instead.
+ */
+export function recapPosterCard(
+  cappers: readonly RecapCapperTotals[],
+  head: RecapCardHead,
+  context: TemplateContext,
+  plays: readonly RecapCardRow[] = [],
+  notes: RecapCardNotes = { voids: 0, corrected: 0 },
+): Card | null {
+  parseRightsPolicy(context?.rightsPolicy);
+  if (!usable(cappers) || !plays.every(valid)) return null;
+  const d = new Drawing(),
+    one = cappers.length === 1,
+    totals = recapTotals(cappers.flatMap((c) => c.results)),
+    note = noteText(notes);
+  const [short = '', year = ''] = head.date.split(' ');
+  const month = MONTHS.find((name) => name.startsWith(short) && short.length === 3);
+  const top = one ? 752 : 592,
+    step = one ? 100 : 84,
+    list = one ? plays.length : cappers.length,
+    from = top + 120 + (one && list ? 74 : 14),
+    height = from + list * step + (note ? 76 : 44);
+  const ink = { fill: BLACK } as const;
+  let b =
+    `<rect width="1080" height="${height}" fill="url(#poster)"/>` +
+    `<g opacity=".07">${emblem(250, top - 280, 620).replaceAll('#FFFFFF', BLACK)}</g>` +
+    emblem(64, 56, 34).replaceAll('#FFFFFF', BLACK) +
+    d.text('brand', 130, 80, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19, ...ink }).svg +
+    d.text('who', 1016, 80, ofWhom(cappers), { size: 32, width: 560, floor: 20, anchor: 'end', ...ink }).svg +
+    d.text('month', 58, 262, (month ?? head.date).toUpperCase(), { size: 190, width: 958, floor: 80, ...ink }).svg +
+    d.text('title', 64, 312, `${title(head.period)}${month ? ` ${year}` : ''}`, { size: 32, tracking: 0.14, ...ink }).svg +
+    d.text('record', 52, one ? 712 : 560, totals.record, { size: one ? 500 : 280, width: 964, floor: 120, ...ink }).svg +
+    `<rect x="64" y="${top}" width="952" height="120" fill="${BLACK}"/>` +
+    d.text('units', 92, top + 94, columnUnits(totals.netUnits), {
+      size: 92,
+      width: 430,
+      floor: 50,
+      fill: unitsColor(totals.netUnits),
+    }).svg +
+    d.text('roi', 988, top + 94, `${roiText(totals.roiPercent)} ROI`, {
+      size: 62,
+      width: 420,
+      floor: 36,
+      anchor: 'end',
+      fill: 'url(#gold)',
+    }).svg;
+  const said: string[] = [];
+  const rule = (y: number): string => `<rect x="64" y="${y}" width="952" height="3" fill="${BLACK}"/>`;
+  if (one) {
+    if (list)
+      b += d.text('plays', 64, top + 176, list === 1 ? 'BEST PLAY' : 'BEST PLAYS', { size: 30, tracking: 0.14, ...ink }).svg;
+    for (const [i, row] of plays.entries()) {
+      const y = from + i * step,
+        text = playText(row);
+      if (!text) return null;
+      b +=
+        rule(y) +
+        playArt(row, 106, y + 51, 42) +
+        d.text(`play${i}`, 172, y + 68, text, { size: 46, width: 640, floor: 24, ...ink }).svg +
+        d.text(`units${i}`, 1016, y + 68, columnUnits(row.units), { size: 50, width: 190, floor: 30, anchor: 'end', ...ink }).svg;
+      said.push(`Best play: ${text}, ${shortUnits(row.units)}.`);
+    }
+  } else
+    for (const [i, capper] of byBestUnits(cappers).entries()) {
+      const t = recapTotals(capper.results),
+        y = from + i * step;
+      b +=
+        (i ? rule(y) : '') +
+        d.text(`rank${i}`, 64, y + 60, String(i + 1), { size: 50, ...ink }).svg +
+        d.text(`capper${i}`, 128, y + 60, capper.name, { size: 50, width: 340, floor: 22, ...ink }).svg +
+        d.text(`record${i}`, 560, y + 60, t.record, { size: 46, width: 150, floor: 26, anchor: 'middle', ...ink }).svg +
+        d.text(`roi${i}`, 734, y + 58, roiText(t.roiPercent), { size: 36, width: 150, floor: 22, weight: 600, anchor: 'middle', ...ink }).svg +
+        d.text(`units${i}`, 1016, y + 60, columnUnits(t.netUnits), { size: 52, width: 190, floor: 30, anchor: 'end', ...ink }).svg;
+      said.push(`${capper.name}: ${spoken(t)}.`);
+    }
+  if (note) b += d.text('note', 64, height - 34, note, { size: 24, width: 952, weight: 600, ...ink }).svg;
+  return card(
+    d,
+    1080,
+    height,
+    '<linearGradient id="poster" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset=".55" stop-color="#D2A94C"/><stop offset="1" stop-color="#B58630"/></linearGradient>',
+    b,
+    altText(`${title(head.period)}, ${head.date}. ${one ? cappers[0]!.name : 'All cappers'}: ${spoken(totals)}.${note ? ` ${note}` : ''}`, said),
+    context,
+  );
+}
+
+export interface RecapTimedResult extends RecapCardResult {
+  /** When the pick was first settled, in milliseconds. */
+  settledAt: number;
+}
+export interface RecapClimbCapper extends RecapCapperTotals {
+  results: readonly RecapTimedResult[];
+}
+export interface RecapCardWindow {
+  startsAt: number;
+  endsAt: number;
+  /** One label for each day of the window, such as "MON 28". */
+  days: readonly string[];
+}
+/** Lines of the best cappers. The rest are gray, so a busy week stays readable. */
+const LINE_COLORS = ['#F3C558', '#4CC9F0', '#B388FF', '#FF8A5B', '#7BE495'] as const;
+const GRAY_LINE = '#62656D';
+
+/** The weekly recap: units won and lost, pick by pick, over the days. One line for each capper. */
+export function recapClimbCard(
+  cappers: readonly RecapClimbCapper[],
+  head: RecapCardHead,
+  context: TemplateContext,
+  window: RecapCardWindow,
+  best?: RecapCardRow,
+  notes: RecapCardNotes = { voids: 0, corrected: 0 },
+): Card | null {
+  parseRightsPolicy(context?.rightsPolicy);
+  const span = window.endsAt - window.startsAt,
+    days = window.days.length;
+  if (!usable(cappers) || !(span > 0) || days === 0 || days > 10 || (best && !valid(best))) return null;
+  const ordered = byBestUnits(cappers),
+    one = ordered.length === 1,
+    all = ordered.flatMap((c) => c.results);
+  if (!all.every((r) => r.settledAt >= window.startsAt && r.settledAt < window.endsAt)) return null;
+  const d = new Drawing(),
+    totals = recapTotals(all),
+    note = noteText(notes),
+    color = unitsColor(totals.netUnits);
+
+  // Across: each day is equally wide, and its picks are spread evenly in the order they settled.
+  const left = 104,
+    right = 1096,
+    column = (right - left) / days;
+  const dayOf = (r: RecapTimedResult): number =>
+    Math.min(days - 1, Math.floor(((r.settledAt - window.startsAt) / span) * days));
+  const across = new Map<RecapTimedResult, number>();
+  for (let day = 0; day < days; day += 1) {
+    const picks = all.filter((r) => dayOf(r) === day).sort((x, y) => x.settledAt - y.settledAt);
+    picks.forEach((r, i) => across.set(r, left + (day + (i + 1) / (picks.length + 1)) * column));
+  }
+  const lines = ordered.map((capper) => {
+    let sum = 0;
+    return [...capper.results]
+      .sort((x, y) => x.settledAt - y.settledAt)
+      .map((result) => ({ result, x: across.get(result)!, sum: (sum += result.units) }));
+  });
+  const sums = [0, ...lines.flat().map((point) => point.sum)];
+  const high = Math.max(...sums),
+    low = Math.min(...sums),
+    range = Math.max(high - low, 1);
+  const top = 268,
+    bottom = 548;
+  const y = (value: number): number => bottom - ((value - low) / range) * (bottom - top);
+  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((s) => range / s <= 5) ?? 1000;
+
+  let b =
+    `<rect width="1200" height="100%" fill="url(#g)"/>` +
+    emblem(56, 40, 34) +
+    d.text('brand', 122, 64, 'UNIT TALK', { size: 19, weight: 600, tracking: 0.19 }).svg +
+    d.text('who', 1144, 64, ofWhom(cappers), { size: 30, width: 600, floor: 20, weight: 600, fill: SOFT, anchor: 'end' }).svg +
+    d.text('title', 56, 132, title(head.period), { size: 26, weight: 600, tracking: 0.14, fill: GOLD }).svg +
+    d.text('date', 52, 212, head.date.replace('-', ' - ').toUpperCase(), { size: 84, width: 500, floor: 40 }).svg;
+  for (const [x, label, value, fill, anchor, width] of [
+    [646, 'RECORD', totals.record, '#FFFFFF', 'middle', 150],
+    [838, 'UNITS', columnUnits(totals.netUnits), color, 'middle', 200],
+    [1144, 'ROI', roiText(totals.roiPercent), 'url(#gold)', 'end', 196],
+  ] as const)
+    b +=
+      d.text(`label-${label}`, x, 140, label, { size: 20, weight: 600, fill: MUTE, anchor }).svg +
+      d.text(label.toLowerCase(), x, 204, value, { size: 54, width, floor: 28, fill, anchor }).svg;
+  for (let value = Math.ceil(low / step) * step; value <= high + 1e-9; value += step) {
+    const shown = round(value);
+    b +=
+      `<rect x="${left}" y="${y(shown)}" width="${right - left}" height="1" fill="#FFFFFF" opacity="${shown ? 0.1 : 0.4}"/>` +
+      d.text(`tick${shown}`, left - 14, y(shown) + 7, `${sign(shown)}${Math.abs(shown)}`, { size: 20, weight: 600, fill: MUTE, anchor: 'end' }).svg;
+  }
+  window.days.forEach((label, i) => {
+    const center = left + (i + 0.5) * column;
+    if (i) b += `<rect x="${left + i * column}" y="${top}" width="1" height="${bottom - top}" fill="#FFFFFF" opacity=".06"/>`;
+    b += d.text(`day${i}`, center, 590, label, { size: 24, width: column - 8, floor: 14, weight: 600, fill: SOFT, anchor: 'middle' }).svg;
+  });
+  const path = (points: (typeof lines)[number]): string =>
+    `M${left} ${y(0)} ${points.map((p) => `L${p.x} ${y(p.sum)}`).join(' ')}`;
+  if (one) {
+    const points = lines[0]!,
+      last = points.at(-1)!,
+      r = points.length > 60 ? 4 : points.length > 30 ? 6 : 9;
+    b +=
+      `<path d="${path(points)} L${last.x} ${y(0)} Z" fill="${color}" opacity=".16"/>` +
+      `<path d="${path(points)}" fill="none" stroke="${color}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>` +
+      points
+        .map((p) => `<circle cx="${p.x}" cy="${y(p.sum)}" r="${r}" fill="${RESULT_COLORS[p.result.result]}" stroke="${BLACK}" stroke-width="${r / 2.5}"/>`)
+        .join('');
+  } else {
+    // The best capper's line is drawn last, over the others.
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const stroke = LINE_COLORS[i] ?? GRAY_LINE;
+      b += `<path d="${path(lines[i]!)} L${right} ${y(lines[i]!.at(-1)!.sum)}" fill="none" stroke="${stroke}" stroke-width="${i === 0 ? 7 : i < LINE_COLORS.length ? 4 : 2.5}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+    // The number in the list stands at the end of each colored line, moved apart where lines end together.
+    const ends = lines
+      .slice(0, LINE_COLORS.length)
+      .map((points, i) => ({ i, at: y(points.at(-1)!.sum), y: y(points.at(-1)!.sum) }))
+      .sort((m, n) => m.y - n.y || m.i - n.i);
+    ends.forEach((end, i) => {
+      if (i) end.y = Math.max(end.y, ends[i - 1]!.y + 32);
+    });
+    for (let i = ends.length - 1, limit = bottom; i >= 0; i -= 1, limit -= 32) ends[i]!.y = Math.min(ends[i]!.y, limit);
+    for (const end of ends)
+      b +=
+        `<path d="M${right} ${end.at} L${right + 20} ${end.y}" stroke="${LINE_COLORS[end.i]}" stroke-width="2"/>` +
+        `<circle cx="${right + 34}" cy="${end.y}" r="15" fill="${LINE_COLORS[end.i]}"/>` +
+        d.text(`end${end.i}`, right + 34, end.y + 8, String(end.i + 1), { size: 22, fill: BLACK, anchor: 'middle' }).svg;
+  }
+
+  const said: string[] = [];
+  let bottomEdge = 620;
+  if (one) {
+    const text = best && playText(best);
+    if (best && text) {
+      b +=
+        `<rect x="56" y="616" width="1088" height="84" rx="10" fill="#161617"/>` +
+        playArt(best, 104, 658, 34) +
+        d.text('best-label', 156, 645, 'BEST PLAY', { size: 20, weight: 600, fill: GOLD }).svg +
+        d.text('best', 156, 682, text, { size: 34, width: 740, floor: 22 }).svg +
+        d.text('best-units', 1120, 672, columnUnits(best.units), { size: 42, width: 190, floor: 26, anchor: 'end', fill: RESULT_COLORS.win }).svg;
+      said.push(`Best play: ${text}, ${shortUnits(best.units)}.`);
+      bottomEdge = 700;
+    }
+  } else {
+    // Two columns when one would make the picture too tall to read on a phone.
+    const columns = ordered.length > 5 ? 2 : 1,
+      perColumn = Math.ceil(ordered.length / columns),
+      width = columns === 2 ? 536 : 1088;
+    for (const [i, capper] of ordered.entries()) {
+      const t = recapTotals(capper.results),
+        x = 56 + Math.floor(i / perColumn) * 552,
+        at = 616 + (i % perColumn) * 62,
+        wide = columns === 1;
+      b +=
+        `<rect x="${x}" y="${at}" width="${width}" height="54" rx="8" fill="#161617"/>` +
+        `<circle cx="${x + 30}" cy="${at + 27}" r="16" fill="${LINE_COLORS[i] ?? GRAY_LINE}"/>` +
+        d.text(`rank${i}`, x + 30, at + 35, String(i + 1), { size: 22, fill: BLACK, anchor: 'middle' }).svg +
+        d.text(`capper${i}`, x + 58, at + 38, capper.name, { size: 32, width: wide ? 400 : 158, floor: 16 }).svg +
+        d.text(`record${i}`, x + (wide ? 560 : 264), at + 38, t.record, { size: 30, width: wide ? 150 : 84, floor: 18, anchor: 'middle' }).svg +
+        d.text(`roi${i}`, x + (wide ? 790 : 356), at + 37, roiText(t.roiPercent), { size: 22, width: wide ? 160 : 86, floor: 14, weight: 600, fill: SOFT, anchor: 'middle' }).svg +
+        d.text(`units${i}`, x + width - 18, at + 39, columnUnits(t.netUnits), { size: 32, width: wide ? 180 : 112, floor: 20, anchor: 'end', fill: unitsColor(t.netUnits) }).svg;
+      said.push(`${capper.name}: ${spoken(t)}.`);
+    }
+    bottomEdge = 616 + perColumn * 62 - 8;
+  }
+  if (note) b += d.text('note', 56, bottomEdge + 36, note, { size: 22, width: 1088, weight: 600, fill: MUTE }).svg;
+  const height = Math.max(675, bottomEdge + (note ? 62 : 36));
+  return card(
+    d,
+    1200,
+    height,
+    glow('g', color, 1050, 300, 620, 0.14),
+    b + `<rect width="1200" height="5" fill="${GOLD}"/>`,
+    altText(`${title(head.period)}, ${head.date}. ${one ? ordered[0]!.name : 'All cappers'}: ${spoken(totals)}.${note ? ` ${note}` : ''}`, said),
+    context,
+  );
 }
