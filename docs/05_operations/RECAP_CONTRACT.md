@@ -256,9 +256,9 @@ and results as the text.
 - **The standard** is the live pick card (Griff, 2026-12-31): recaps keep its look, with only small changes. So the best
   win is at full brightness on its team's color, and the figures have a soft shadow to stay readable over it.
 - **A capper's only pick** is drawn by the pick card itself, so the two can't drift apart. The date replaces the market,
-  the odds and stake move above the footer, and the footer shows the result and units in the result's color. A win has
-  the player, or the team's logo, large over the team's color. A loss or push has the Unit Talk mark, with the player
-  or logo small. The record and ROI are in the alt text only.
+  the odds and stake move above the footer, and the footer shows the result and units in the result's color. Win,
+  loss or push (Griff, 2027-01-02), the player, or the team's logo, is large over the team's color. The record and ROI
+  are in the alt text only.
 - **Which photo:** only the address the API confirmed for exactly that player when the pick was submitted, by the pick
   card's rule. A pick saved before its player had a photo uses the one on file now, confirmed the same way (2027-01-01).
   Those checks share 5 seconds for the whole recap, apart from the photo limits below. Past that, the team logo is shown.

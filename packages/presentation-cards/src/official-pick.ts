@@ -219,8 +219,6 @@ export async function preparePhoto(
 export interface PickCardRecap {
   title: string;
   date: string;
-  /** A win keeps the team's color and the large player. Anything else is plain, with a small one. */
-  won: boolean;
   result: string;
   units: string;
   color: string;
@@ -239,35 +237,31 @@ export function officialPickCard(
     hero = p.market === 'game-total' ? undefined : p.team,
     { away, home } = p,
     pair = !hero && away && home ? { away, home } : null,
-    shown = prop && hero ? photo : null,
-    plain = !!recap && !recap.won;
+    shown = prop && hero ? photo : null;
   const first = hero?.color ?? away?.color ?? GOLD,
     second = hero?.color ?? home?.color ?? GOLD;
   const defs =
-    (pair && !plain
+    (pair
       ? glow('g', first, 720, 120, 560, 0.85) +
         glow('h', second, 1120, 560, 560, 0.85)
-      : hero && !plain
+      : hero
         ? glow('g', first, 900, 330, 640, 1) +
           glow('h', first, 1200, 675, 420, 0.3)
         : glow('g', GOLD, 1000, 300, 560, 0.28) +
           glow('h', GOLD, 1200, 675, 300, 0.1)) +
     `<linearGradient id="f" x1="0" x2="1"><stop offset="0" stop-color="${BLACK}" stop-opacity=".96"/><stop offset=".62" stop-color="${BLACK}" stop-opacity="0"/></linearGradient>` +
     '<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3D88C"/><stop offset="1" stop-color="#B98A2E"/></linearGradient>' +
-    '<clipPath id="frame"><rect x="762" y="126" width="380" height="395" rx="18"/></clipPath>' +
-    (plain && shown
-      ? '<clipPath id="small"><circle cx="930" cy="330" r="140"/></clipPath>'
-      : '');
+    '<clipPath id="frame"><rect x="762" y="126" width="380" height="395" rx="18"/></clipPath>';
   let b =
     '<rect width="1200" height="675" fill="url(#g)"/><rect width="1200" height="675" fill="url(#h)"/>';
   // Decoration only: these sit behind everything and are not layout boxes.
   if (pair && p.market === 'game-total')
     b += `<text x="400" y="530" font-family="Barlow Condensed" font-weight="700" font-size="540" fill="${WHITE}" opacity=".05">${xml(p.line!)}</text>`;
-  else if (hero?.logo && !plain)
+  else if (hero?.logo)
     b += prop
       ? picture(hero.logo, 600, -60, 700, 0.18)
       : picture(hero.logo, 560, -90, 860, 0.13);
-  else if (!hero || plain) b += `<g opacity=".09">${emblem(700, 150, 360)}</g>`;
+  else if (!hero) b += `<g opacity=".09">${emblem(700, 150, 360)}</g>`;
   b += '<rect width="1200" height="675" fill="url(#f)"/>';
   // Header.
   b +=
@@ -411,16 +405,6 @@ export function officialPickCard(
       { size: short ? 112 : 76, width, floor: 34, fill: GRADIENT },
     ).svg;
     if (pair) b += versus(d, pair, 690, 215, 210, 44);
-    else if (plain && shown) {
-      d.boxes.push({ id: 'photo', x: 790, y: 190, width: 280, height: 280 });
-      b +=
-        `<circle cx="930" cy="330" r="140" fill="${hero?.color ?? '#3A3C42'}"/>` +
-        `<image href="${shown.dataUri}" x="790" y="190" width="280" height="280" preserveAspectRatio="xMidYMin slice" clip-path="url(#small)"/>`;
-      if (hero?.logo)
-        b +=
-          `<circle cx="1034" cy="434" r="44" fill="${BLACK}"/>` +
-          picture(hero.logo, 1002, 402, 64);
-    } else if (plain && hero) b += d.mark('hero', hero, 790, 190, 280);
     else if (shown) {
       if (shown.framed) {
         d.boxes.push({ id: 'photo', x: 760, y: 124, width: 384, height: 399 });
