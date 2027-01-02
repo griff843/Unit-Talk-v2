@@ -1296,6 +1296,8 @@ test('WORK-2026121520: every missing or invalid setting refuses the deploy', () 
     [{ UNIT_TALK_SGO_STOP_FRACTION: '0.81' }, /UNIT_TALK_SGO_STOP_FRACTION must be above 0/u],
     [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a b' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
     [{ UNIT_TALK_SGO_STOP_CLEAR_ID: 'a\nUNIT_TALK_ENABLED_TARGETS=best-bets' }, /UNIT_TALK_SGO_STOP_CLEAR_ID/u],
+    [{ UNIT_TALK_OPEN_PICK_CHECK_MS: '30000' }, /UNIT_TALK_OPEN_PICK_CHECK_MS must be unset, or/u],
+    [{ UNIT_TALK_OPEN_PICK_CHECK_MS: 'true' }, /UNIT_TALK_OPEN_PICK_CHECK_MS must be unset, or/u],
     [{ SECRET_UNIT_TALK_OPS_ALERT_WEBHOOK_URL: ' ' }, /UNIT_TALK_OPS_ALERT_WEBHOOK_URL is missing/u],
   ];
   for (const [overrides, reason] of cases) assertRefused(overrides, reason);
@@ -1309,10 +1311,12 @@ test('WORK-2026121520: unlimited windows, set shares and a clear id are passed t
     UNIT_TALK_SGO_STOP_FRACTION: '0.6',
     UNIT_TALK_SGO_STOP_CLEAR_ID: '11111111-2222-3333-4444-555555555555',
     UNIT_TALK_INGESTOR_LEAGUES: 'NBA, NHL',
+    UNIT_TALK_OPEN_PICK_CHECK_MS: '60000',
   });
   assert.equal(result.status, 0, result.log);
   for (const line of [
     'UNIT_TALK_INGESTOR_LEAGUES=NBA,NHL',
+    'UNIT_TALK_OPEN_PICK_CHECK_MS=60000',
     'UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE=unlimited',
     'UNIT_TALK_SGO_MAX_OBJECTS_PER_MONTH=unlimited',
     'UNIT_TALK_SGO_BUDGET_HEADROOM=0.5',

@@ -100,12 +100,12 @@ type Warning = Extract<PickAlertView, { costs: number | null }>;
 const isWarning = (a: PickAlertView): a is Warning =>
   a.alert === 'late' || a.alert === 'turned';
 /** The small line under the numbers: what they mean, and where an estimate comes from. */
-function reason(a: PickAlertView): string {
+function reason(p: OfficialPickView, a: PickAlertView): string {
   if (a.alert === 'moved') return a.words.why;
   if (a.alert === 'both') return `We estimate both win ${a.chance} times in 100, from past NBA results.`;
   if (a.alert === 'covered')
     return a.push
-      ? 'An exact push returns both bets.'
+      ? `A ${p.market === 'moneyline' ? 'tie' : 'push'} returns both bets.`
       : `$100 and ${dollars(a.against)} in, at least $${Math.floor(100 + a.against + a.ahead)} back, whoever wins.`;
   if (a.alert === 'turned')
     return a.fair === null
@@ -130,7 +130,8 @@ function plainLine(p: OfficialPickView, a: PickAlertView): string {
       ? `the ${named}`
       : named;
   if (a.alert === 'both') return `Got the posted bet? Adding ${side} wins both if it lands ${landing(a.wins)}.`;
-  return `Got the posted bet? ${dollars(a.against)} on ${side} for each $100 ends at least $${a.ahead} up${a.push ? ', unless it pushes' : ''}.`;
+  // True only at this price, which can change after it was read.
+  return `Got the posted bet? ${dollars(a.against)} at ${oddsLabel(a.other.odds)} on ${side} per $100 ends at least $${a.ahead} up${a.push ? `, unless it ${p.market === 'moneyline' ? 'ends tied' : 'pushes'}` : ''}.`;
 }
 const dollars = (amount: number): string => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 const landing = ([first, last]: readonly [number, number]): string =>
@@ -449,7 +450,7 @@ export function pickAlertCard(
   }
   const curly = (text: string): string => text.replace(/'/gu, '’');
   b +=
-    d.text('why', 56, 499, curly(reason(a)), { size: 36, width: 690, floor: 28, weight: 600 })
+    d.text('why', 56, 499, curly(reason(a.pick, a)), { size: 36, width: 690, floor: 28, weight: 600 })
       .svg +
     `<rect x="0" y="520" width="1200" height="${HEIGHT - 520}" fill="#000" fill-opacity=".78"/>` +
     `<rect x="0" y="520" width="1200" height="3" fill="${tone}"/>`;

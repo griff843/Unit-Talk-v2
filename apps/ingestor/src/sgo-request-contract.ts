@@ -57,7 +57,7 @@ export const SGO_PLAYER_PROP_ODD_ID_PATTERNS = {
  */
 const SGO_GAME_LINES_ONLY_LEAGUES: ReadonlySet<string> = new Set(['NFL', 'NCAAF', 'NCAAB', 'UFC']);
 
-const SGO_GAME_LINE_ODD_IDS = [
+export const SGO_GAME_LINE_ODD_IDS = [
   'points-home-game-ml-home',
   'points-away-game-ml-away',
   'points-home-game-sp-home',
@@ -66,7 +66,7 @@ const SGO_GAME_LINE_ODD_IDS = [
   'points-all-game-ou-under',
 ] as const;
 
-const SGO_GAME_LINE_MARKET_KEYS: ReadonlySet<string> = new Set([
+export const SGO_GAME_LINE_MARKET_KEYS: ReadonlySet<string> = new Set([
   'points-all-game-ml',
   'points-all-game-sp',
   'points-all-game-ou',

@@ -85,5 +85,12 @@ test('the split never promises more than either side pays, and a push is named',
   }
   const total = evaluatePickHedge(pick('total', 'over', 220, 110), two(220, -130, 110), now, points);
   assert.ok(total.state === 'covered' && total.push);
-  assert.match(pickHedgeText('Over 220', total).text, /An exact push returns both bets\./);
+  assert.match(pickHedgeText('Over 220', total).text, /A push returns both bets\./);
+  const winner = (sport: string) => {
+    const found = evaluatePickHedge(pick('moneyline', 'over', null, 110), two(null, -130, 110), now, { ...points, sport });
+    assert.ok(found.state === 'covered');
+    return [found.push, / A push returns both bets\./.test(pickHedgeText('Pick', found).text)];
+  };
+  assert.deepEqual(winner('NFL'), [true, true], 'an NFL game can end tied');
+  assert.deepEqual(winner('NBA'), [false, false]);
 });

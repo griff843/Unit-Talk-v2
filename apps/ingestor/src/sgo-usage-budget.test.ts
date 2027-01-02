@@ -229,6 +229,24 @@ test('a rolling total is never below the true figure at any point in the next ho
   }
 });
 
+test('extra requests have room only while less than the share of every limit is used', async () => {
+  for (const limits of [
+    { UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '20' }, // enforced 10
+    { UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: 'unlimited', UNIT_TALK_SGO_MAX_OBJECTS_PER_HOUR: '2000' }, // enforced 1000
+  ]) {
+    const { budget, clock } = setup(limits);
+    assert.equal(budget.hasSpare(0.5), false, 'not before the lease is held');
+    for (let index = 0; index < 4; index += 1) await budget.reserve(100);
+    assert.equal(budget.hasSpare(0.5), true);
+    await budget.reserve(100);
+    assert.equal(budget.hasSpare(0.5), false);
+    clock.now += 2 * HOUR;
+    assert.equal(budget.hasSpare(0.5), true);
+    await budget.backOff(null);
+    assert.equal(budget.hasSpare(0.5), false, 'nor while SGO asks us to wait');
+  }
+});
+
 test('requests per minute: a page waits for the minute to free; a usage read is refused', async () => {
   const { budget, clock } = setup({ UNIT_TALK_SGO_MAX_REQUESTS_PER_MINUTE: '10' }); // enforced 5
   const sentAt: number[] = [];
