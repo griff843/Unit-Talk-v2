@@ -199,7 +199,8 @@ export function readPickFacts(outbox: OutboxRecord): OfficialPickView {
   const name =
     market === 'game-total' ? '' : knownText(metadata[market === 'player-prop' ? 'player' : 'team']);
   if (name === undefined) throw new NoCard('name-missing');
-  const matchup = knownText(metadata['eventName']);
+  const matchup = knownText(metadata['eventName']),
+    startsAt = knownText(metadata['eventTime']);
   const facts: OfficialPickView = {
     league,
     market,
@@ -212,6 +213,7 @@ export function readPickFacts(outbox: OutboxRecord): OfficialPickView {
     ...(sided && side ? { side } : {}),
     ...(stat ? { stat } : {}),
     ...(matchup ? { matchup } : {}),
+    ...(startsAt ? { startsAt } : {}),
   };
   if (!selectionAgrees(selection, facts)) throw new NoCard('selection-disagrees');
   return facts;

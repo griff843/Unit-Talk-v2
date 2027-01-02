@@ -20,8 +20,8 @@ export function gameTimeLabel(iso: unknown): string | null {
   return `${part['weekday']}, ${part['month']} ${part['day']} · ${part['hour']}:${part['minute']} ${part['dayPeriod']} ET`;
 }
 
-/** Discord's own time tag, which each member sees in their own time zone. */
-export function discordGameTime(iso: unknown): string | null {
+/** Discord's own time tag, which each member sees in their own time zone. `F` names the weekday too. */
+export function discordGameTime(iso: unknown, style: 'f' | 'F' = 'f'): string | null {
   const at = readStart(iso);
-  return at === null ? null : `<t:${Math.floor(at / 1000)}:f>`;
+  return at === null ? null : `<t:${Math.floor(at / 1000)}:${style}>`;
 }

@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { gameTimeLabel } from '@unit-talk/domain';
 import { parseRightsPolicy } from './art-rights.js';
 import { usableArt, type CachedArt } from './asset.js';
 import { emblem } from './brand.js';
@@ -46,7 +47,8 @@ export function officialPickAlt(p: OfficialPickView): string {
       : `${p.market !== 'player-prop' && p.team ? p.team.name : p.name} `;
   const matchup =
     p.away && p.home ? `${p.away.name} at ${p.home.name}` : p.matchup;
-  return `Official pick. ${marketLabel(p)}: ${subject}${betLabel(p)}. Odds ${oddsLabel(p.odds)}. Stake ${stakeLabel(p.stakeUnits)}.${matchup ? ` ${matchup}.` : ''} Capper ${p.capper}.`;
+  const starts = gameTimeLabel(p.startsAt);
+  return `Official pick. ${marketLabel(p)}: ${subject}${betLabel(p)}. Odds ${oddsLabel(p.odds)}. Stake ${stakeLabel(p.stakeUnits)}.${matchup ? ` ${matchup}.` : ''}${starts ? ` Starts ${starts}.` : ''} Capper ${p.capper}.`;
 }
 /** Everything the card states must be present and readable, or there is no card. */
 function complete(p: OfficialPickView): boolean {
@@ -286,6 +288,15 @@ export function officialPickCard(
     d.boxes.push({ id: 'league', x: 1096, y: 28, width: 50, height: 50 });
     b += picture(mark.dataUri, 1096, 28, 50);
   }
+  // A recap is about games that are over, so it has no start time.
+  const starts = recap ? null : gameTimeLabel(p.startsAt);
+  if (starts)
+    b += d.text('starts', mark ? 1076 : 1144, 62, starts.toUpperCase(), {
+      size: 34,
+      weight: 600,
+      tracking: 0.04,
+      anchor: 'end',
+    }).svg;
   const eyebrow = d.text('eyebrow', 76, 152, recap?.title ?? 'OFFICIAL PICK', {
     size: 28,
     weight: 600,

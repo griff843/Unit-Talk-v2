@@ -222,7 +222,7 @@ test('an official pick with an event time shows that time, never TBD', () => {
   );
   assert.ok(fromEventTime);
   assert.notEqual(fromEventTime, undefined);
-  assert.equal(fromEventTime, '<t:1790723100:f>');
+  assert.equal(fromEventTime, '<t:1790723100:F>');
 
   const fromGameTime = field(
     embedOf(withMetadata({ gameTime: '2026-09-29T23:05:00.000Z' })).embed,

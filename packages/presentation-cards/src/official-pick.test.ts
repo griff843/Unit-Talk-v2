@@ -63,6 +63,8 @@ function checkBoxes(card: Card, id: string): void {
 }
 const moneyline = (await buildSample(DECEMBER_16[0]!)).view;
 const prop = (await buildSample(LAYOUT_SAMPLES[0]!)).view;
+/** Wed, Dec 30 · 10:30 PM ET: as wide as a start gets. */
+const LONGEST_START = '2026-12-31T03:30:00Z';
 const without = (
   view: OfficialPickView,
   key: keyof OfficialPickView,
@@ -75,7 +77,7 @@ for (const sample of [...DECEMBER_16, ...LAYOUT_SAMPLES])
   test(`WORK-2026121553 sample ${sample.id} draws in full with nothing overlapping`, async () => {
     const { id, view, photo } = await buildSample(sample);
     const card = officialPickCard(
-      view,
+      { ...view, startsAt: LONGEST_START },
       context,
       photo === 'cutout' ? cutout : photo === 'solid' ? solid : null,
     );
@@ -355,4 +357,26 @@ test('WORK-2026121553 alt text names the saved team when the team is unknown', (
     officialPickAlt({ ...without(moneyline, 'team'), name: 'Warriors' }),
     /NBA Moneyline: Warriors Moneyline\./u,
   );
+});
+test('the card says the day, date and start of the game in Eastern time, and nothing when it is not known', () => {
+  for (const [startsAt, label] of [
+    ['2027-01-03T00:30:00.000Z', 'Sat, Jan 2 · 7:30 PM ET'],
+    ['2027-01-18T18:00:00Z', 'Mon, Jan 18 · 1:00 PM ET'],
+    ['2027-01-03T05:30:00Z', 'Sun, Jan 3 · 12:30 AM ET'],
+    ['2027-07-04T17:05:00+00:00', 'Sun, Jul 4 · 1:05 PM ET'],
+  ] as const) {
+    const card = officialPickCard({ ...moneyline, startsAt }, context)!;
+    assert.ok(words(card).includes(label.toUpperCase()), label);
+    assert.ok(card.altText.includes(` Starts ${label}. Capper`), card.altText);
+  }
+  const plain = officialPickCard(moneyline, context)!;
+  for (const startsAt of ['2027-01-02', '2027-01-02T19:30:00', 'TBD'])
+    assert.equal(
+      officialPickCard({ ...moneyline, startsAt }, context)!.svg,
+      plain.svg,
+    );
+  const recap = officialPickCard({ ...moneyline, startsAt: LONGEST_START }, context, null, {
+    title: 'DAILY RECAP', date: 'Dec 30', won: true, result: 'WIN', units: '+1', color: '#22C55E',
+  })!;
+  assert.ok(!recap.boxes.some((box) => box.id === 'starts'), 'a recap is about games that are over');
 });
