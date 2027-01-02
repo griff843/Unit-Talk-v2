@@ -31,7 +31,7 @@ const json = async (text: string, role?: string) => JSON.parse((await sql(text, 
 /** Calls run as service_role, as they do in production. */
 const client: PickNoticeRpcClient = {
   rpc: async (name, args) => {
-    const list = Object.entries(args).map(([key, value]) => `${key} => ${literal(value)}`).join(', ');
+    const list = Object.entries(args).map(([key, value]) => `${key} => ${literal(value && typeof value === 'object' ? JSON.stringify(value) : value)}`).join(', ');
     try {
       const data = name === 'claim_pick_notice'
         ? await json(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from public.${name}(${list}) t`, 'service_role')
@@ -105,7 +105,7 @@ if (!skip) {
     posts = []; asked = 0; answer = () => ({ status: 200 });
     await sql(`set session_replication_role = replica; truncate pick_notices, pick_notice_facts, delivery_kill_switch, distribution_receipts, distribution_outbox, settlement_records, pick_lifecycle, picks, submission_events, submissions cascade`);
     await own(true);
-    await switchTo(false, 'pick-updates', 'official-picks', 'human-capper-recaps');
+    await switchTo(false, 'pick-updates', 'line-updates', 'hedge-updates', 'official-picks', 'human-capper-recaps');
   });
 }
 
@@ -196,6 +196,23 @@ test('a result still waiting is dropped once the direct request has sent a newer
   await drain();
   assert.deepEqual(posts, []);
   assert.deepEqual(await statuses(), ['expired']);
+});
+
+test('a line update and a hedge each also wait for a switch of their own', { skip }, async () => {
+  const id = await pick();
+  await sql(`delete from delivery_kill_switch where target in ('line-updates','hedge-updates')`);
+  assert.equal(await update(id, `${id}:line:worse`), true);
+  assert.equal(await notices.recordUpdate({ key: `${id}:line:hedge`, kind: 'line', pickId: id, title: 'Both can win', text: 'Under 224.5.', details: { alert: 'hedge' }, expiresAt: new Date(Date.now() + 600_000).toISOString() }), true);
+  assert.equal(await sql(`select string_agg(body::text, ' ' order by id) from pick_notice_facts where fact_key like '%:hedge'`), '{"text": "Under 224.5.", "title": "Both can win", "details": {"alert": "hedge"}}');
+  assert.equal(await notices.recordUpdate({ key: `${id}:availability`, kind: 'availability', pickId: id, title: 'Player out', text: 'Out.', expiresAt: new Date(Date.now() + 600_000).toISOString() }), true);
+  await drain();
+  assert.deepEqual(posts.map((post) => post.title), ['Player out'], 'missing switches hold only lines and hedges');
+  await switchTo(false, 'line-updates');
+  await drain();
+  assert.deepEqual(await statuses(), ['sent', 'pending', 'sent']);
+  await switchTo(false, 'hedge-updates');
+  await drain();
+  assert.deepEqual(await statuses(), ['sent', 'sent', 'sent']);
 });
 
 test('Track Only, undelivered, unauthorized and dry-run picks tell nobody', { skip }, async () => {
